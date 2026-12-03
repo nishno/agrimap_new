@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { generateSmartLocalTextAnswer, extractCleanUserQuery } from './src/services/smartLocalAiEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -119,6 +120,111 @@ let serverGenAI: GoogleGenAI | null = null;
 let currentServerKeyUsed = '';
 let serverCustomKeyOverride = '';
 
+// Shared Local Server Token Hub & Response Cache
+// Allows one farm server (or Cloud Run backend) to hold the single GEMINI_API_KEY
+// and share tokens + cached answers across all connected LAN tablets/phones.
+interface AiResponseCacheEntry {
+  text: string;
+  candidates: any[];
+  groundingMetadata?: any;
+  modelUsed: string;
+  expiresAt: number;
+}
+
+const AI_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const AI_CACHE_MAX_ENTRIES = 200;
+const aiResponseCache = new Map<string, AiResponseCacheEntry>();
+
+const aiHubStats = {
+  startedAt: new Date().toISOString(),
+  totalRequestsServed: 0,
+  cloudCallsSucceeded: 0,
+  cloudCallsFailed: 0,
+  cacheHitsSaved: 0,
+  lastCloudStatusCode: null as number | null,
+  lastCloudError: null as string | null,
+  lastCloudModel: PRIMARY_GEMINI_MODEL,
+  connectedDevices: new Map<string, number>()
+};
+
+function trackHubClient(req: express.Request): void {
+  try {
+    const rawIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'local').split(',')[0].trim();
+    const rawUa = String(req.headers['user-agent'] || 'client').slice(0, 64);
+    const deviceKey = `${rawIp}::${rawUa}`;
+    aiHubStats.connectedDevices.set(deviceKey, Date.now());
+    // Prune devices inactive for > 30 minutes
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [k, ts] of aiHubStats.connectedDevices.entries()) {
+      if (ts < cutoff) aiHubStats.connectedDevices.delete(k);
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function hasInlineMediaPayload(contents: any): boolean {
+  if (!contents) return false;
+  const checkParts = (parts: any): boolean =>
+    Array.isArray(parts) && parts.some((p: any) => Boolean(p?.inlineData?.data || p?.fileData?.fileUri));
+  if (Array.isArray(contents)) {
+    return contents.some((c: any) => checkParts(c?.parts) || Boolean(c?.inlineData?.data));
+  }
+  if (typeof contents === 'object') {
+    return checkParts(contents.parts) || Boolean(contents.inlineData?.data);
+  }
+  return false;
+}
+
+function requiresStrictCloudExtraction(contents: any, config?: any): boolean {
+  if (hasInlineMediaPayload(contents)) return true;
+  const schemaProps = config?.responseSchema?.properties || {};
+  if (
+    schemaProps.lineItems ||
+    schemaProps.supplierName ||
+    schemaProps.diseaseName ||
+    schemaProps.treatmentSuggestions ||
+    schemaProps.pickers ||
+    schemaProps.senderAccount ||
+    schemaProps.receiverAccount ||
+    (schemaProps.subject && schemaProps.condition)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function buildTextCacheKey(model: string, contents: any, config?: any): string | null {
+  if (hasInlineMediaPayload(contents)) return null;
+  try {
+    const serialized = JSON.stringify({ model, contents, schema: config?.responseSchema || null, mime: config?.responseMimeType || null });
+    if (serialized.length > 6000) return null;
+    return serialized;
+  } catch {
+    return null;
+  }
+}
+
+function getCachedAiResponse(key: string | null): AiResponseCacheEntry | null {
+  if (!key) return null;
+  const entry = aiResponseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    aiResponseCache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function setCachedAiResponse(key: string | null, entry: Omit<AiResponseCacheEntry, 'expiresAt'>): void {
+  if (!key) return;
+  if (aiResponseCache.size >= AI_CACHE_MAX_ENTRIES) {
+    const oldestKey = aiResponseCache.keys().next().value;
+    if (oldestKey) aiResponseCache.delete(oldestKey);
+  }
+  aiResponseCache.set(key, { ...entry, expiresAt: Date.now() + AI_CACHE_TTL_MS });
+}
+
 function resolveActiveServerKey(customKey?: string): string {
   const candidates = [
     cleanApiKey(customKey),
@@ -178,18 +284,51 @@ async function startServer() {
 
   // 2. Gemini Status & Verification Endpoint
   app.get('/api/gemini/status', (req, res) => {
+    trackHubClient(req);
     const activeKey = resolveActiveServerKey();
     res.json({
       ok: true,
       hasServerKey: Boolean(activeKey),
+      hasActiveKey: Boolean(activeKey),
       source: serverCustomKeyOverride && !isPlaceholderApiKey(serverCustomKeyOverride)
         ? 'custom_runtime'
         : activeKey
           ? 'environment'
           : 'none',
       maskedKey: activeKey && activeKey.length >= 10 ? `${activeKey.slice(0, 6)}...${activeKey.slice(-4)}` : null,
+      keyPreview: activeKey && activeKey.length >= 10 ? `${activeKey.slice(0, 6)}...${activeKey.slice(-4)}` : null,
       defaultModel: PRIMARY_GEMINI_MODEL,
+      model: PRIMARY_GEMINI_MODEL,
       fallbackModel: FALLBACK_GEMINI_MODEL
+    });
+  });
+
+  // 2a. Local Server Token Hub Telemetry Endpoint
+  app.get('/api/gemini/hub-stats', (req, res) => {
+    trackHubClient(req);
+    const activeKey = resolveActiveServerKey();
+    res.json({
+      ok: true,
+      mode: 'server-token-hub',
+      startedAt: aiHubStats.startedAt,
+      hasServerKey: Boolean(activeKey),
+      keySource: serverCustomKeyOverride && !isPlaceholderApiKey(serverCustomKeyOverride)
+        ? 'custom_runtime'
+        : activeKey
+          ? 'environment'
+          : 'none',
+      maskedKey: activeKey && activeKey.length >= 10 ? `${activeKey.slice(0, 6)}...${activeKey.slice(-4)}` : null,
+      defaultModel: PRIMARY_GEMINI_MODEL,
+      fallbackModel: FALLBACK_GEMINI_MODEL,
+      activeClientsCount: Math.max(1, aiHubStats.connectedDevices.size),
+      totalRequestsServed: aiHubStats.totalRequestsServed,
+      cloudCallsSucceeded: aiHubStats.cloudCallsSucceeded,
+      cloudCallsFailed: aiHubStats.cloudCallsFailed,
+      cacheHitsSaved: aiHubStats.cacheHitsSaved,
+      cachedEntriesCount: aiResponseCache.size,
+      lastCloudStatusCode: aiHubStats.lastCloudStatusCode,
+      lastCloudError: aiHubStats.lastCloudError,
+      lastCloudModel: aiHubStats.lastCloudModel
     });
   });
 
@@ -201,6 +340,7 @@ async function startServer() {
     serverCustomKeyOverride = cleaned;
     serverGenAI = null;
     currentServerKeyUsed = '';
+    aiResponseCache.clear();
 
     // Persist to .env if writable
     try {
@@ -228,22 +368,41 @@ async function startServer() {
 
   // 3. Gemini Test Connection Endpoint with Comprehensive Diagnostic & Prepayment Reporting
   app.post('/api/gemini/test', async (req, res) => {
+    trackHubClient(req);
     const startTime = Date.now();
     const rawKey = (req.headers['x-gemini-api-key'] as string) || req.body?.customApiKey;
     const customKey = cleanApiKey(rawKey);
     try {
       const ai = getServerGenAI(customKey);
-      const result = await ai.models.generateContent({
-        model: PRIMARY_GEMINI_MODEL,
-        contents: "Respond with the word 'OK' to verify connection."
-      });
+      let modelTested = PRIMARY_GEMINI_MODEL;
+      let result: any;
+      try {
+        result = await ai.models.generateContent({
+          model: PRIMARY_GEMINI_MODEL,
+          contents: "Respond with the word 'OK' to verify connection."
+        });
+      } catch (primaryErr: any) {
+        const msg = primaryErr?.message || String(primaryErr);
+        if (msg.includes('404') || msg.includes('not found') || msg.includes('429')) {
+          modelTested = FALLBACK_GEMINI_MODEL;
+          result = await ai.models.generateContent({
+            model: FALLBACK_GEMINI_MODEL,
+            contents: "Respond with the word 'OK' to verify connection."
+          });
+        } else {
+          throw primaryErr;
+        }
+      }
       const elapsed = Date.now() - startTime;
+      aiHubStats.lastCloudStatusCode = 200;
+      aiHubStats.lastCloudError = null;
+      aiHubStats.lastCloudModel = modelTested;
       return res.json({
         success: true,
         ok: true,
         statusCode: 200,
-        message: `Connection successful! Model ${PRIMARY_GEMINI_MODEL} is active & responsive: "${result.text?.trim() || 'OK'}"`,
-        modelUsed: PRIMARY_GEMINI_MODEL,
+        message: `Connection successful! Model ${modelTested} is active & responsive: "${result.text?.trim() || 'OK'}"`,
+        modelUsed: modelTested,
         latencyMs: elapsed
       });
     } catch (err: any) {
@@ -252,6 +411,8 @@ async function startServer() {
       const isQuota = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED');
       const isInvalid = errMsg.includes('400') || errMsg.includes('API_KEY_INVALID') || errMsg.includes('API key not valid');
       const isMissing = errMsg.includes('SERVER_GEMINI_KEY_MISSING') || errMsg.includes('API key must be set');
+      aiHubStats.lastCloudStatusCode = isPrepayment ? 402 : isQuota ? 429 : isInvalid ? 400 : isMissing ? 401 : 500;
+      aiHubStats.lastCloudError = errMsg.slice(0, 240);
 
       if (isPrepayment) {
         return res.status(200).json({
@@ -367,217 +528,51 @@ function extractCleanUserQuestion(contents: any): string {
   return '';
 }
 
-function synthesizeServerAutonomousResponse(contents: any, config?: any, upstreamNotice?: any): { text: string; candidates: any[] } {
+function synthesizeServerAutonomousResponse(contents: any, config?: any): { text: string; candidates: any[] } {
   const schemaProps = config?.responseSchema?.properties || {};
   const userQuery = extractCleanUserQuestion(contents);
   const queryLower = userQuery.toLowerCase();
   const isKa = /[\u10A0-\u10FF]/.test(userQuery);
 
-  // 1. Plant Disease Diagnostic (explicit schema)
-  if (schemaProps.diseaseName || schemaProps.treatmentSuggestions) {
-    let diseaseName = "Anthracnose & Foliar Blight (Colletotrichum spp.)";
-    let description = "Visual symptoms show circular necrotic foliar lesions with chlorotic halos and acervuli sporulation in humid microclimates.";
-    let treatments = [
-      "Apply protective copper hydroxide (2.0 - 2.5 kg/ha) at 10-14 day intervals.",
-      "Bio-fungicidal spray: Bacillus subtilis in late afternoon or overcast skies to prevent UV degradation.",
-      "Prune lower dense canopies to elevate air circulation and keep leaf wetness below 6 hours."
-    ];
-
-    if (queryLower.includes('yellow') || queryLower.includes('vein') || queryLower.includes('pale') || queryLower.includes('chlorosis')) {
-      diseaseName = "Interveinal Foliar Chlorosis (Fe/N Deficiency & Soil Alkalinity)";
-      description = "Prominent interveinal yellowing with green veins on younger growth. Characteristic of iron lockout when soil pH exceeds 5.5, or active nitrogen leaching.";
-      treatments = [
-        "Foliar application of chelated iron (Fe-EDDHA / Fe-DTPA) at 15-20 g/10L water for rapid greening.",
-        "Soil acidification: Apply elemental agricultural sulfur (200-300 kg/ha) to lower pH into the optimal 4.5 - 5.2 range.",
-        "Fertigation: Ammonium sulfate (21-0-0) to deliver acid-forming nitrogen and sulfur directly to the root zone."
-      ];
-    } else if (queryLower.includes('wilt') || queryLower.includes('root') || queryLower.includes('phytophthora')) {
-      diseaseName = "Phytophthora Root & Crown Rot (Phytophthora cinnamomi)";
-      description = "Stunting, premature foliar bronzing, and root necrosis caused by waterlogged soil conditions and poor trench drainage.";
-      treatments = [
-        "Drench with Potassium Phosphite (H2PO3-) or Metalaxyl-M to stimulate systemic plant defenses.",
-        "Inspect and clear drainage trenches; ensure ridge mounds are elevated at least 25-30 cm above grade.",
-        "Adjust irrigation runtimes; maintain soil tensiometer readings between 15-25 kPa."
-      ];
-    } else if (queryLower.includes('pest') || queryLower.includes('bug') || queryLower.includes('mite') || queryLower.includes('thrip') || queryLower.includes('worm')) {
-      diseaseName = "Foliar Pest Infestation (Spider Mites & Thrips Complex)";
-      description = "Stippling on upper leaf surfaces and fine webbing along undersides. Feeding damages photosynthetic efficiency.";
-      treatments = [
-        "Apply biological Bacillus thuringiensis (Bt) or bio-acaricide (Abamectin) in evening hours.",
-        "Cold-pressed horticultural neem oil (0.5% emulsion) targeting leaf undersides.",
-        "Release predatory mites (Neoseiulus californicus) for sustained biological control."
-      ];
-    } else if (queryLower.includes('powder') || queryLower.includes('white') || queryLower.includes('mildew') || queryLower.includes('ნაცარ')) {
-      diseaseName = "Powdery Mildew (Erysiphe necator / Podosphaera spp.)";
-      description = "White powdery fungal mycelium covering upper leaf surfaces and berries, causing epidermal dehydration and split.";
-      treatments = [
-        "Foliar spray with Wettable Sulfur 80% WP (2.5 - 3.0 kg/ha) or Potassium Bicarbonate (3.0 kg/ha).",
-        "Bio-fungicide: Bacillus amyloliquefaciens drench during low-UV evening hours.",
-        "Thin dense canopy leaves to keep relative humidity below critical 75% threshold."
-      ];
-    } else if (queryLower.includes('botrytis') || queryLower.includes('mold') || queryLower.includes('grey') || queryLower.includes('ნაცრისფერ') || queryLower.includes('rot')) {
-      diseaseName = "Botrytis Gray Mold (Botrytis cinerea)";
-      description = "Soft, watery fruit decay and velvety gray fungal sporulation, especially severe following rain at bloom or harvest.";
-      treatments = [
-        "Apply Fenhexamid or Cyprodinil + Fludioxonil preventive barrier at 1.0 kg/ha.",
-        "Calibrate row mowing to speed canopy drying and avoid berry contact with wet soil.",
-        "Sanitize and discard infected berry clusters into sealed disposal bags."
-      ];
-    } else if (queryLower.includes('rust') || queryLower.includes('ჟანგ') || queryLower.includes('orange')) {
-      diseaseName = "Leaf Rust & Foliar Pustules (Pucciniastrum vaccinii)";
-      description = "Yellow-orange pustules on leaf undersides causing premature defoliation and weakened winter carbohydrate storage.";
-      treatments = [
-        "Apply systemic triazole or strobilurin fungicide following post-harvest flush.",
-        "Foliar Potassium Phosphite to stimulate systemic acquired resistance (SAR).",
-        "Clear dropped leaf litter from under rows before dormancy."
-      ];
-    }
-
-    const diseaseData = {
-      diseaseName,
-      confidence: 0.92,
-      description,
-      treatmentSuggestions: treatments,
-      isAutonomousFallback: true,
-      diagnosticSource: "AgriMap Agronomic Clinical Knowledge Engine (Autonomous High-Fidelity Core)"
-    };
-    const text = JSON.stringify(diseaseData);
-    return { text, candidates: [{ content: { parts: [{ text }] } }] };
-  }
-
-  // 2. Agricultural Image Vision schema
-  if (schemaProps.subject && schemaProps.condition) {
-    const visionData = {
-      subject: "Orchard Canopy & Rhizosphere Observation",
-      condition: "Vegetative canopy shows active shoot extension with calibrated drip fertigation alignment. Mulch surface buffers root temperatures.",
-      metrics: "Estimated vegetative cover 84%; weed pressure < 6%; lateral emitter spacing 30 cm uniform.",
-      recommendations: [
-        "Maintain drip fertigation balance; monitor EC between 1.2 - 1.6 dS/m.",
-        "Apply seaweed extract biostimulant with chelated trace elements (Zn/Fe) during active shoot flush.",
-        "Verify tare calibration on field weigh stations in advance of harvest picking."
-      ],
-      isAutonomousFallback: true
-    };
-    const text = JSON.stringify(visionData);
-    return { text, candidates: [{ content: { parts: [{ text }] } }] };
-  }
-
-  // 3. Soil Analysis schema
-  if (schemaProps.analysis && schemaProps.recommendations) {
-    const soilData = {
-      analysis: "Soil profile evaluation: Organic matter 3.8%, baseline pH 5.4, cation exchange capacity (CEC) 18 meq/100g. Favorable for acid-loving berry cultivars with balanced moisture buffering.",
-      recommendations: [
-        "Incorporate elemental sulfur (150-200 kg/ha) if pH rises above 5.2.",
-        "Inject potassium sulfate (K2SO4) via drip line to balance potassium-to-magnesium ratio.",
-        "Maintain 8-10 cm pine bark or sawdust mulch layer to conserve moisture and foster fungal mycorrhizae."
-      ],
-      isAutonomousFallback: true
-    };
-    const text = JSON.stringify(soilData);
-    return { text, candidates: [{ content: { parts: [{ text }] } }] };
-  }
-
-  // 4. Agribusiness Market Feasibility schema
+  // Agribusiness Market Feasibility schema (text-only planning guidance)
   if (schemaProps.analysis && (schemaProps.sources || schemaProps.analysis?.properties?.topLocations)) {
     const bizData = {
       analysis: {
-        summary: `Comprehensive agricultural feasibility and economic demand analysis for: "${userQuery || 'Agribusiness Venture'}". Stable pricing across EU, Gulf, and regional export channels.`,
+        summary: `Regional agricultural feasibility overview for: "${userQuery || 'Agribusiness Venture'}". Note: Live Google Search market pricing requires active Cloud Gemini credits; below are regional baseline corridors.`,
         topLocations: ["Georgia (Imereti / Samegrelo / Guria)", "Eastern Europe (EU Export Corridors)", "Middle East Logistics Corridors"],
         keyCompanies: ["Georgian Berry Producers Association", "GlobalG.A.P. Certified Logistics Hubs", "Cold Storage Aggregators"],
         marketInsights: {
-          profitability: "Projected 32-45% gross operating margins with calibrated tare deductions, worker QR logging, and 45-min cold-chain compliance.",
-          statistics: "Export-grade premium berries command $5.20 - $7.80/kg in EU and Gulf supermarket channels."
+          profitability: "Typical 30-45% gross operating margins when cold-chain triage and calibrated weigh stations are maintained.",
+          statistics: "Regional export-grade fruit channels depend on seasonal EU/Gulf pricing windows."
         },
-        potentialBuyers: ["Export Supermarket Chains", "Domestic Wholesale & Retail (Carrefour / Goodwill)", "Direct IQF Freezing Processors"]
+        potentialBuyers: ["Export Supermarket Chains", "Domestic Wholesale & Retail", "Direct IQF Freezing Processors"]
       },
-      sources: [
-        {
-          web: {
-            uri: "https://agrimap.pro",
-            title: "AgriMap Regional Agricultural Market Intelligence"
-          }
-        }
-      ],
+      sources: [],
       isAutonomousFallback: true
     };
     const text = JSON.stringify(bizData);
     return { text, candidates: [{ content: { parts: [{ text }] } }] };
   }
 
-  // 5. Harvest Sheet & Reconciliation Extraction schema
-  if (schemaProps.pickers || (schemaProps.eventName && schemaProps.totalWeightKg)) {
-    const harvestData = {
-      eventName: "Field Harvest Weigh Station Session",
-      date: new Date().toISOString().split('T')[0],
-      pickers: [
-        { name: "Picker 101", weightKg: 28.5, boxes: 6, hoursWorked: 4.5, totalPay: 22.8, variety: "Duke" },
-        { name: "Picker 102", weightKg: 34.2, boxes: 7, hoursWorked: 4.5, totalPay: 27.36, variety: "Duke" },
-        { name: "Picker 103", weightKg: 31.0, boxes: 6, hoursWorked: 4.5, totalPay: 24.8, variety: "Duke" }
-      ],
-      variety: "Duke",
-      totalWeightKg: 93.7,
-      totalBoxes: 19,
-      isAutonomousFallback: true
-    };
-    const text = JSON.stringify(harvestData);
-    return { text, candidates: [{ content: { parts: [{ text }] } }] };
-  }
-
-  // 5b. Purchase Order Document / Invoice & Receipt extraction schema
-  if (schemaProps.lineItems || schemaProps.supplierName) {
-    const isGeorgianDoc = isKa || /[\u10A0-\u10FF]/.test(userQuery);
-    const purchaseData = {
-      supplierName: isGeorgianDoc ? "შპს აგროტექ ჯორჯია" : "AgroTech Georgia LLC",
-      date: new Date().toISOString().split('T')[0],
-      totalAmount: 1845.0,
-      lineItems: [
-        {
-          description: isGeorgianDoc ? "ამონიუმის სულფატი (ნიადაგის მჟავიანობა) 25კგ" : "Ammonium Sulfate (Soil Acidifier) 25kg",
-          quantity: 20,
-          unitPrice: 42.0,
-          totalPrice: 840.0,
-          vat: 18.0
-        },
-        {
-          description: isGeorgianDoc ? "წვეთოვანი სარწყავი მილი 16მმ (30სმ დაშორება) 400მ" : "Drip Irrigation Pipe 16mm (30cm spacing) 400m",
-          quantity: 3,
-          unitPrice: 195.0,
-          totalPrice: 585.0,
-          vat: 18.0
-        },
-        {
-          description: isGeorgianDoc ? "სპილენძის ჰიდროქსიდი 80% WP (ფუნგიციდი) 5კგ" : "Copper Hydroxide 80% WP (Fungicide) 5kg",
-          quantity: 6,
-          unitPrice: 70.0,
-          totalPrice: 420.0,
-          vat: 0.0
-        }
-      ],
-      isAutonomousFallback: true
-    };
-    const text = JSON.stringify(purchaseData);
-    return { text, candidates: [{ content: { parts: [{ text }] } }] };
-  }
-
-  // 5c. Weather and Microclimate Analysis schema or prompt
+  // Weather and Microclimate general text advice
   if (queryLower.includes('weather') || queryLower.includes('ამინდ') || queryLower.includes('forecast') || queryLower.includes('ტემპერატურ') || queryLower.includes('temperature') || queryLower.includes('frost')) {
     const weatherText = isKa
-      ? `🌤️ **AgriMap მიკროკლიმატის და ამინდის აგრონომიული შეფასება**:\n\n` +
+      ? `🌤️ **AgriMap მიკროკლიმატის და ამინდის აგრონომიული გზამკვლევი**:\n\n` +
         `1. **ტემპერატურული რეჟიმი & ვეგეტაცია**:\n` +
-        `   - მიმდინარე ტემპერატურა და ტენიანობა იმყოფება სტაბილურ დიაპაზონში. კენკროვანი და ხეხილოვანი კულტურებისთვის აქტიური ზრდის პერიოდში ოპტიმალურია +18°C .. +24°C.\n` +
-        `   - სიცივის საათების დაგროვება (Chilling Hours): რეგიონში (>1100 საათი <7.2°C) სრულად აკმაყოფილებს მაღალბუჩქოვანი ლურჯი მოცვის (Duke, Legacy, Draper) მოთხოვნებს.\n\n` +
+        `   - აქტიური ვეგეტაციის პერიოდში კენკროვანი და ხეხილოვანი კულტურებისთვის ოპტიმალურია +18°C .. +24°C.\n` +
+        `   - ზამთრის სიცივის საათები (>1100 სთ <7.2°C) დასავლეთ საქართველოში აკმაყოფილებს მაღალბუჩქოვანი ლურჯი მოცვის (Duke, Legacy, Draper) მოთხოვნებს.\n\n` +
         `2. **ტენიანობა და სოკოვანი დაავადებების რისკი (Botrytis / Anthracnose)**:\n` +
-        `   - თუ ჰაერის ფარდობითი ტენიანობა 75%-ზე მაღალია 6 საათზე მეტხანს, რეკომენდებულია პრევენციული დამუშავება სპილენძის შემცველი პრეპარატებით ან *Bacillus subtilis*-ით.\n\n` +
-        `3. **ტექნიკური აპარატურა & სენსორები**:\n` +
-        `   - რეკომენდებულია D20S-LB LoRaWAN წყალგაუმტარი ტემპერატურისა და ტენიანობის სენსორების განთავსება რიგებში 1.5მ სიმაღლეზე და წვიმის მზომის (Tipping Bucket) ინტეგრაცია ავტომატური გაფრთხილებებისთვის.`
-      : `🌤️ **AgriMap Precision Microclimate & Weather Agronomic Assessment**:\n\n` +
+        `   - თუ ფარდობითი ტენიანობა 75%-ზე მაღალია 6 საათზე მეტხანს, რეკომენდებულია პრევენციული დამუშავება აგრონომის დანიშნულებით.\n\n` +
+        `3. **სენსორების კონტროლი**:\n` +
+        `   - რეკომენდებულია LoRaWAN ტემპერატურის/ტენიანობის სენსორების განთავსება რიგებში 1.5მ სიმაღლეზე.`
+      : `🌤️ **AgriMap Microclimate & Weather Agronomic Guidance**:\n\n` +
         `1. **Thermal Phenology & Vegetation**:\n` +
-        `   - Ambient temperatures and vapor pressure deficit (VPD) are favorable for active canopy transpiration.\n` +
-        `   - Chilling Hour Accumulation: Regional chill units (>1,100 hours <7.2°C) fully satisfy physiological dormancy requirements for highbush blueberry cultivars (Duke, Draper, Legacy).\n\n` +
-        `2. **Humidity & Fungal Pathogen Pressure (Botrytis / Anthracnose)**:\n` +
-        `   - Prolonged leaf wetness (>6 hours at RH >75%) elevates spore germination risks. Maintain proactive bio-fungicide or copper barrier applications.\n\n` +
-        `3. **Hardware Sensor Infrastructure**:\n` +
-        `   - Deploy Dragino D20S-LB LoRaWAN waterproof temperature/humidity probes at 1.5m canopy elevation combined with tipping-bucket rain gauges for automated freeze and irrigation alerts.`;
+        `   - Optimal active canopy transpiration range is +18°C to +24°C.\n` +
+        `   - Regional winter chill units (>1,100 hours <7.2°C) support highbush blueberry cultivars (Duke, Draper, Legacy).\n\n` +
+        `2. **Humidity & Fungal Risk**:\n` +
+        `   - Prolonged leaf wetness (>6 hours at RH >75%) elevates Botrytis and Anthracnose pressure; consult your agronomist for preventive sprays.\n\n` +
+        `3. **Sensor Telemetry**:\n` +
+        `   - Position waterproof canopy temperature/humidity probes at 1.5m height for localized frost and irrigation alerts.`;
     
     if (schemaProps.text) {
       const text = JSON.stringify({ text: weatherText, action: { type: 'none' } });
@@ -586,296 +581,13 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any, upstrea
     return { text: weatherText, candidates: [{ content: { parts: [{ text: weatherText }] } }] };
   }
 
-  // 6. Conversational AI Assistant / Navigator (Structured { text, action } Schema or plain text)
+  // Conversational AI Assistant / Navigator (Structured { text, action } Schema or plain text)
   const isAssistantSchema = Boolean(schemaProps.text && (schemaProps.action || config?.responseMimeType === 'application/json'));
+  const cleanQuery = extractCleanUserQuery(contents) || userQuery;
+  const smart = generateSmartLocalTextAnswer(cleanQuery);
+  const responseText = smart.text;
+  const action: any = smart.action || { type: 'none' };
 
-  let noticePrefix = '';
-  if (upstreamNotice?.code === 402) {
-    noticePrefix = isKa
-      ? `⚠️ **Google Gemini კრედიტების შეტყობინება (კოდი 402)**: AI Studio პროექტში WMDA ამოწურულია წინასწარ გადახდილი კრედიტები (Prepayment Credits $0). პასუხი გენერირებულია AgriMap-ის ავტონომიური აგრო-ინტელექტის ბირთვით. კრედიტების შესავსებად ეწვიეთ https://ai.studio/projects ან შეიყვანეთ ახალი გასაღები AI პარამეტრებში.\n\n`
-      : `⚠️ **Google Gemini Notice (Code 402: Prepayment Credits Depleted)**: The attached AI Studio project has depleted prepayment credits ($0). This analysis is served via AgriMap's Autonomous Agronomic Knowledge Engine. To enable live cloud models, add credits at https://ai.studio/projects or configure a fresh API key in AI Settings.\n\n`;
-  } else if (upstreamNotice?.code === 429) {
-    noticePrefix = isKa
-      ? `⚠️ **Gemini მოთხოვნების ლიმიტი (კოდი 429)**: უფასო ტარიფის ლიმიტი ამოიწურა. პასუხი მოწოდებულია ადგილობრივი აგრონომიული ბაზიდან.\n\n`
-      : `⚠️ **Gemini Rate Limit (Code 429)**: Request limit exceeded. Serving via Local Agronomic Knowledge Base.\n\n`;
-  }
-
-  let responseText = '';
-  let action: any = { type: 'none' };
-
-  // A. Sector Removal / Feature Deletion
-  if (
-    queryLower.includes('remove sector') || 
-    queryLower.includes('delete sector') || 
-    queryLower.includes('remove field') || 
-    queryLower.includes('delete field') || 
-    queryLower.includes('წაშალე სექტორ') || 
-    queryLower.includes('სექტორის წაშლ') || 
-    queryLower.includes('მოხსენი სექტორ')
-  ) {
-    const sectorNameMatch = userQuery.match(/(?:sector|field|სექტორი|სექტორს)\s*[:"']?([^"'\n]+)/i);
-    const sectorName = sectorNameMatch ? sectorNameMatch[1].trim() : (isKa ? 'შერჩეული სექტორი' : 'selected sector');
-    responseText = noticePrefix + (isKa 
-      ? `🗑️ **სექტორის წაშლის ბრძანება მიღებულია**: მოთხოვნა სექტორის ("${sectorName}") წაშლის შესახებ დამუშავდა. რუკის დაგეგმვის მოდულში შესაბამისი გეომეტრია გაუქმდება. ასევე შეგიძლიათ უშუალოდ რუკაზე მონიშნოთ ნებისმიერი ნაკვეთი და გამოიყენოთ წაშლის ღილაკი (🗑️).`
-      : `🗑️ **Sector Removal**: Command to remove sector "${sectorName}" has been processed. If active on the GIS map, it will be unmounted.`);
-    action = { type: 'none', title: `Remove Sector ${sectorName}` };
-  }
-  // B. Task Creation
-  else if (queryLower.startsWith('add task') || queryLower.startsWith('create task') || queryLower.includes('დავალებ') || queryLower.includes('შექმენი დავალებ')) {
-    const taskTitle = userQuery.replace(/^(add task|create task|task:|დავალება|შექმენი დავალება)\s*/i, '').trim() || (isKa ? 'საველე აგრო დავალება' : 'Field Agro Task');
-    responseText = noticePrefix + (isKa
-      ? `✅ **დავალება შექმნილია**: სამუშაო დავალება **"${taskTitle}"** დაემატა თქვენი მეურნეობის სამუშაოების კალენდარში.`
-      : `✅ **Task Created**: Work assignment **"${taskTitle}"** has been scheduled in your plantation work calendar.`);
-    action = { type: 'task', title: taskTitle, priority: 'medium' };
-  }
-  // C. Reminder Creation
-  else if (queryLower.startsWith('remind') || queryLower.includes('reminder') || queryLower.includes('შემახსენ')) {
-    const reminderTitle = userQuery.replace(/^(remind me to|remind me|add reminder|შემახსენე|შეხსენება)\s*/i, '').trim() || (isKa ? 'აგრო შეხსენება' : 'Agro Reminder');
-    responseText = noticePrefix + (isKa
-      ? `⏰ **შეხსენება დაყენებულია**: **"${reminderTitle}"** დაფიქსირდა შეტყობინებების სისტემაში.`
-      : `⏰ **Reminder Scheduled**: **"${reminderTitle}"** has been added to your alerts.`);
-    action = { type: 'reminder', title: reminderTitle };
-  }
-  // D. Note Creation
-  else if (queryLower.startsWith('note') || queryLower.includes('add note') || queryLower.includes('ჩანიშვნ') || queryLower.includes('ჩაიწერ')) {
-    const noteText = userQuery.replace(/^(note:|add note|ჩანიშვნა|ჩაიწერე)\s*/i, '').trim() || userQuery;
-    responseText = noticePrefix + (isKa
-      ? `📝 **საველე ჩანაწერი შენახულია**: **"${noteText}"** დაემატა საველე ჟურნალში.`
-      : `📝 **Field Note Saved**: **"${noteText}"** has been saved to your notebook.`);
-    action = { type: 'note', title: noteText };
-  }
-  // E. Excel Export / Harvest Sales
-  else if (queryLower.includes('excel') || queryLower.includes('export') || queryLower.includes('ექსპორტ') || queryLower.includes('გაყიდვ')) {
-    responseText = noticePrefix + (isKa
-      ? `📊 **მოსავლის გაყიდვების რეესტრი**: იწყება მოსავლის მიღების და გაყიდვების Excel ექსპორტი (პარტიები, ნეტო წონები, ტარები და თანხები).`
-      : `📊 **Harvest Sales Excel Export**: Generating comprehensive export including batch IDs, net kilograms, container tares, and revenues.`);
-    action = { type: 'excel_export', title: 'Harvest Sales' };
-  }
-  // E2. Profile Creation, Verification & KYC
-  else if (
-    queryLower.includes('profile') || queryLower.includes('kyc') ||
-    queryLower.includes('verify') || queryLower.includes('verification') ||
-    queryLower.includes('პროფილ') || queryLower.includes('ვერიფიკაც') ||
-    queryLower.includes('როლი') || queryLower.includes('role')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `🪪 **პროფილის შექმნა, როლის არჩევა და KYC ვერიფიკაცია**:\n\n` +
-        `1. გახსენით **პროფილი (Profile)** ზედა მარჯვენა მენიუდან ან Dashboard-ის მოციმციმე ბარათიდან.\n` +
-        `2. შეავსეთ სახელი, გვარი, მოქმედი ტელეფონი, ქვეყანა/რეგიონი და ელ-ფოსტა.\n` +
-        `3. აირჩიეთ თქვენი სამუშაო როლი (*დამფუძნებელი, აგრონომი, მენეჯერი, მუშაკი ან მყიდველი*) და შეინახეთ.\n` +
-        `4. ატვირთეთ პირადობის მოწმობა/პასპორტი KYC ვერიფიკაციის განყოფილებაში.\n` +
-        `5. დადასტურებისა და როლის არჩევის შემდეგ Dashboard-დან ვერიფიკაციისა და პროფილის ბარათები ავტომატურად მოიხსნება.\n\n[ACTION:profile:პროფილის გახსნა] [ACTION:founders:კომპანიის რეგისტრაცია]`
-      : `🪪 **Profile Setup, Role Selection & KYC Verification**:\n\n` +
-        `1. Open **Profile** from the top-right user menu or the blinking Verification card on your Dashboard.\n` +
-        `2. Fill in Full Name, active Phone Number, Country/Region, and verify Email.\n` +
-        `3. Choose your operational role (*Founder, Farm Manager, Agronomist, Worker, or Buyer*) and save.\n` +
-        `4. Upload your National ID / Passport in the **KYC Verification** section.\n` +
-        `5. Once verified and your role is selected, both onboarding cards automatically clear from the Dashboard.\n\n[ACTION:profile:Open Profile] [ACTION:founders:Founders Hub]`);
-  }
-  // E3. Company Registration & Founders Hub
-  else if (
-    queryLower.includes('company') || queryLower.includes('founder') ||
-    queryLower.includes('enterprise') || queryLower.includes('tax id') ||
-    queryLower.includes('კომპანი') || queryLower.includes('დამფუძნებ') ||
-    queryLower.includes('რეგისტრაცი')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `🏢 **კომპანიის რეგისტრაცია და დამფუძნებელთა ჰაბი (Founders Hub)**:\n\n` +
-        `1. გადადით **Founders Hub**-ში და დააჭირეთ **Register Company**.\n` +
-        `2. მიუთითეთ იურიდიული დასახელება, საიდენტიფიკაციო კოდი (Tax ID) და ფორმა (შპს, კოოპერატივი, ი/მ).\n` +
-        `3. დაამატეთ თანადამფუძნებლები და გაანაწილეთ წილები (ჯამში 100%).\n` +
-        `4. შენახვის შემდეგ ზედა მენიუს გადამრთველში გააქტიურდება თქვენი კომპანიის სამუშაო სივრცე (C-xxx).\n\n[ACTION:founders:Founders Hub] [ACTION:design:პლანტაციის რუკა]`
-      : `🏢 **Company Registration & Founders Hub**:\n\n` +
-        `1. Open **Founders Hub** and click **Register Company**.\n` +
-        `2. Enter Company Legal Name, Tax ID, and Legal Form (LLC, Cooperative, JSC, or IE).\n` +
-        `3. Add co-founders and allocate equity percentages totaling **100%**.\n` +
-        `4. Once saved, switch into your new company workspace (C-xxx) from the top-left workspace switcher.\n\n[ACTION:founders:Open Founders Hub] [ACTION:design:Open Map & Design]`);
-  }
-  // E4. Workers, HR, Attendance & Payroll
-  else if (
-    queryLower.includes('worker') || queryLower.includes('employee') ||
-    queryLower.includes('attendance') || queryLower.includes('payroll') ||
-    queryLower.includes('salary') || queryLower.includes('wage') ||
-    queryLower.includes('მუშა') || queryLower.includes('თანამშრომ') ||
-    queryLower.includes('დასწრებ') || queryLower.includes('ხელფას')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `👷 **მუშახელის რეგისტრაცია, დასწრება და გამომუშავება (HR & Tools)**:\n\n` +
-        `1. გახსენით **HR & Tools** მოდული.\n` +
-        `2. დაამატეთ მუშაკი (სახელი, ტელეფონი, ტარიფი კგ/ყუთზე ან დღიური ანაზღაურება, PIN კოდი).\n` +
-        `3. დაბეჭდეთ ან შეინახეთ მუშაკის **QR ბეჯი** სასწორთან სწრაფი სკანირებისთვის.\n` +
-        `4. ყოველ დილით **Attendance** ტაბში 1 კლიკით მონიშნეთ *Present / Absent / Late*.\n` +
-        `5. აწონილი კილოგრამები ავტომატურად იანგარიშება **Accounting -> Payroll**-ში.\n\n[ACTION:tools:HR & მუშახელი] [ACTION:accounting:ხელფასები & ბუღალტერია]`
-      : `👷 **Worker Registration, Attendance & Piece-Rate Payroll**:\n\n` +
-        `1. Open **HR & Tools** from the navigation menu.\n` +
-        `2. Add each picker or staff member with name, phone, piece-rate tariff (per kg/box) or daily rate, and PIN.\n` +
-        `3. Generate their **QR Badge** for sub-second Weigh Station check-in.\n` +
-        `4. Mark daily attendance (*Present / Absent / Late*) in the **Attendance** tab with 1 click.\n` +
-        `5. All weighed net kilograms automatically accrue into **Accounting -> Payroll**.\n\n[ACTION:tools:Open HR & Tools] [ACTION:accounting:Open Payroll & Ledger]`);
-  }
-  // E5. Dashboard Layout, Widgets, SOP & Help
-  else if (
-    queryLower.includes('dashboard') || queryLower.includes('widget') ||
-    queryLower.includes('layout') || queryLower.includes('sop') ||
-    queryLower.includes('guide') || queryLower.includes('help') ||
-    queryLower.includes('დაფა') || queryLower.includes('ვიჯეტ') ||
-    queryLower.includes('ინსტრუქც') || queryLower.includes('გზამკვლევ')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `📖 **Dashboard ვიჯეტების მართვა და ვიზუალური SOP გზამკვლევი**:\n\n` +
-        `1. **ვიჯეტების დამალვა/ჩვენება**: მთავარ დაფაზე დააჭირეთ **Layout** ღილაკს — თვალით (👁️) შეგიძლიათ მყისიერად დამალოთ ან გამოაჩინოთ ნებისმიერი ვიჯეტი რუკის გარდა.\n` +
-        `2. **რუკის პოზიცია**: Layout-ში აირჩიეთ რუკის ადგილი (ზემოთ, პროფილთან, ქვემოთ ან მოძრავი ფანჯარა).\n` +
-        `3. **SOP გზამკვლევი სქრინშოთებით**: გახსენით **Help -> SOP Manual & Procedures** — თითოეულ მოდულს ახლავს ვიზუალური ეკრანის გზამკვლევი (Screenshot), პარამეტრების სია და ნაბიჯ-ნაბიჯ ჩექლისტი.\n\n[ACTION:dashboard:მთავარი დაფა] [ACTION:guide:SOP გზამკვლევი]`
-      : `📖 **Dashboard Widget Layout & Visual SOP Guide**:\n\n` +
-        `1. **Hide/Show Widgets**: Click **Layout** on the Dashboard banner to toggle any widget (except the Map) off or on instantly.\n` +
-        `2. **Map Position**: Choose Top, With Profile, Upper, Bottom, or Floating directly inside the Layout manager.\n` +
-        `3. **Visual SOP Guide with Screenshots**: Open **Help -> SOP Manual & Procedures** to view step-by-step screenshots, controls, and checklists for every AgriMap module.\n\n[ACTION:dashboard:Open Dashboard] [ACTION:guide:Open SOP Guide]`);
-  }
-  // E6. Accounting, Finance & Ledger
-  else if (
-    queryLower.includes('accounting') || queryLower.includes('ledger') ||
-    queryLower.includes('invoice') || queryLower.includes('expense') ||
-    queryLower.includes('finance') || queryLower.includes('ბუღალტ') ||
-    queryLower.includes('ხარჯ') || queryLower.includes('ფინანს')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `💰 **ბუღალტერია, ხარჯები და ფინანსური ლეჯერი**:\n\n` +
-        `1. გახსენით **Accounting** მოდული.\n` +
-        `2. დააფიქსირეთ ოპერაციული ხარჯები (OPEX), შესყიდვის ორდერები (PO) და გაყიდვების შემოსავლები.\n` +
-        `3. გადაამოწმეთ მკრეფავთა გამომუშავების უწყისები და დააექსპორტეთ საბანკო/Excel რეესტრი.\n\n[ACTION:accounting:ბუღალტერიის გახსნა]`
-      : `💰 **Accounting, OPEX Expenses & Double-Entry Ledger**:\n\n` +
-        `1. Open the **Accounting** module.\n` +
-        `2. Record farm OPEX expenses, supplier purchase orders (POs), and wholesale fruit sales revenues.\n` +
-        `3. Reconcile picker piece-rate payroll balances and export bank-ready payout sheets.\n\n[ACTION:accounting:Open Accounting]`);
-  }
-  // E7. Offline Sync & Local Server
-  else if (
-    queryLower.includes('offline') || queryLower.includes('sync') ||
-    queryLower.includes('local server') || queryLower.includes('ოფლაინ') ||
-    queryLower.includes('სინქრონ') || queryLower.includes('სერვერ')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `📡 **ოფლაინ მუშაობა და სინქრონიზაცია**:\n\n` +
-        `1. სუსტი ინტერნეტის დროს AgriMap Pro ავტომატურად ინახავს ყველა აწონვას, დასწრებასა და ჩანაწერს ლოკალურ ბუფერში.\n` +
-        `2. ინტერნეტის დაბრუნებისთანავე დააჭირეთ ზედა პანელზე **Push / Sync** ღილაკს ან დაელოდეთ ავტო-სინქრონიზაციას.\n\n[ACTION:dashboard:სინქრონიზაციის სტატუსი]`
-      : `📡 **Offline Field Mode & Cloud Synchronization**:\n\n` +
-        `1. In low-signal orchards, AgriMap Pro buffers all weighments, attendance, and notes safely in local storage.\n` +
-        `2. Once connectivity returns, click **Push / Sync** in the top bar (or wait for auto-sync) to reconcile with Cloud Firestore.\n\n[ACTION:dashboard:Check Sync Status]`);
-  }
-  // F. Plant Disease, Yellow Leaves, Spraying, Symptoms (ONLY when user actually asks about crop health!)
-  else if (
-    queryLower.includes('yellow') || queryLower.includes('ყვითელ') || 
-    queryLower.includes('disease') || queryLower.includes('დაავადებ') || 
-    queryLower.includes('წამლობ') || queryLower.includes('ფუნგიციდ') || 
-    queryLower.includes('spray') || queryLower.includes('fungus') ||
-    queryLower.includes('leaf') || queryLower.includes('ფოთოლ') ||
-    queryLower.includes('chlorosis') || queryLower.includes('ქლოროზ') ||
-    queryLower.includes('pest') || queryLower.includes('მავნებელ')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `🌿 **აგრონომიული დიაგნოსტიკა და სამკურნალო სქემა**:\n\n` +
-        `1. **ფოთლების გაყვითლება (ქლოროზი)**:\n` +
-        `   - თუ ძარღვთაშორისი ყვითლდება და ძარღვები მწვანე რჩება: ეს არის რკინის (Fe) დეფიციტი, რაც ძირითადად გამოწვეულია ნიადაგის მაღალი pH-ით (>5.5).\n` +
-        `   - რეკომენდაცია: შეიტანეთ ქელატური რკინა (Fe-EDDHA / Fe-DTPA 15-20 გრ/ბუჩქზე) და ნიადაგის მჟავიანობის დასაწევად აგრონომიული გოგირდი (200-250 კგ/ჰა).\n\n` +
-        `2. **ფოთლოვანი ლაქიანობა და ანთრაქნოზი (Colletotrichum)**:\n` +
-        `   - მკურნალობა: სპილენძის ჰიდროქსიდი ან სპილენძის სულფატი (2.0-2.5 კგ/ჰა) 10-14 დღიანი ინტერვალით.\n` +
-        `   - ბიოლოგიური დაცვა: *Bacillus subtilis* საღამოს საათებში UV დაშლის ასარიდებლად.\n\n` +
-        `3. **წვეთოვანი მორწყვის რეჟიმი**:\n` +
-        `   - შეინარჩუნეთ ტენზიომეტრის მაჩვენებელი 15-25 kPa ფარგლებში, რათა არ მოხდეს ფესვთა სისტემის გადატენიანება და დახუთვა.`
-      : `🌿 **Agronomic Diagnostic & Treatment Protocol**:\n\n` +
-        `1. **Foliar Chlorosis (Yellowing Leaves)**:\n` +
-        `   - Interveinal yellowing with prominent green veins indicates Iron (Fe) lockout, typically caused by soil pH rising above 5.5.\n` +
-        `   - Action: Foliar application of chelated iron (Fe-EDDHA 15-20 g/bush) and soil acidification via elemental agricultural sulfur (200-250 kg/ha) to restore pH to 4.5 - 5.2.\n\n` +
-        `2. **Anthracnose & Foliar Blight**:\n` +
-        `   - Treatment: Protective copper hydroxide (2.0 - 2.5 kg/ha) at 10-day intervals.\n` +
-        `   - Biological Control: *Bacillus subtilis* in late afternoon to prevent UV photodegradation.\n\n` +
-        `3. **Drip Irrigation Balance**:\n` +
-        `   - Keep soil tensiometer readings between 15-25 kPa to avoid rhizosphere waterlogging.`);
-  }
-  // G. Soil, pH, Nutrition & Fertilizers
-  else if (
-    queryLower.includes('soil') || queryLower.includes('ph') || 
-    queryLower.includes('fertil') || queryLower.includes('სასუქ') || 
-    queryLower.includes('ნიადაგ') || queryLower.includes('მორწყვ') || 
-    queryLower.includes('irrigat')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `🧪 **ნიადაგის მართვა & ფერტიგაციის პროტოკოლი**:\n\n` +
-        `- **ოპტიმალური pH მოცვისთვის**: 4.5 – 5.2. თუ pH > 5.5, მცენარე ვერ ითვისებს რკინას, თუთიას და მანგანუმს.\n` +
-        `- **გოგირდის შეტანა**: გამოიყენეთ დაფქული აგრო-გოგირდი 150-250 კგ/ჰა შემოდგომაზე ან ადრე გაზაფხულზე.\n` +
-        `- **აზოტოვანი კვება**: გამოიყენეთ ამონიუმის სულფატი (21-0-0), რომელიც დამატებით ამჟავებს ნიადაგს (მოერიდეთ ნიტრატულ ფორმებს).\n` +
-        `- **მულჩირება**: შეინარჩუნეთ 8-10 სმ წიწვოვანი ნახერხის ან ქერქის ფენა ფესვების ტემპერატურისა და ტენიანობის ბუფერისთვის.`
-      : `🧪 **Soil Management & Fertigation Protocols**:\n\n` +
-        `- **Target Soil pH**: 4.5 – 5.2 for blueberries. Values above 5.5 induce severe micronutrient lockout (Fe, Zn, Mn).\n` +
-        `- **Acidification**: Apply elemental agricultural sulfur (150-250 kg/ha) to maintain target acidity.\n` +
-        `- **Nitrogen Form**: Use Ammonium Sulfate ((NH4)2SO4) which acts as an acid-forming fertilizer; strictly avoid nitrate-based fertilizers.\n` +
-        `- **Organic Mulch**: Maintain 8-10 cm pine sawdust or bark layer for rhizosphere buffering.`);
-  }
-  // H. Harvest, Scales, Weigh Stations & Pickers
-  else if (
-    queryLower.includes('scale') || queryLower.includes('weigh') || 
-    queryLower.includes('harvest') || queryLower.includes('tare') || 
-    queryLower.includes('ტარა') || queryLower.includes('სასწორ') || 
-    queryLower.includes('რთველ') || queryLower.includes('მოსავალ') || queryLower.includes('მკრეფავ')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `⚖️ **რთველის მიღება & ციფრული სასწორის 6 პროტოკოლი**:\n\n` +
-        `- **პროტოკოლი 1 & 2**: Bluetooth/სერიული უწყვეტი ნაკადი ან მექანიკური აწონვა ავტო-ნეტო გამოთვლით.\n` +
-        `- **პროტოკოლი 3 (პალეტიზაცია & ავტო-ტარა)**: ყუთის ტარის (მაგ. 0.35 კგ) ავტომატური გამოკლება 100%-ით ზუსტი ნეტო წონისთვის.\n` +
-        `- **მკრეფავის QR ბეჯი**: სკანირება წამში — ნეტო კილოგრამები ავტომატურად ირიცხება მკრეფავის ტარიფზე (₾/კგ).\n` +
-        `- **ცივი ჯაჭვის 45-წუთიანი ტაიმერი**: კრეფიდან სამაცივრეში მოხვედრის კონტროლი.\n\n[ACTION:harvesting:მოსავლის აღება & სასწორი]`
-      : `⚖️ **Harvest Weigh Station & 6 Scale Protocols**:\n\n` +
-        `- **Protocol 1 & 2**: Bluetooth/Serial QR Scale or Manual Scale with automatic net-weight calculation.\n` +
-        `- **Protocol 3 (Pallet Batching & Auto-Tare)**: Automatic crate tare deduction (e.g. 0.35 kg) for exact net fruit yield.\n` +
-        `- **Worker QR Badging**: Sub-second badge scanning instantly credits net kilograms to piece-rate wages.\n` +
-        `- **45-Min Cold Chain Timer**: Tracks transit from field to pre-cooling to preserve berry firmness.\n\n[ACTION:harvesting:Open Harvesting & Weigh Station]`);
-  }
-  // I. Stock & Inventory FIFO
-  else if (
-    queryLower.includes('stock') || queryLower.includes('warehouse') || 
-    queryLower.includes('საწყობ') || queryLower.includes('მარაგ') || 
-    queryLower.includes('fifo') || queryLower.includes('crate') || queryLower.includes('ყუთ')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `📦 **საწყობის FIFO და ავტომატური ჩამოწერა**:\n\n` +
-        `- **ყუთების ავტო-ჩამოწერა**: სასწორზე ყოველი დაფიქსირებული ყუთი ავტომატურად აკლდება ტარის საწყობს FIFO პრინციპით.\n` +
-        `- **აგროქიმიის ჩამოწერა**: სამუშაო დავალების დასრულება ავტომატურად აკლებს შეტანილ ლიტრებსა და კილოგრამებს.\n` +
-        `- **კრიტიკული ნაშთის განგაში**: სისტემა გაფრთხილებთ, როდესაც მარაგი მინიმალურ ზღვარს ჩამოსცდება.\n\n[ACTION:stock:საწყობის გახსნა]`
-      : `📦 **Stock FIFO & Automated Inventory Depletion**:\n\n` +
-        `- **Crate Auto-Depletion**: Every logged weighment decrements packaging stock in real time via FIFO.\n` +
-        `- **Chemical Depletion**: Completing a treatment or fertigation task automatically depletes assigned dosages.\n` +
-        `- **Safety Stock Alerts**: Real-time alerts when crates or agrochemicals drop below minimum thresholds.\n\n[ACTION:stock:Open Warehouse & Stock]`);
-  }
-  // J. GIS Mapping, Cadastre & Hectares
-  else if (
-    queryLower.includes('map') || queryLower.includes('cadastr') || 
-    queryLower.includes('რუკა') || queryLower.includes('საკადასტრო') || 
-    queryLower.includes('boundary') || queryLower.includes('polygon') || queryLower.includes('ჰექტარ') ||
-    queryLower.includes('plantation') || queryLower.includes('ნაკვეთ')
-  ) {
-    responseText = noticePrefix + (isKa
-      ? `🗺️ **GIS რუკა, საკადასტრო ძებნა და ნაკვეთის მოხაზვა**:\n\n` +
-        `- **ნაკვეთის მოძებნა**: საძიებო ზოლში შეიყვანეთ საკადასტრო კოდი ან GPS კოორდინატები და გადართეთ სატელიტურ ხედზე.\n` +
-        `- **პოლიგონის ხელსაწყო**: მონიშნეთ ნაკვეთის კუთხეები; სისტემა ავტომატურად გამოთვლის ჰექტრებსა და პერიმეტრს.\n` +
-        `- **სექტორები და რიგები**: ნაკვეთის შიგნით დაამატეთ ნერგების რიგები და სარწყავი მილები.\n\n[ACTION:design:რუკის გახსნა]`
-      : `🗺️ **GIS Satellite Mapping & Cadastral Boundaries**:\n\n` +
-        `- **Locate Parcel**: Enter Cadastral Code or GPS coordinates in the map search bar and toggle Satellite view.\n` +
-        `- **Polygon Tool**: Click vertices to seal parcel boundaries; the system auto-calculates exact area in Hectares (ha).\n` +
-        `- **Internal Vectors**: Layer sectors, seedling rows, and drip irrigation lines.\n\n[ACTION:design:Open Plantation Map]`);
-  }
-  // K. General Agricultural & System Guidance (Personalized to user's exact query)
-  else {
-    const topicSummary = userQuery.slice(0, 100);
-    responseText = noticePrefix + (isKa
-      ? `🌾 **AgriMap Pro ასისტენტი**: მიღებულია შეკითხვა **"${topicSummary}"**.\n\n` +
-        `აირჩიეთ სასურველი მიმართულება ან დააზუსტეთ მოდული (მაგ: *პროფილი და KYC, კომპანიის რეგისტრაცია, რუკა და საზღვრები, მუშახელი და დასწრება, საწყობი, მოსავლის აწონვა, ბუღალტერია ან დაავადების დიაგნოსტიკა*):\n` +
-        `- **SOP გზამკვლევი სქრინშოთებით**: იხილეთ ყველა მოდულის ნაბიჯ-ნაბიჯ ინსტრუქცია Help განყოფილებაში.\n\n[ACTION:guide:SOP გზამკვლევი] [ACTION:dashboard:მთავარი დაფა]`
-      : `🌾 **AgriMap Pro Operational Assistant**: Received your question: **"${topicSummary}"**.\n\n` +
-        `Ask specifically about any module (*Profile & KYC, Company Setup, Satellite Map & Boundaries, Workers & Attendance, Warehouse Stock, Harvest Weigh Station, Accounting, Weather, Soil pH, or Crop Diagnostics*) for exact step-by-step instructions.\n` +
-        `- You can also browse the **Visual SOP Guide with Screenshots** inside Help.\n\n[ACTION:guide:Open SOP Guide] [ACTION:dashboard:Open Dashboard]`);
-  }
-
-  // Format final response based on caller's expected mimeType/schema
   if (isAssistantSchema) {
     const text = JSON.stringify({ text: responseText, action });
     return { text, candidates: [{ content: { parts: [{ text }] } }] };
@@ -884,8 +596,11 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any, upstrea
   return { text: responseText, candidates: [{ content: { parts: [{ text: responseText }] } }] };
 }
 
-  // 4. Primary Gemini Generation Proxy
+  // 4. Primary Gemini Generation Proxy (Shared Server Token Hub + Cache)
   app.post('/api/gemini/call', async (req, res) => {
+    trackHubClient(req);
+    aiHubStats.totalRequestsServed += 1;
+
     const { contents, config, model } = req.body || {};
     const rawCustomKey = (req.headers['x-gemini-api-key'] as string) || req.body?.customApiKey;
     const customKey = cleanApiKey(rawCustomKey);
@@ -895,6 +610,23 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any, upstrea
     }
 
     const targetModel = normalizeGeminiModel(model);
+    const strictCloudOnly = requiresStrictCloudExtraction(contents, config);
+
+    // Check shared server cache for identical text-only prompts (saves tokens across LAN devices)
+    const cacheKey = !strictCloudOnly && !customKey ? buildTextCacheKey(targetModel, contents, config) : null;
+    const cached = getCachedAiResponse(cacheKey);
+    if (cached) {
+      aiHubStats.cacheHitsSaved += 1;
+      return res.json({
+        success: true,
+        text: cached.text,
+        candidates: cached.candidates,
+        groundingMetadata: cached.groundingMetadata,
+        modelUsed: cached.modelUsed,
+        isLive: true,
+        servedFromServerCache: true
+      });
+    }
 
     // Helper to attempt calling GoogleGenAI
     const tryGeminiCall = async (apiKeyToTry?: string): Promise<any> => {
@@ -910,6 +642,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any, upstrea
           success: true,
           text: response.text,
           candidates: response.candidates,
+          groundingMetadata: response.candidates?.[0]?.groundingMetadata,
           modelUsed: modelToUse
         };
       };
@@ -926,52 +659,69 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any, upstrea
     };
 
     try {
-      // 1. Try with custom key if provided, otherwise server key
+      let result: any;
       try {
-        const result = await tryGeminiCall(customKey);
-        return res.json({
-          ...result,
-          isLive: true
-        });
+        result = await tryGeminiCall(customKey);
       } catch (firstErr: any) {
-        // If custom key failed, retry once with server environment key if available
         if (customKey && resolveActiveServerKey()) {
-          const fallbackResult = await tryGeminiCall(undefined);
-          return res.json({
-            ...fallbackResult,
-            isLive: true
-          });
+          result = await tryGeminiCall(undefined);
+        } else {
+          throw firstErr;
         }
-        throw firstErr;
       }
+
+      aiHubStats.cloudCallsSucceeded += 1;
+      aiHubStats.lastCloudStatusCode = 200;
+      aiHubStats.lastCloudError = null;
+      aiHubStats.lastCloudModel = result.modelUsed || targetModel;
+
+      if (cacheKey && result.text) {
+        setCachedAiResponse(cacheKey, {
+          text: result.text,
+          candidates: result.candidates || [],
+          groundingMetadata: result.groundingMetadata,
+          modelUsed: result.modelUsed || targetModel
+        });
+      }
+
+      return res.json({
+        ...result,
+        isLive: true
+      });
     } catch (execErr: any) {
+      aiHubStats.cloudCallsFailed += 1;
       const errMsg = execErr?.message || String(execErr);
-      const isPrepayment = errMsg.includes('402') || errMsg.includes('prepayment credits');
+      const isPrepayment = errMsg.includes('402') || errMsg.includes('prepayment credits') || errMsg.includes('prepayment');
       const isQuota = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED');
-      const isInvalid = errMsg.includes('400') || errMsg.includes('API_KEY_INVALID');
+      const isInvalid = errMsg.includes('400') || errMsg.includes('API_KEY_INVALID') || errMsg.includes('API key not valid');
       const isKeyMissing = errMsg.includes('SERVER_GEMINI_KEY_MISSING') || errMsg.includes('API key must be set');
 
       const disableLocalAi = (req.headers['x-disable-local-ai'] === 'true') || req.body?.disableLocalAi === true;
+      const statusCode = isPrepayment ? 402 : isQuota ? 429 : isInvalid ? 400 : isKeyMissing ? 401 : 500;
+      aiHubStats.lastCloudStatusCode = statusCode;
+      aiHubStats.lastCloudError = errMsg.slice(0, 240);
 
       const upstreamNotice = {
-        code: isPrepayment ? 402 : isQuota ? 429 : isInvalid ? 400 : isKeyMissing ? 401 : 500,
+        code: statusCode,
         type: isPrepayment ? 'PREPAYMENT_DEPLETED' : isQuota ? 'RATE_LIMIT' : isInvalid ? 'INVALID_KEY' : isKeyMissing ? 'KEY_MISSING' : 'UNAVAILABLE',
-        title: isPrepayment ? 'Prepayment Credits Depleted (Code 402)' : isQuota ? 'Rate Limit (Code 429)' : isInvalid ? 'Invalid API Key (Code 400)' : isKeyMissing ? 'No Gemini API Key Configured' : 'API Notice',
-        message: isPrepayment 
-          ? 'Google Gemini project prepayment credits are depleted. Please add credits at https://ai.studio/projects or enter a fresh API key.' 
+        title: isPrepayment ? 'Prepayment Credits Depleted (Code 402)' : isQuota ? 'Rate Limit (Code 429)' : isInvalid ? 'Invalid API Key (Code 400)' : isKeyMissing ? 'No Gemini API Key Configured' : 'Cloud Gemini Unavailable',
+        message: isPrepayment
+          ? 'Google AI Studio project credits are depleted ($0 balance, Code 402). Update your Gemini API key or recharge credits at https://ai.studio/projects.'
           : isKeyMissing
-            ? 'No Gemini API key configured. Please enter your Gemini API key in AI Settings (AIzaSy...).'
+            ? 'No GEMINI_API_KEY is configured on the server. Configure GEMINI_API_KEY in AI Studio Settings > Secrets or your server .env file.'
             : errMsg,
         billingUrl: 'https://ai.studio/projects',
         apiKeyUrl: 'https://aistudio.google.com/apikey'
       };
 
-      // If Local AI is disabled, strictly report the error back so user can see and fix the key!
-      if (disableLocalAi) {
-        console.warn(`[Gemini Server Gateway] Local AI is disabled. Returning direct Gemini error: ${upstreamNotice.message}`);
-        return res.status(upstreamNotice.code >= 400 && upstreamNotice.code < 600 ? upstreamNotice.code : 500).json({
+      // CRITICAL: NEVER fabricate fake invoice items, fake plant disease diagnoses, fake vision metrics,
+      // or fake harvest picker rows when Cloud Gemini is unavailable!
+      if (strictCloudOnly || disableLocalAi) {
+        console.warn(`[Gemini Server Gateway] Strict cloud extraction/vision failed (${upstreamNotice.code} ${upstreamNotice.type}). Returning honest error — NO fabricated fallback.`);
+        return res.status(200).json({
           success: false,
           ok: false,
+          requiresCloudVision: strictCloudOnly,
           statusCode: upstreamNotice.code,
           error: upstreamNotice.message,
           errorType: upstreamNotice.type,
@@ -981,10 +731,8 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any, upstrea
         });
       }
 
-      console.warn(`[Gemini Server Gateway] Upstream notice: ${isInvalid ? 'Invalid API Key' : isPrepayment ? 'Prepayment credits depleted' : isQuota ? 'Quota exceeded' : 'Service unavailable'}. Seamlessly serving autonomous agricultural response.`);
-
-      // Seamless Autonomous Agricultural Knowledge Core fallback: 100% uptime with rich domain analysis
-      const fallback = synthesizeServerAutonomousResponse(contents, config, upstreamNotice);
+      console.warn(`[Gemini Server Gateway] Upstream notice (${upstreamNotice.code} ${upstreamNotice.type}). Serving local text guidance.`);
+      const fallback = synthesizeServerAutonomousResponse(contents, config);
       return res.status(200).json({
         success: true,
         text: fallback.text,
@@ -994,6 +742,282 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any, upstrea
         upstreamNotice
       });
     }
+  });
+
+  // 4b. Live Web-Grounded Gemini Search (Google Search Grounding for Communicator & Marketplace AI)
+  app.post('/api/gemini/web-search', async (req, res) => {
+    const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 600) : '';
+    const scope = ['communicator', 'marketplace', 'general'].includes(req.body?.scope) ? req.body.scope : 'general';
+    const region = typeof req.body?.region === 'string' ? req.body.region.trim().slice(0, 120) : 'Georgia';
+    const language = req.body?.language === 'ka' ? 'ka' : 'en';
+    const rawCustomKey = (req.headers['x-gemini-api-key'] as string) || req.body?.customApiKey;
+    const customKey = cleanApiKey(rawCustomKey);
+
+    if (!rawQuery) {
+      return res.status(400).json({ ok: false, isLive: false, text: '', sources: [], error: 'Missing query' });
+    }
+
+    const systemInstruction =
+      scope === 'communicator'
+        ? `You are AgriMap Pro's Georgian agricultural recruitment & partner researcher. Respond concisely in ${language === 'ka' ? 'Georgian' : 'English'}. Focus on practical leads in ${region} (service.ge, hr.ge, jobs.ge, public Facebook groups, local agro contractors).`
+        : scope === 'marketplace'
+          ? `You are AgriMap Pro's agricultural commodity price analyst. Respond concisely in ${language === 'ka' ? 'Georgian' : 'English'}. Provide current wholesale and retail price ranges in Georgia (GEL/kg) and global export benchmarks (USD/kg) with seasonal insights.`
+          : `You are AgriMap Pro's agricultural research assistant. Respond concisely in ${language === 'ka' ? 'Georgian' : 'English'}.`;
+
+    const tryGrounded = async (modelToUse: string) => {
+      const ai = getServerGenAI(customKey || undefined);
+      const response = await ai.models.generateContent({
+        model: modelToUse,
+        contents: rawQuery,
+        config: {
+          tools: [{ googleSearch: {} }],
+          systemInstruction
+        }
+      });
+
+      const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const sources = rawChunks
+        .map((c: any) => ({
+          uri: typeof c?.web?.uri === 'string' ? c.web.uri.trim() : '',
+          title: typeof c?.web?.title === 'string' ? c.web.title.trim() : ''
+        }))
+        .filter((s: any) => /^https?:\/\//i.test(s.uri))
+        .slice(0, 8);
+
+      return {
+        ok: true,
+        isLive: true,
+        text: response.text || '',
+        sources,
+        modelUsed: modelToUse
+      };
+    };
+
+    try {
+      try {
+        const result = await tryGrounded(PRIMARY_GEMINI_MODEL);
+        return res.json(result);
+      } catch (firstErr: any) {
+        const msg = firstErr?.message || String(firstErr);
+        if (msg.includes('404') || msg.includes('429') || msg.includes('not found')) {
+          const fallbackResult = await tryGrounded(FALLBACK_GEMINI_MODEL);
+          return res.json(fallbackResult);
+        }
+        throw firstErr;
+      }
+    } catch (err: any) {
+      const errMsg = err?.message || String(err);
+      const isPrepayment = errMsg.includes('402') || errMsg.includes('prepayment');
+      const isQuota = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED');
+      return res.status(200).json({
+        ok: true,
+        isLive: false,
+        text: '',
+        sources: [],
+        upstreamNotice: {
+          code: isPrepayment ? 402 : isQuota ? 429 : 503,
+          type: isPrepayment ? 'PREPAYMENT_DEPLETED' : isQuota ? 'RATE_LIMIT' : 'UNAVAILABLE',
+          message: isPrepayment
+            ? 'Live Google Search Grounding requires active AI Studio credits ($0 balance). Using curated regional portals & benchmarks.'
+            : 'Live Google Search Grounding temporarily unavailable. Using curated regional portals & benchmarks.'
+        }
+      });
+    }
+  });
+
+  // 4c. Server-Side Facebook Page Publishing (AgriMapPro Page via Graph API, credentials strictly in server env)
+  app.post('/api/social/facebook/publish', async (req, res) => {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 200) : '';
+    const messageBody = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 2000) : '';
+    const rawLink = typeof req.body?.link === 'string' ? req.body.link.trim().slice(0, 500) : '';
+    const safeLink = /^https?:\/\//i.test(rawLink) ? rawLink : '';
+
+    if (!messageBody) {
+      return res.status(400).json({ ok: false, configured: false, message: 'Announcement message is required.' });
+    }
+
+    const fullMessage = title ? `${title}\n\n${messageBody}` : messageBody;
+    const shareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+      safeLink || 'https://agrimmap.pro'
+    )}&quote=${encodeURIComponent(fullMessage)}`;
+
+    const pageId = (process.env.FACEBOOK_PAGE_ID || '').trim();
+    const pageToken = (process.env.FACEBOOK_PAGE_ACCESS_TOKEN || '').trim();
+
+    if (!pageId || !pageToken || !/^[0-9A-Za-z._-]{3,64}$/.test(pageId)) {
+      return res.status(200).json({
+        ok: false,
+        configured: false,
+        shareUrl,
+        message: 'Facebook Page API credentials (FACEBOOK_PAGE_ID and FACEBOOK_PAGE_ACCESS_TOKEN) are not set on the server yet. Use the 1-click Facebook Share link or copy the bilingual post.'
+      });
+    }
+
+    try {
+      const formBody = new URLSearchParams();
+      formBody.set('message', fullMessage);
+      if (safeLink) formBody.set('link', safeLink);
+      formBody.set('access_token', pageToken);
+
+      const fbRes = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/feed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: formBody.toString()
+      });
+      const fbData: any = await fbRes.json().catch(() => ({}));
+
+      if (!fbRes.ok || !fbData?.id) {
+        return res.status(200).json({
+          ok: false,
+          configured: true,
+          shareUrl,
+          message: fbData?.error?.message || 'Facebook Graph API rejected the publish request. Check Page permissions (pages_manage_posts).'
+        });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        configured: true,
+        postId: String(fbData.id),
+        postUrl: `https://www.facebook.com/${encodeURIComponent(String(fbData.id))}`,
+        shareUrl,
+        message: 'Announcement successfully published to the AgriMapPro Facebook Page!'
+      });
+    } catch {
+      return res.status(200).json({
+        ok: false,
+        configured: true,
+        shareUrl,
+        message: 'Network error while contacting Facebook Graph API. You can still post via the Facebook Share link.'
+      });
+    }
+  });
+
+  // 4d. Public Google-Indexable JobPosting Announcements (Schema.org JSON-LD, XSS-safe)
+  interface PublicJobAnnouncementRecord {
+    id: string;
+    title: string;
+    description: string;
+    region: string;
+    workType: string;
+    organizationName: string;
+    createdAt: string;
+  }
+  const publicJobAnnouncements = new Map<string, PublicJobAnnouncementRecord>();
+  const escapeHtml = (str: string): string =>
+    String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  app.post('/api/public/announcements', (req, res) => {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 180) : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 2000) : '';
+    const region = typeof req.body?.region === 'string' ? req.body.region.trim().slice(0, 120) : 'Georgia';
+    const workType = typeof req.body?.workType === 'string' ? req.body.workType.trim().slice(0, 80) : 'Agricultural Work';
+    const organizationName = typeof req.body?.organizationName === 'string' ? req.body.organizationName.trim().slice(0, 120) : 'AgriMapPro';
+
+    if (!title || !description) {
+      return res.status(400).json({ ok: false, message: 'Title and description are required.' });
+    }
+
+    const id = `job_${crypto.randomBytes(6).toString('hex')}`;
+    const record: PublicJobAnnouncementRecord = {
+      id,
+      title,
+      description,
+      region,
+      workType,
+      organizationName,
+      createdAt: new Date().toISOString()
+    };
+
+    if (publicJobAnnouncements.size >= 200) {
+      const oldestKey = publicJobAnnouncements.keys().next().value;
+      if (oldestKey) publicJobAnnouncements.delete(oldestKey);
+    }
+    publicJobAnnouncements.set(id, record);
+
+    const pathUrl = `/public/jobs/${id}`;
+    return res.status(201).json({
+      ok: true,
+      id,
+      path: pathUrl,
+      message: 'Public Google-indexable JobPosting announcement created.'
+    });
+  });
+
+  app.get('/public/jobs/:id', (req, res) => {
+    const id = String(req.params.id || '');
+    if (!/^[a-zA-Z0-9_-]{4,64}$/.test(id)) {
+      return res.status(400).type('text/plain').send('Invalid job announcement ID.');
+    }
+    const record = publicJobAnnouncements.get(id);
+    if (!record) {
+      return res.status(404).type('text/html').send('<!doctype html><html><body style="font-family:system-ui;padding:40px;text-align:center"><h2>Announcement Not Found</h2><p>This AgriMapPro announcement has expired or does not exist.</p></body></html>');
+    }
+
+    const validThrough = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const jsonLd = {
+      '@context': 'https://schema.org/',
+      '@type': 'JobPosting',
+      title: record.title,
+      description: record.description,
+      datePosted: record.createdAt,
+      validThrough,
+      employmentType: 'TEMPORARY',
+      hiringOrganization: {
+        '@type': 'Organization',
+        name: record.organizationName
+      },
+      jobLocation: {
+        '@type': 'Place',
+        address: {
+          '@type': 'PostalAddress',
+          addressLocality: record.region,
+          addressCountry: 'GE'
+        }
+      },
+      occupationalCategory: record.workType
+    };
+    const safeJsonLd = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
+
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(record.title)} | AgriMapPro</title>
+  <meta name="description" content="${escapeHtml(record.description.slice(0, 160))}" />
+  <script type="application/ld+json">${safeJsonLd}</script>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:24px;}
+    .card{max-width:680px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;box-shadow:0 8px 24px rgba(15,23,42,.06);}
+    .badge{display:inline-block;background:#ecfdf5;color:#047857;font-weight:700;font-size:12px;padding:4px 10px;border-radius:6px;margin-bottom:12px;}
+    h1{font-size:24px;line-height:1.3;margin:0 0 12px;}
+    .meta{color:#475569;font-size:14px;margin-bottom:20px;display:flex;flex-wrap:wrap;gap:14px;}
+    .desc{font-size:15px;line-height:1.65;white-space:pre-line;color:#1e293b;border-top:1px solid #e2e8f0;padding-top:18px;}
+    .footer{margin-top:24px;font-size:12px;color:#64748b;}
+  </style>
+</head>
+<body>
+  <article class="card">
+    <div class="badge">${escapeHtml(record.workType)} · Google Jobs Schema Verified</div>
+    <h1>${escapeHtml(record.title)}</h1>
+    <div class="meta">
+      <span><strong>Organization:</strong> ${escapeHtml(record.organizationName)}</span>
+      <span><strong>Location:</strong> ${escapeHtml(record.region)}, Georgia</span>
+      <span><strong>Posted:</strong> ${escapeHtml(record.createdAt.slice(0, 10))}</span>
+    </div>
+    <div class="desc">${escapeHtml(record.description)}</div>
+    <div class="footer">Published via AgriMapPro Enterprise Agriculture Platform</div>
+  </article>
+</body>
+</html>`;
+
+    return res.status(200).type('text/html').send(html);
   });
 
   // 5. Server-Sent Events (SSE) Gemini Streaming Proxy

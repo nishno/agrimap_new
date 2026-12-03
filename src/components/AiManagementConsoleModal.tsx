@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
     X, Sparkles, AlertTriangle, CheckCircle2, AlertCircle, RefreshCw, 
     CreditCard, Key, Server, Cpu, ExternalLink, Copy, Check, Eye, EyeOff,
@@ -15,13 +16,16 @@ import {
     subscribeToAiPlan,
     cleanApiKey, 
     getActiveGeminiApiKey, 
+    getActiveApiBaseUrl,
+    getServerAiHubStats,
     setCustomGeminiApiKey, 
     testGeminiApiKey, 
     getRecentAiProvenances,
     getLastAiProvenance,
     PRIMARY_GEMINI_MODEL,
     type GeminiTestResult,
-    type AiProvenanceRecord
+    type AiProvenanceRecord,
+    type ServerAiHubStats
 } from '../services/geminiService';
 import { AiSourceBadge } from './AiSourceBadge';
 
@@ -55,6 +59,7 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
     const [isTesting, setIsTesting] = useState(false);
     const [testResult, setTestResult] = useState<GeminiTestResult | null>(null);
     const [serverStatus, setServerStatus] = useState<any>(null);
+    const [hubStats, setHubStats] = useState<ServerAiHubStats | null>(null);
     const [provenances, setProvenances] = useState<AiProvenanceRecord[]>(() => getRecentAiProvenances());
 
     // Billing / Payment state
@@ -87,20 +92,40 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
     const selectedPack = DEFAULT_AI_CREDIT_PACKS.find(p => p.id === selectedPackId) || DEFAULT_AI_CREDIT_PACKS[1];
     const freeRemaining = Math.max(0, quota.monthlyFreeTierTotal - quota.monthlyFreeTierUsed);
 
-    // Fetch initial diagnostics and server status
+    // Close reliably on Escape key
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, onClose]);
+
+    // Fetch initial diagnostics, server status & Local Server Token Hub stats
     const fetchStatus = async () => {
         try {
-            const res = await fetch('/api/gemini/status');
-            if (res.ok) {
+            const apiBase = getActiveApiBaseUrl();
+            const res = await fetch(`${apiBase}/api/gemini/status`);
+            const ct = res.headers.get('content-type') || '';
+            if (res.ok && ct.includes('application/json')) {
                 const data = await res.json();
                 setServerStatus(data);
             }
         } catch (e) {
             console.warn('[AI Console] Failed to fetch server status:', e);
         }
+        try {
+            const stats = await getServerAiHubStats();
+            if (stats) setHubStats(stats);
+        } catch (_) {}
     };
 
     useEffect(() => {
+        if (!isOpen) return;
         setQuota(getEffectiveUserAiQuota(currentUser));
         setApiKeyInput(getActiveGeminiApiKey());
         setProvenances(getRecentAiProvenances());
@@ -122,7 +147,6 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                 apiKeyUrl: initialNotice.apiKeyUrl
             });
             if (initialNotice.code === 402 || initialNotice.type === 'PREPAYMENT_DEPLETED') {
-                // If it's prepayment, default to diagnostics tab to show root cause & resolution
                 setActiveTab('diagnostics');
             }
         } else if (reasonNotice) {
@@ -134,7 +158,7 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                 message: reasonNotice
             });
         }
-    }, [initialTab, initialNotice, reasonNotice, currentUser]);
+    }, [isOpen, initialTab, initialNotice, reasonNotice, currentUser]);
 
     // Test Gemini connection
     const handleRunTest = async () => {
@@ -144,8 +168,9 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
             const cleaned = cleanApiKey(apiKeyInput);
             const res = await testGeminiApiKey(cleaned);
             setTestResult(res);
+            fetchStatus();
             if (res.ok) {
-                toast.success(isKa ? 'Gemini 3.8 Flash კავშირი დადასტურებულია!' : 'Gemini 3.8 Flash Cloud connection verified!');
+                toast.success(isKa ? `${res.modelUsed || PRIMARY_GEMINI_MODEL} კავშირი დადასტურებულია!` : `${res.modelUsed || PRIMARY_GEMINI_MODEL} Cloud connection verified!`);
             } else if (res.statusCode === 402) {
                 toast.warning(isKa ? 'Google AI Studio: კრედიტები ამოწურულია (Code 402)' : 'Google AI Studio: Prepayment credits depleted (Code 402)');
             } else {
@@ -235,70 +260,83 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
 
     if (!isOpen) return null;
 
-    return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
-            <div className="relative w-full max-w-5xl h-[92vh] max-h-[850px] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-100">
+    const modalContent = (
+        <div
+            className="fixed inset-0 z-[99999] flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-150"
+            onClick={(e) => {
+                if (e.target === e.currentTarget) onClose();
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-label={isKa ? 'AI მართვის კონსოლი' : 'AI Management Console'}
+        >
+            <div
+                className="relative w-full max-w-5xl h-[92dvh] max-h-[860px] bg-slate-900 border border-slate-700/90 rounded-2xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-100"
+                onClick={(e) => e.stopPropagation()}
+            >
                 
                 {/* 1. CONSOLE TOP HEADER */}
-                <div className="px-6 py-4 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 border-b border-slate-800 flex items-center justify-between shrink-0">
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 via-amber-600 to-indigo-600 p-0.5 flex items-center justify-center shadow-lg shadow-amber-500/20">
-                            <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center">
-                                <Sparkles className="w-5 h-5 text-amber-400" />
+                <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-amber-500 via-amber-600 to-indigo-600 p-0.5 flex items-center justify-center shadow-lg shadow-amber-500/20 shrink-0">
+                            <div className="w-full h-full bg-slate-950 rounded-[10px] sm:rounded-[14px] flex items-center justify-center">
+                                <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
                             </div>
                         </div>
-                        <div>
-                            <div className="flex items-center gap-2">
-                                <h2 className="text-base sm:text-lg font-black text-white tracking-tight flex items-center gap-2">
+                        <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <h2 className="text-sm sm:text-lg font-black text-white tracking-tight truncate">
                                     {isKa ? 'AI მართვის კონსოლი' : 'AI Management Console'}
                                 </h2>
-                                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                    PRO ARCHITECTURE
+                                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                                    {PRIMARY_GEMINI_MODEL}
                                 </span>
                             </div>
-                            <p className="text-xs text-slate-400">
+                            <p className="text-[11px] sm:text-xs text-slate-400 truncate">
                                 {isKa 
-                                    ? 'ღრუბლოვანი ძრავის დიაგნოსტიკა • შეცდომების ანალიზი • ბარათით გადახდა • API გასაღები' 
-                                    : 'Cloud Engine Diagnostics • Error Analyzer • Card Payment & Subscriptions • API Keys'}
+                                    ? 'ღრუბლოვანი ძრავის დიაგნოსტიკა • შეცდომების ანალიზი • სერვერული ტოკენ-ჰაბი' 
+                                    : 'Cloud Engine Diagnostics • Error Analyzer • Server Token Hub'}
                             </p>
                         </div>
                     </div>
 
-                    {/* Quick Status Pill & Close Button */}
-                    <div className="flex items-center gap-3">
-                        <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-700/80 text-[11px] font-mono">
+                    {/* Quick Status Pill & Guaranteed Visible Close Button */}
+                    <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                        <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-700/80 text-[11px] font-mono">
                             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                             <span className="text-slate-300">Local Core: Ready</span>
                             <span className="text-slate-500">•</span>
                             <span className={`font-semibold ${testResult?.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
-                                {testResult?.ok ? 'Cloud: Live' : 'Cloud: Fallback'}
+                                {testResult?.ok ? 'Cloud: Live' : 'Cloud: Check'}
                             </span>
                         </div>
 
                         <button 
                             type="button" 
                             onClick={onClose}
-                            className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
-                            title={isKa ? 'დახურვა' : 'Close'}
+                            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40 transition-colors cursor-pointer shrink-0"
+                            title={isKa ? 'დახურვა (Esc)' : 'Close (Esc)'}
+                            aria-label="Close"
                         >
-                            <X className="w-5 h-5" />
+                            <X className="w-4 h-4 sm:w-5 sm:h-5" />
+                            <span className="hidden sm:inline text-xs font-bold">{isKa ? 'დახურვა' : 'Close'}</span>
                         </button>
                     </div>
                 </div>
 
-                {/* 2. NAVIGATION TABS */}
-                <div className="px-6 py-2 bg-slate-950/60 border-b border-slate-800 flex items-center gap-2 overflow-x-auto shrink-0 custom-scrollbar">
+                {/* 2. NAVIGATION TABS (Wraps cleanly — never clips on narrow/tablet screens) */}
+                <div className="px-3 sm:px-6 py-2 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
                     <button
                         type="button"
                         onClick={() => setActiveTab('diagnostics')}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
                             activeTab === 'diagnostics'
                                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
-                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
                         }`}
                     >
-                        <AlertTriangle className="w-4 h-4 text-amber-400" />
-                        <span>{isKa ? '1. შეცდომის დიაგნოსტიკა & ანალიზი' : '1. Error Diagnostics & Health'}</span>
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>{isKa ? '1. დიაგნოსტიკა' : '1. Diagnostics'}</span>
                         {(testResult?.statusCode === 402 || testResult?.statusCode === 429) && (
                             <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                         )}
@@ -307,48 +345,48 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                     <button
                         type="button"
                         onClick={() => setActiveTab('billing')}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
                             activeTab === 'billing'
                                 ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 shadow-sm'
-                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
                         }`}
                     >
-                        <CreditCard className="w-4 h-4 text-indigo-400" />
-                        <span>{isKa ? '2. ბარათით გადახდა & გამოწერა' : '2. Card Payment & Subscriptions'}</span>
-                        <span className="px-1.5 py-0.2 rounded-md bg-indigo-500/30 text-indigo-200 text-[10px] font-mono">
-                            {quota.isUnlimited ? '∞ Unlimited' : `${quota.aiCreditsBalance} Cr`}
+                        <CreditCard className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                        <span>{isKa ? '2. კვოტა & გეგმები' : '2. Quota & Plans'}</span>
+                        <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/30 text-indigo-200 text-[10px] font-mono">
+                            {quota.isUnlimited ? '∞' : `${quota.aiCreditsBalance} Cr`}
                         </span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => setActiveTab('keys')}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
                             activeTab === 'keys'
                                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
-                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
                         }`}
                     >
-                        <Key className="w-4 h-4 text-emerald-400" />
-                        <span>{isKa ? '3. Gemini API გასაღები' : '3. Gemini API Key & Cloud Setup'}</span>
+                        <Key className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>{isKa ? '3. Gemini API & Cloud' : '3. Gemini API & Cloud'}</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => setActiveTab('engine')}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
                             activeTab === 'engine'
                                 ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
-                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
                         }`}
                     >
-                        <Server className="w-4 h-4 text-cyan-400" />
-                        <span>{isKa ? '4. Local GodAI ცოდნის ბაზა' : '4. Local Knowledge Core'}</span>
+                        <Server className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                        <span>{isKa ? '4. სერვერული ტოკენ-ჰაბი' : '4. Local Server Hub'}</span>
                     </button>
                 </div>
 
                 {/* 3. TAB CONTENT PANELS */}
-                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 custom-scrollbar">
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5 custom-scrollbar">
 
                     {/* ======================================================== */}
                     {/* TAB 1: ERROR DIAGNOSTICS & ROOT CAUSE ANALYZER           */}
@@ -357,16 +395,16 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                         <div className="space-y-6">
                             
                             {/* LIVE CONNECTION TEST BAR */}
-                            <div className="p-5 rounded-2xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div className="p-4 sm:p-5 rounded-2xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                                 <div>
                                     <h3 className="text-sm font-bold text-white flex items-center gap-2">
                                         <Cpu className="w-4 h-4 text-amber-400" />
-                                        {isKa ? 'Google Gemini 3.8 Flash კავშირის რეალური ტესტი' : 'Live Google Gemini 3.8 Flash Gateway Diagnostic'}
+                                        {isKa ? `Google Gemini (${PRIMARY_GEMINI_MODEL}) კავშირის რეალური ტესტი` : `Live Google Gemini (${PRIMARY_GEMINI_MODEL}) Gateway Diagnostic`}
                                     </h3>
                                     <p className="text-xs text-slate-400 mt-1">
                                         {isKa
-                                            ? 'შეამოწმეთ ცოცხალი კავშირი, წინასწარ გადახდილი კრედიტები და API გასაღების ავტორიზაცია.'
-                                            : 'Sends a ping handshake through the server proxy to determine upstream cloud status and credit health.'}
+                                            ? 'შეამოწმეთ ცოცხალი კავშირი, პროექტის ბალანსი და სერვერის ტოკენ-პროქსის სტატუსი.'
+                                            : 'Sends a live ping through your active server gateway (AI Studio, agrimmap.pro, or Local LAN Server) to check real Cloud Gemini access.'}
                                     </p>
                                 </div>
                                 <button
@@ -931,62 +969,106 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                     )}
 
                     {/* ======================================================== */}
-                    {/* TAB 4: LOCAL GODAI KNOWLEDGE ENGINE                      */}
+                    {/* TAB 4: LOCAL SERVER TOKEN HUB & 3-STAGE ARCHITECTURE     */}
                     {/* ======================================================== */}
                     {activeTab === 'engine' && (
-                        <div className="space-y-6">
-                            
+                        <div className="space-y-5">
+                            {/* Live Server Token Hub Telemetry */}
                             <div className="p-5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-4">
-                                <div className="flex items-center justify-between">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
                                     <div>
                                         <h3 className="text-sm font-bold text-white flex items-center gap-2">
                                             <Server className="w-4 h-4 text-cyan-400" />
-                                            {isKa ? 'ავტონომიური აგრონომიული ცოდნის ბაზა (GodAI Local Core)' : 'Autonomous Agronomic Knowledge Core (GodAI Engine)'}
+                                            {isKa ? 'სერვერული AI ტოკენ-ჰაბი (ყველა მოწყობილობა იღებს სერვერიდან)' : 'Central Server AI Token Hub (All Connected Devices Share 1 Server Pool)'}
                                         </h3>
                                         <p className="text-xs text-slate-400 mt-1">
                                             {isKa
-                                                ? 'უზრუნველყოფს 100%-იან მუშაობას ინტერნეტის გარეშე და სარეზერვო პასუხებს Cloud AI-ის შეფერხებისას.'
-                                                : 'Guarantees 100% operational uptime in air-gapped plantation zones and serves automatic fallback answers.'}
+                                                ? 'მხოლოდ სერვერი ფლობს GEMINI_API_KEY-ს და ტოკენების ბალანსს. ყველა დაკავშირებული ტელეფონი/პლანშეტი იღებს AI პასუხებს სერვერიდან, ხოლო განმეორებითი კითხვები იქეშება 0 ტოკენით.'
+                                                : 'Only the server holds GEMINI_API_KEY and your shared token pool. Every connected farm tablet/phone routes AI calls through this server, and repeated queries are served from shared cache at 0 token cost.'}
                                         </p>
                                     </div>
+                                    <button
+                                        type="button"
+                                        onClick={fetchStatus}
+                                        className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                        <RefreshCw className="w-3.5 h-3.5" />
+                                        <span>{isKa ? 'განახლება' : 'Refresh Hub'}</span>
+                                    </button>
+                                </div>
 
-                                    {/* Sovereign Mode Switch */}
-                                    <div className="flex items-center gap-3">
-                                        <span className="text-xs font-bold text-slate-300">
-                                            {isKa ? 'ლოკალური AI რეჟიმი' : 'Force Sovereign Mode:'}
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                    <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800">
+                                        <span className="text-[10px] text-slate-400 uppercase font-mono block">{isKa ? 'აქტიური მოწყობილობა' : 'Connected Devices'}</span>
+                                        <span className="text-xl font-bold text-cyan-300 font-mono">{hubStats?.activeClientsCount ?? 1}</span>
+                                        <span className="text-[10px] text-slate-400 block mt-0.5">{hubStats?.isLocalHub ? 'LAN Local Hub' : 'Active Server'}</span>
+                                    </div>
+
+                                    <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800">
+                                        <span className="text-[10px] text-slate-400 uppercase font-mono block">{isKa ? 'დამუშავებული მოთხოვნა' : 'Total Served'}</span>
+                                        <span className="text-xl font-bold text-white font-mono">{hubStats?.totalRequestsServed ?? 0}</span>
+                                        <span className="text-[10px] text-emerald-400 block mt-0.5">{hubStats?.cloudCallsSucceeded ?? 0} live cloud</span>
+                                    </div>
+
+                                    <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800">
+                                        <span className="text-[10px] text-slate-400 uppercase font-mono block">{isKa ? 'ქეშით დაზოგილი' : 'Cache Tokens Saved'}</span>
+                                        <span className="text-xl font-bold text-emerald-400 font-mono">{hubStats?.cacheHitsSaved ?? 0}</span>
+                                        <span className="text-[10px] text-slate-400 block mt-0.5">{hubStats?.cachedEntriesCount ?? 0} cached entries</span>
+                                    </div>
+
+                                    <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800">
+                                        <span className="text-[10px] text-slate-400 uppercase font-mono block">{isKa ? 'სერვერის გასაღები' : 'Server Key Status'}</span>
+                                        <span className={`text-sm font-bold font-mono block mt-1 ${hubStats?.hasServerKey || serverStatus?.hasServerKey ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                            {hubStats?.maskedKey || serverStatus?.maskedKey || (isKa ? 'არ არის' : 'Not Set')}
                                         </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleToggleSovereign(!sovereignOfflineMode)}
-                                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
-                                                sovereignOfflineMode ? 'bg-amber-500' : 'bg-slate-700'
-                                            }`}
-                                        >
-                                            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                                                sovereignOfflineMode ? 'translate-x-6' : 'translate-x-1'
-                                            }`} />
-                                        </button>
+                                        <span className="text-[10px] text-slate-400 block mt-0.5">{hubStats?.keySource || serverStatus?.source || 'none'}</span>
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                                    <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800">
-                                        <span className="text-[10px] text-slate-400 uppercase font-mono block">Indexed Heuristics</span>
-                                        <span className="text-xl font-bold text-white font-mono">84 Rules</span>
-                                        <span className="text-[10px] text-emerald-400 block mt-1">Blueberry, Hazelnut & Vine</span>
+                                {/* 3-Stage Deployment Blueprint */}
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                                    <div className="p-3.5 rounded-xl bg-slate-900/60 border border-emerald-500/30 space-y-1">
+                                        <div className="text-xs font-bold text-emerald-300">1. AI Studio (Test First)</div>
+                                        <p className="text-[11px] text-slate-400 leading-relaxed">
+                                            {isKa
+                                                ? 'WMDA პროექტს ამოწურული აქვს კრედიტები (402). შეცვალეთ პროექტი ან შეავსეთ მცირე ბიუჯეტი ($5-$10) Google AI Studio-ში — ყველა ინვოისი და დიაგნოსტიკა მყისიერად ამუშავდება.'
+                                                : 'Project WMDA has $0 prepayment credits (Code 402). Switch to a valid/billed project in AI Studio ($5–$10 pay-as-you-go covers thousands of tests) to activate Vision OCR immediately.'}
+                                        </p>
                                     </div>
+                                    <div className="p-3.5 rounded-xl bg-slate-900/60 border border-indigo-500/30 space-y-1">
+                                        <div className="text-xs font-bold text-indigo-300">2. agrimmap.pro (Cloud Web)</div>
+                                        <p className="text-[11px] text-slate-400 leading-relaxed">
+                                            {isKa
+                                                ? 'გაუშვით server.ts (მაგ. Cloud Run-ზე) GEMINI_API_KEY-ით და agrimmap.pro-ს მიუთითეთ VITE_API_BASE_URL — ყველა მომხმარებელი იმუშავებს ერთ საერთო სერვერზე.'
+                                                : 'Deploy server.ts (e.g. Cloud Run) with GEMINI_API_KEY and point agrimmap.pro via VITE_API_BASE_URL so every web user shares one secure server key.'}
+                                        </p>
+                                    </div>
+                                    <div className="p-3.5 rounded-xl bg-slate-900/60 border border-cyan-500/30 space-y-1">
+                                        <div className="text-xs font-bold text-cyan-300">3. Local Farm Server (LAN Hub)</div>
+                                        <p className="text-[11px] text-slate-400 leading-relaxed">
+                                            {isKa
+                                                ? 'ლოკალურ სერვერზე ჩადეთ ერთი GEMINI_API_KEY .env-ში. ყველა ტელეფონი/პლანშეტი Wi-Fi-ით უკავშირდება სერვერს და საერთო ტოკენებს + ქეშს იყენებს.'
+                                                : 'Put one GEMINI_API_KEY in your farm PC server .env. Every connected phone/tablet on LAN routes through it and shares tokens + cached answers automatically.'}
+                                        </p>
+                                    </div>
+                                </div>
 
-                                    <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800">
-                                        <span className="text-[10px] text-slate-400 uppercase font-mono block">Scale Protocols</span>
-                                        <span className="text-xl font-bold text-white font-mono">6 Standards</span>
-                                        <span className="text-[10px] text-indigo-400 block mt-1">0.35kg auto-tare + QR</span>
-                                    </div>
-
-                                    <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800">
-                                        <span className="text-[10px] text-slate-400 uppercase font-mono block">Offline Resilience</span>
-                                        <span className="text-xl font-bold text-emerald-400 font-mono">100% Active</span>
-                                        <span className="text-[10px] text-slate-400 block mt-1">LAN Local Storage & Sync</span>
-                                    </div>
+                                {/* Sovereign Mode Switch */}
+                                <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+                                    <span className="text-xs font-bold text-slate-300">
+                                        {isKa ? 'იძულებითი ლოკალური ტექსტური რეჟიმი (ინტერნეტის გარეშე)' : 'Force Offline Text Mode (No Cloud Calls)'}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleToggleSovereign(!sovereignOfflineMode)}
+                                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                                            sovereignOfflineMode ? 'bg-amber-500' : 'bg-slate-700'
+                                        }`}
+                                    >
+                                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                            sovereignOfflineMode ? 'translate-x-6' : 'translate-x-1'
+                                        }`} />
+                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -994,16 +1076,16 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                 </div>
 
                 {/* 4. CONSOLE FOOTER */}
-                <div className="px-6 py-3.5 bg-slate-950 border-t border-slate-800 flex items-center justify-between shrink-0 text-xs">
-                    <div className="flex items-center gap-2 text-slate-400 text-[11px]">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                        <span>Platform Engine: <strong>AgriMap Pro Dual-AI Bridge</strong></span>
+                <div className="px-4 sm:px-6 py-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between shrink-0 text-xs gap-2">
+                    <div className="flex items-center gap-2 text-slate-400 text-[11px] truncate">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                        <span className="truncate">Platform Engine: <strong>AgriMap Pro Dual-AI Bridge</strong></span>
                     </div>
 
                     <button
                         type="button"
                         onClick={onClose}
-                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs cursor-pointer transition-colors"
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs cursor-pointer transition-colors shrink-0"
                     >
                         {isKa ? 'დახურვა' : 'Close Console'}
                     </button>
@@ -1011,6 +1093,11 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
             </div>
         </div>
     );
+
+    if (typeof document !== 'undefined' && document.body) {
+        return createPortal(modalContent, document.body);
+    }
+    return modalContent;
 };
 
 export default AiManagementConsoleModal;

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
     X, Sparkles, Key, CheckCircle2, AlertTriangle, AlertCircle, RefreshCw, 
     ExternalLink, Copy, Check, Eye, EyeOff, ShieldCheck, Cpu, Zap, CreditCard,
@@ -8,6 +9,7 @@ import { toast } from 'sonner';
 import { 
     cleanApiKey, 
     getActiveGeminiApiKey, 
+    getActiveApiBaseUrl,
     setCustomGeminiApiKey, 
     testGeminiApiKey, 
     triggerAiTopUpModal,
@@ -52,8 +54,10 @@ export const AiKeyDiagnosticsModal: React.FC<AiKeyDiagnosticsModalProps> = ({
     // Load active key and server status on mount
     const fetchServerStatus = async () => {
         try {
-            const res = await fetch('/api/gemini/status');
-            if (res.ok) {
+            const apiBase = getActiveApiBaseUrl();
+            const res = await fetch(`${apiBase}/api/gemini/status`);
+            const ct = res.headers.get('content-type') || '';
+            if (res.ok && ct.includes('application/json')) {
                 const data = await res.json();
                 setServerStatus(data);
             }
@@ -61,6 +65,15 @@ export const AiKeyDiagnosticsModal: React.FC<AiKeyDiagnosticsModalProps> = ({
             console.warn('[AI Diagnostics] Server status fetch failed:', e);
         }
     };
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onClose();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, onClose]);
 
     useEffect(() => {
         const stored = getActiveGeminiApiKey();
@@ -166,9 +179,17 @@ export const AiKeyDiagnosticsModal: React.FC<AiKeyDiagnosticsModalProps> = ({
 
     if (!isOpen) return null;
 
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-slate-900 border border-slate-700/80 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    const modalEl = (
+        <div
+            className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={(e) => {
+                if (e.target === e.currentTarget) onClose();
+            }}
+        >
+            <div
+                className="bg-slate-900 border border-slate-700/80 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
+                onClick={(e) => e.stopPropagation()}
+            >
                 
                 {/* Modal Header */}
                 <div className="px-6 py-4 bg-slate-850 border-b border-slate-800 flex items-center justify-between">
@@ -622,4 +643,9 @@ export const AiKeyDiagnosticsModal: React.FC<AiKeyDiagnosticsModalProps> = ({
             </div>
         </div>
     );
+
+    if (typeof document !== 'undefined' && document.body) {
+        return createPortal(modalEl, document.body);
+    }
+    return modalEl;
 };

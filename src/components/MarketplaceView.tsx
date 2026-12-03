@@ -1,12 +1,13 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import L from 'leaflet';
-import type { User, Listing, Bid, Review, ListingType, AnalysisLocation } from '../types';
+import type { User, Listing, Bid, Review, ListingType, PlantationFeature, Crop, HarvestEvent, Organization } from '../types';
 import { isValidCoordinate } from '../types';
 import type { MapComponentProps } from './MapComponent';
-import { Marker, Tooltip, Popup } from 'react-leaflet';
+import { Marker } from 'react-leaflet';
 import { MapComponent } from './MapComponent';
-import { BuildingStorefrontIcon, PlusCircleIcon, SearchIcon, CurrencyDollarIcon, StarIcon, ChatBubbleBottomCenterTextIcon, PencilSquareIcon, SparklesIcon, XCircleIcon, XIcon, MapIcon, ArrowsRightLeftIcon, ChevronLeftIcon, PlusIcon } from './Icons';
+import { PlusCircleIcon, SearchIcon, StarIcon, PencilSquareIcon, SparklesIcon, MapIcon, ChevronLeftIcon, PlusIcon } from './Icons';
 import CreateListingModal from './CreateListingModal';
+import MarketplaceAiPanel from './marketplace/MarketplaceAiPanel';
 import { getRoute } from '../services/osrmService';
 import { useLanguage } from '../contexts/LanguageContext';
 import ResizableDivider from './common/ResizableDivider';
@@ -27,6 +28,10 @@ interface MarketplaceViewProps {
     onSetFlyToBounds: (bounds: L.LatLngBoundsExpression | null) => void;
     initialListing?: Partial<Listing> | null;
     onClearInitialListing?: () => void;
+    plantationFeatures?: PlantationFeature[];
+    crops?: Crop[];
+    harvestEvents?: HarvestEvent[];
+    organizations?: Organization[];
 }
 
 const ListingDetails: React.FC<{
@@ -108,11 +113,27 @@ const ListingDetails: React.FC<{
 };
 
 const MarketplaceView: React.FC<MarketplaceViewProps> = (props) => {
-    const { currentUser, listings, onSaveListing, mapProps, onSetRoute, onSetFlyToBounds, initialListing, onClearInitialListing } = props;
+    const {
+        currentUser,
+        listings,
+        onSaveListing,
+        mapProps,
+        onSetRoute,
+        onSetFlyToBounds,
+        initialListing,
+        onClearInitialListing,
+        plantationFeatures = [],
+        crops = [],
+        harvestEvents = [],
+        organizations = []
+    } = props;
     const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+    const [aiRecommendedDraft, setAiRecommendedDraft] = useState<Listing | null>(null);
     const [activeTab, setActiveTab] = useState<'list' | 'map'>('list');
-    const { t } = useLanguage();
+    const [panelMode, setPanelMode] = useState<'listings' | 'ai'>('listings');
+    const { t, language } = useLanguage();
+    const isKa = language === 'ka';
     
     const [cropFilter, setCropFilter] = useState('');
     const [typeFilter, setTypeFilter] = useState<ListingType | 'all'>('all');
@@ -204,11 +225,11 @@ const MarketplaceView: React.FC<MarketplaceViewProps> = (props) => {
                             isRouting={isRouting}
                         />
                     ) : (
-                        <div className="flex flex-col h-full">
-                            <div className="p-6 border-b flex flex-col gap-4">
-                                <div className="flex justify-between items-center">
-                                    <h1 className="text-2xl font-black text-slate-800 tracking-tighter uppercase">{t('market.title')}</h1>
-                                    <div className="flex items-center gap-2">
+                        <div className="flex flex-col h-full overflow-hidden">
+                            <div className="p-4 sm:p-5 border-b flex flex-col gap-3 shrink-0 bg-white">
+                                <div className="flex justify-between items-center gap-2">
+                                    <h1 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tighter uppercase truncate">{t('market.title')}</h1>
+                                    <div className="flex items-center gap-2 shrink-0">
                                         {/* Only Map button: shown on tablets & mobile, hidden on PC */}
                                         <button 
                                             type="button"
@@ -219,42 +240,108 @@ const MarketplaceView: React.FC<MarketplaceViewProps> = (props) => {
                                             <span>Only Map</span>
                                         </button>
                                         <button 
-                                            onClick={() => setIsCreateModalOpen(true)} 
+                                            onClick={() => { setAiRecommendedDraft(null); setIsCreateModalOpen(true); }} 
                                             disabled={currentUser?.isGuest}
-                                            className="p-3 bg-slate-900 text-white rounded-2xl shadow-xl transition-transform active:scale-90 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer" 
+                                            className="p-2.5 bg-slate-900 text-white rounded-2xl shadow-xl transition-transform active:scale-90 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer" 
                                             title={currentUser?.isGuest ? "Verification required" : "New Listing"}
                                         >
-                                            <PlusCircleIcon className="h-6 w-6" />
+                                            <PlusCircleIcon className="h-5 w-5" />
                                         </button>
                                     </div>
                                 </div>
+
+                                {/* Mode Switcher: Marketplace Listings vs AI Market Analyst */}
                                 <div className="flex gap-1 bg-slate-100 p-1 rounded-2xl">
-                                    <button onClick={() => setTypeFilter('all')} className={`flex-1 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all ${typeFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400'}`}>All</button>
-                                    <button onClick={() => setTypeFilter('sale')} className={`flex-1 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all ${typeFilter === 'sale' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400'}`}>Sales</button>
-                                    <button onClick={() => setTypeFilter('wanted')} className={`flex-1 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all ${typeFilter === 'wanted' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-400'}`}>Wanted</button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPanelMode('listings')}
+                                        className={`flex-1 py-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                                            panelMode === 'listings'
+                                                ? 'bg-white text-slate-900 shadow-xs'
+                                                : 'text-slate-500 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        {isKa ? 'განცხადებები' : 'Listings'} ({filteredListings.length})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPanelMode('ai')}
+                                        className={`flex-1 py-2 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                                            panelMode === 'ai'
+                                                ? 'bg-emerald-600 text-white shadow-xs'
+                                                : 'text-emerald-700 hover:bg-emerald-50'
+                                        }`}
+                                    >
+                                        <SparklesIcon className="h-3.5 w-3.5" />
+                                        <span>{isKa ? 'AI ბაზრის ანალიზი' : 'AI Market Analyst'}</span>
+                                    </button>
                                 </div>
-                                <div className="relative">
-                                    <SearchIcon className="h-5 w-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
-                                    <input type="text" value={cropFilter} onChange={e => setCropFilter(e.target.value)} placeholder="Search crops..." className="w-full pl-12 pr-4 py-3 bg-slate-50 border-none rounded-2xl font-bold text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
-                                </div>
+
+                                {panelMode === 'listings' && (
+                                    <>
+                                        <div className="flex gap-1 bg-slate-100 p-1 rounded-2xl">
+                                            <button onClick={() => setTypeFilter('all')} className={`flex-1 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all cursor-pointer ${typeFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400'}`}>All</button>
+                                            <button onClick={() => setTypeFilter('sale')} className={`flex-1 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all cursor-pointer ${typeFilter === 'sale' ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400'}`}>Sales</button>
+                                            <button onClick={() => setTypeFilter('wanted')} className={`flex-1 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all cursor-pointer ${typeFilter === 'wanted' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-400'}`}>Wanted</button>
+                                        </div>
+                                        <div className="relative">
+                                            <SearchIcon className="h-5 w-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+                                            <input type="text" value={cropFilter} onChange={e => setCropFilter(e.target.value)} placeholder={isKa ? 'მოძებნეთ კულტურა...' : 'Search crops...'} className="w-full pl-12 pr-4 py-3 bg-slate-50 border-none rounded-2xl font-bold text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+                                        </div>
+                                    </>
+                                )}
                             </div>
-                            <div className="flex-grow overflow-y-auto p-4 space-y-3 bg-slate-50/50">
-                                {filteredListings.map((l, idx) => (
-                                    <div key={`listing-item-${l.id || idx}-${idx}`} onClick={() => setSelectedListing(l)} className="p-4 bg-white rounded-3xl border border-slate-200 shadow-sm hover:shadow-xl hover:scale-[1.02] transition-all cursor-pointer group">
-                                        <div className="flex justify-between items-start">
-                                            <div className="flex-1 truncate">
-                                                <h4 className="font-black text-slate-900 tracking-tight leading-none group-hover:text-blue-600 transition-colors truncate">{l.title}</h4>
-                                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-2">{l.sellerName}</p>
-                                            </div>
-                                            <div className="text-right">
-                                                <div className="text-lg font-black text-green-700 leading-none">${(l.pricePerUnit || l.auctionDetails?.currentPrice || 0).toFixed(1)}</div>
-                                                <div className="text-[9px] font-black text-slate-400 uppercase tracking-tighter mt-1">per {l.unit}</div>
+
+                            {panelMode === 'ai' ? (
+                                <div className="flex-1 min-h-0 overflow-hidden">
+                                    <MarketplaceAiPanel
+                                        listings={listings}
+                                        bids={props.bids}
+                                        reviews={props.reviews}
+                                        plantationFeatures={plantationFeatures}
+                                        crops={crops}
+                                        harvestEvents={harvestEvents}
+                                        organizations={organizations}
+                                        isKa={isKa}
+                                        onSelectListing={(listing) => setSelectedListing(listing)}
+                                        onCreateListingWithRecommendation={!currentUser?.isGuest ? (draft) => {
+                                            setAiRecommendedDraft({
+                                                id: '',
+                                                title: draft.title,
+                                                cropType: draft.cropType,
+                                                pricePerUnit: draft.pricePerUnit || 1,
+                                                unit: 'kg',
+                                                quantity: 100,
+                                                type: 'sale',
+                                                status: 'active',
+                                                sellerId: currentUser?.id || '',
+                                                sellerName: currentUser?.name || '',
+                                                location: mapProps.center,
+                                                createdAt: new Date().toISOString()
+                                            } as unknown as Listing);
+                                            setIsCreateModalOpen(true);
+                                        } : undefined}
+                                    />
+                                </div>
+                            ) : (
+                                <div className="flex-grow overflow-y-auto p-4 space-y-3 bg-slate-50/50">
+                                    {filteredListings.map((l, idx) => (
+                                        <div key={`listing-item-${l.id || idx}-${idx}`} onClick={() => setSelectedListing(l)} className="p-4 bg-white rounded-3xl border border-slate-200 shadow-sm hover:shadow-xl hover:scale-[1.02] transition-all cursor-pointer group">
+                                            <div className="flex justify-between items-start">
+                                                <div className="flex-1 truncate">
+                                                    <h4 className="font-black text-slate-900 tracking-tight leading-none group-hover:text-blue-600 transition-colors truncate">{l.title}</h4>
+                                                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-2">{l.sellerName}</p>
+                                                </div>
+                                                <div className="text-right">
+                                                    <div className="text-lg font-black text-green-700 leading-none">${(l.pricePerUnit || l.auctionDetails?.currentPrice || 0).toFixed(1)}</div>
+                                                    <div className="text-[9px] font-black text-slate-400 uppercase tracking-tighter mt-1">per {l.unit}</div>
+                                                </div>
                                             </div>
                                         </div>
-                                    </div>
-                                ))}
-                                {filteredListings.length === 0 && <p className="text-center py-20 text-[10px] font-black text-slate-300 uppercase tracking-widest">No listings match filters.</p>}
-                            </div>
+                                    ))}
+                                    {filteredListings.length === 0 && <p className="text-center py-20 text-[10px] font-black text-slate-300 uppercase tracking-widest">No listings match filters.</p>}
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>
@@ -326,11 +413,11 @@ const MarketplaceView: React.FC<MarketplaceViewProps> = (props) => {
             {isCreateModalOpen && currentUser && (
                 <CreateListingModal 
                     isOpen={isCreateModalOpen}
-                    onClose={() => setIsCreateModalOpen(false)}
-                    onSave={(data, file) => { props.onSaveListing(data, file); setIsCreateModalOpen(false); }}
+                    onClose={() => { setIsCreateModalOpen(false); setAiRecommendedDraft(null); }}
+                    onSave={(data, file) => { props.onSaveListing(data, file); setIsCreateModalOpen(false); setAiRecommendedDraft(null); }}
                     currentUser={currentUser}
                     mapCenter={mapProps.center}
-                    listingToEdit={null}
+                    listingToEdit={aiRecommendedDraft}
                 />
             )}
         </div>

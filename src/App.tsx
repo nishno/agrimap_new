@@ -6587,7 +6587,7 @@ const App: React.FC = () => {
                     onAddTask={canManageActiveOrg ? handleAddTask : undefined}
                 />
             );
-            case 'marketplace': return <MarketplaceView currentUser={currentUser} listings={listings || []} bids={bids || []} reviews={reviews || []} onSetReviews={setReviews} onSaveListing={handleSaveListing} onAddBid={handleAddBid} mapProps={mapProps} onSetRoute={() => {}} onSetFlyToBounds={setFlyToBounds} />;
+            case 'marketplace': return <MarketplaceView currentUser={currentUser} listings={listings || []} bids={bids || []} reviews={reviews || []} onSetReviews={setReviews} onSaveListing={handleSaveListing} onAddBid={handleAddBid} mapProps={mapProps} onSetRoute={() => {}} onSetFlyToBounds={setFlyToBounds} plantationFeatures={plantationFeatures || []} crops={crops || []} harvestEvents={activeHarvestEvents || harvestEvents || []} organizations={organizations || []} />;
             case 'harvesting': 
                 if (!activeOrgId && !isSystemAdmin) return <EnterpriseLock onSwitchToFounders={() => setAppMode('founders')} />;
                 return <HarvestingView 
@@ -6730,6 +6730,9 @@ const App: React.FC = () => {
                     canManageJoinRequests={canManageActiveOrg}
                     onApproveJoinRequest={handleApproveJoinRequest}
                     onDeclineJoinRequest={handleDeclineJoinRequest}
+                    workAssignments={workAssignments || []}
+                    harvestEvents={activeHarvestEvents || harvestEvents || []}
+                    harvestEntries={harvestEntries || []}
                 />
             );
             case 'stock': 
@@ -7783,7 +7786,11 @@ const App: React.FC = () => {
             {isAiConsoleOpen && (
                 <AiManagementConsoleModal 
                     isOpen={isAiConsoleOpen}
-                    onClose={() => setIsAiConsoleOpen(false)}
+                    onClose={() => {
+                        setIsAiConsoleOpen(false);
+                        setIsAiDiagnosticsModalOpen(false);
+                        setIsAiTopUpModalOpen(false);
+                    }}
                     currentUser={currentUser}
                     onUpdateUser={handleUpdateUser}
                     initialTab={aiConsoleTab}

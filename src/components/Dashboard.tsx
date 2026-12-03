@@ -1060,6 +1060,15 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   onOpenAiHub={handleOpenAiHub}
                   onRefreshAnalysis={handleRefreshAnalysis}
                   isLoading={isAiLoading}
+                  workAssignments={props.workAssignments}
+                  harvestEvents={props.harvestEvents}
+                  harvestEntries={props.harvestEntries}
+                  employees={props.employees}
+                  allUsers={props.allUsers || props.users}
+                  organizations={props.organizations}
+                  forumPosts={props.forumPosts}
+                  activeOrgId={props.activeOrgId}
+                  onNavigateMode={props.onNavigateMode}
               />
           );
           case 'choose_goal': return (

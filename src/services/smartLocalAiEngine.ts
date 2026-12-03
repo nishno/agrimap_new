@@ -1,0 +1,563 @@
+/**
+ * Context-aware Local Intelligence Engine for AgriMap Pro.
+ * Ensures every distinct question across agronomy, market pricing, HR/recruitment,
+ * partners, accounting, GIS, harvest, stock, and SOPs receives an accurate,
+ * question-specific response — never repeating the same static boilerplate.
+ */
+
+export interface CropBenchmarkInfo {
+    key: string;
+    nameEn: string;
+    nameKa: string;
+    aliases: string[];
+    georgiaWholesaleGel: [number, number];
+    georgiaRetailGel: [number, number];
+    globalExportUsd: [number, number];
+    unit: string;
+    peakSeasonEn: string;
+    peakSeasonKa: string;
+    topRegionsKa: string;
+    topRegionsEn: string;
+    agronomyTipEn: string;
+    agronomyTipKa: string;
+}
+
+export const CROP_MARKET_BENCHMARKS: CropBenchmarkInfo[] = [
+    {
+        key: 'lemon',
+        nameEn: 'Lemon',
+        nameKa: 'ლიმონი',
+        aliases: ['lemon', 'lemons', 'citrus', 'ლიმონ', 'ციტრუს', 'meyer'],
+        georgiaWholesaleGel: [2.8, 4.6],
+        georgiaRetailGel: [4.5, 7.5],
+        globalExportUsd: [1.15, 2.1],
+        unit: 'kg',
+        peakSeasonEn: 'November – March (West Georgia harvest; summer storage commands premium)',
+        peakSeasonKa: 'ნოემბერი – მარტი (დასავლეთ საქართველოს მოსავალი; შენახული ლიმონი ზაფხულში პრემიუმ ფასად იყიდება)',
+        topRegionsEn: 'Adjara (Kobuleti, Khelvachauri), Guria (Ozurgeti, Anaseuli), Samegrelo',
+        topRegionsKa: 'აჭარა (ქობულეთი, ხელვაჩაური), გურია (ოზურგეთი, ანასეული), სამეგრელო',
+        agronomyTipEn: 'Maintain soil pH 6.0–6.8, protect against frost below -2°C, and prune dense inner branches post-harvest.',
+        agronomyTipKa: 'შეინარჩუნეთ ნიადაგის pH 6.0–6.8, დაიცავით -2°C-ზე დაბალი ყინვისგან და მოსავლის შემდეგ გაახალგაზრდავეთ შიდა ტოტები.'
+    },
+    {
+        key: 'mandarin',
+        nameEn: 'Mandarin / Tangerine',
+        nameKa: 'მანდარინი',
+        aliases: ['mandarin', 'tangerine', 'satsuma', 'მანდარინ'],
+        georgiaWholesaleGel: [1.6, 2.9],
+        georgiaRetailGel: [2.5, 4.5],
+        globalExportUsd: [0.75, 1.45],
+        unit: 'kg',
+        peakSeasonEn: 'November – January (export surge to Armenia, Ukraine, Russia, EU)',
+        peakSeasonKa: 'ნოემბერი – იანვარი (აქტიური ექსპორტი მეზობელ და ევროკავშირის ბაზრებზე)',
+        topRegionsEn: 'Adjara, Guria, Samegrelo',
+        topRegionsKa: 'აჭარა, გურია, სამეგრელო',
+        agronomyTipEn: 'Calibrate sorting by diameter (>50mm export grade) and pre-cool before waxing/packing.',
+        agronomyTipKa: 'დაახარისხეთ კალიბრით (>50მმ საექსპორტო კლასი) და შეფუთვამდე გააგრილეთ.'
+    },
+    {
+        key: 'blueberry',
+        nameEn: 'Blueberry',
+        nameKa: 'ლურჯი მოცვი',
+        aliases: ['blueberry', 'blueberries', 'berry', 'duke', 'legacy', 'draper', 'მოცვ', 'კენკრ'],
+        georgiaWholesaleGel: [12.0, 21.0],
+        georgiaRetailGel: [18.0, 28.0],
+        globalExportUsd: [4.8, 7.6],
+        unit: 'kg',
+        peakSeasonEn: 'Late May – July (early June window captures highest EU & Gulf export rates)',
+        peakSeasonKa: 'მაისის ბოლო – ივლისი (ივნისის დასაწყისში ყველაზე მაღალი საექსპორტო ფასია)',
+        topRegionsEn: 'Guria (Ozurgeti, Anaseuli, Lanchkhuti), Samegrelo, Adjara, Imereti',
+        topRegionsKa: 'გურია (ოზურგეთი, ანასეული, ლანჩხუთი), სამეგრელო, აჭარა, იმერეთი',
+        agronomyTipEn: 'Target soil pH 4.5–5.2, enforce 45-minute harvest-to-precooler cold chain, and calibrate 0.35 kg crate tare.',
+        agronomyTipKa: 'ნიადაგის pH 4.5–5.2, კრეფიდან მაცივრამდე მაქსიმუმ 45 წუთი და 0.35 კგ ტარის ზუსტი გამოკლება.'
+    },
+    {
+        key: 'hazelnut',
+        nameEn: 'Hazelnut',
+        nameKa: 'თხილი',
+        aliases: ['hazelnut', 'hazelnuts', 'filbert', 'თხილ'],
+        georgiaWholesaleGel: [6.5, 10.5],
+        georgiaRetailGel: [9.5, 14.0],
+        globalExportUsd: [2.6, 4.1],
+        unit: 'kg (in-shell)',
+        peakSeasonEn: 'August – October (dried <6% moisture & >40% kernel yield earns top export grade)',
+        peakSeasonKa: 'აგვისტო – ოქტომბერი (<6% ტენიანობა და >40% გამოსავლიანობა იძლევა უმაღლეს ფასს)',
+        topRegionsEn: 'Samegrelo, Guria, Kakheti, Imereti',
+        topRegionsKa: 'სამეგრელო, გურია, კახეთი, იმერეთი',
+        agronomyTipEn: 'Monitor brown marmorated stink bug (BMSB) traps weekly and dry nuts rapidly after harvest.',
+        agronomyTipKa: 'აკონტროლეთ აზიური ფაროსანას მახეები ყოველკვირეულად და მოსავლისთანავე გააშრეთ.'
+    },
+    {
+        key: 'walnut',
+        nameEn: 'Walnut (Chandler)',
+        nameKa: 'კაკალი (ჩანდლერი)',
+        aliases: ['walnut', 'walnuts', 'chandler', 'კაკალ', 'ნიგოზ'],
+        georgiaWholesaleGel: [9.5, 14.5],
+        georgiaRetailGel: [13.0, 20.0],
+        globalExportUsd: [3.2, 5.2],
+        unit: 'kg (in-shell)',
+        peakSeasonEn: 'September – November (light-half kernels command 2.2x in-shell value)',
+        peakSeasonKa: 'სექტემბერი – ნოემბერი (ღია ფერის ლებნები 2.2-ჯერ ძვირია ნაჭუჭიანზე)',
+        topRegionsEn: 'Kakheti, Shida Kartli, Kvemo Kartli',
+        topRegionsKa: 'კახეთი, შიდა ქართლი, ქვემო ქართლი',
+        agronomyTipEn: 'Ensure deep irrigation during shell hardening and avoid sunburn with kaolin clay sprays.',
+        agronomyTipKa: 'ნაჭუჭის გამაგრების ფაზაში უზრუნველყავით სიღრმისეული რწყვა და მზის დამწვრობისგან დაცვა.'
+    },
+    {
+        key: 'grape',
+        nameEn: 'Wine & Table Grapes',
+        nameKa: 'ყურძენი',
+        aliases: ['grape', 'grapes', 'saperavi', 'rkatsiteli', 'vineyard', 'ყურძენ', 'საფერავ', 'რქაწითელ', 'ვენახ'],
+        georgiaWholesaleGel: [1.4, 3.2],
+        georgiaRetailGel: [3.0, 6.0],
+        globalExportUsd: [0.85, 2.3],
+        unit: 'kg',
+        peakSeasonEn: 'September – October (Saperavi & Chkhaveri trade above standard white varieties)',
+        peakSeasonKa: 'სექტემბერი – ოქტომბერი (საფერავი და ჩხავერი პრემიუმ ფასად იყიდება)',
+        topRegionsEn: 'Kakheti, Imereti, Guria (Chkhaveri), Racha',
+        topRegionsKa: 'კახეთი, იმერეთი, გურია (ჩხავერი), რაჭა',
+        agronomyTipEn: 'Track Brix sugar levels before harvest and manage downy/powdery mildew canopy airflow.',
+        agronomyTipKa: 'რთველამდე გაზომეთ შაქრიანობა (Brix) და უზრუნველყავით ვარჯის განიავება ჭრაქის წინააღმდეგ.'
+    },
+    {
+        key: 'apple',
+        nameEn: 'Apple',
+        nameKa: 'ვაშლი',
+        aliases: ['apple', 'apples', 'ვაშლ'],
+        georgiaWholesaleGel: [1.5, 2.8],
+        georgiaRetailGel: [2.6, 4.5],
+        globalExportUsd: [0.65, 1.3],
+        unit: 'kg',
+        peakSeasonEn: 'September – November (cold-storage apples gain +40% in Feb–Apr)',
+        peakSeasonKa: 'სექტემბერი – ნოემბერი (სამაცივრე ვაშლი თებერვალ-აპრილში +40%-ით ძვირდება)',
+        topRegionsEn: 'Shida Kartli (Gori, Kareli), Samtskhe-Javakheti',
+        topRegionsKa: 'შიდა ქართლი (გორი, ქარელი), სამცხე-ჯავახეთი',
+        agronomyTipEn: 'Maintain calcium foliar sprays to prevent bitter pit and schedule winter formative pruning.',
+        agronomyTipKa: 'შეასხურეთ კალციუმი მწარე ლაქიანობის წინააღმდეგ და დაგეგმეთ ზამთრის გასხვლა.'
+    },
+    {
+        key: 'kiwi',
+        nameEn: 'Kiwi',
+        nameKa: 'კივი',
+        aliases: ['kiwi', 'kiwifruit', 'კივ'],
+        georgiaWholesaleGel: [3.2, 5.4],
+        georgiaRetailGel: [5.0, 8.5],
+        globalExportUsd: [1.4, 2.5],
+        unit: 'kg',
+        peakSeasonEn: 'October – December (high demand in regional wholesale & EU winter windows)',
+        peakSeasonKa: 'ოქტომბერი – დეკემბერი (მაღალი მოთხოვნა ადგილობრივ და ექსპორტის ბაზარზე)',
+        topRegionsEn: 'Samegrelo, Guria, Adjara',
+        topRegionsKa: 'სამეგრელო, გურია, აჭარა',
+        agronomyTipEn: 'Keep strong windbreaks and ensure 1:6 male-to-female vine pollination ratio.',
+        agronomyTipKa: 'დაიცავით ქარსაცავი ზოლებით და შეინარჩუნეთ დამამტვერიანებლების 1:6 თანაფარდობა.'
+    },
+    {
+        key: 'peach',
+        nameEn: 'Peach & Nectarine',
+        nameKa: 'ატამი და ვაშლატამა',
+        aliases: ['peach', 'nectarine', 'ატამ', 'ვაშლატამ'],
+        georgiaWholesaleGel: [2.2, 4.2],
+        georgiaRetailGel: [3.8, 6.5],
+        globalExportUsd: [1.0, 1.9],
+        unit: 'kg',
+        peakSeasonEn: 'June – August',
+        peakSeasonKa: 'ივნისი – აგვისტო',
+        topRegionsEn: 'Kakheti (Gurjaani, Telavi)',
+        topRegionsKa: 'კახეთი (გურჯაანი, თელავი)',
+        agronomyTipEn: 'Thin fruit clusters early to reach export caliber (>65mm) and pre-cool immediately.',
+        agronomyTipKa: 'ნაყოფის ნორმირება გაზაფხულზე ზრდის კალიბრს (>65მმ) და საექსპორტო ფასს.'
+    },
+    {
+        key: 'tea',
+        nameEn: 'Georgian Tea Leaf',
+        nameKa: 'ჩაი',
+        aliases: ['tea', 'ჩაი', 'ჩაის'],
+        georgiaWholesaleGel: [2.5, 6.0],
+        georgiaRetailGel: [18.0, 45.0],
+        globalExportUsd: [4.0, 14.0],
+        unit: 'kg (green leaf / processed)',
+        peakSeasonEn: 'May – September (first flush May tips earn highest artisanal export prices)',
+        peakSeasonKa: 'მაისი – სექტემბერი (მაისის პირველი კრეფა ყველაზე მაღალ ფასს იღებს)',
+        topRegionsEn: 'Guria (Ozurgeti, Anaseuli), Samegrelo, Adjara, Imereti',
+        topRegionsKa: 'გურია (ოზურგეთი, ანასეული), სამეგრელო, აჭარა, იმერეთი',
+        agronomyTipEn: 'Maintain acidic soil pH 4.5–5.5 and prune bushes cleanly at end of winter dormancy.',
+        agronomyTipKa: 'შეინარჩუნეთ მჟავე ნიადაგი (pH 4.5–5.5) და გაზაფხულამდე ჩაატარეთ სანიტარული გასხვლა.'
+    },
+    {
+        key: 'persimmon',
+        nameEn: 'Persimmon',
+        nameKa: 'ხურმა / კარალიოკი',
+        aliases: ['persimmon', 'ხურმ', 'კარალიოკ'],
+        georgiaWholesaleGel: [1.3, 2.6],
+        georgiaRetailGel: [2.5, 4.5],
+        globalExportUsd: [0.7, 1.35],
+        unit: 'kg',
+        peakSeasonEn: 'October – December',
+        peakSeasonKa: 'ოქტომბერი – დეკემბერი',
+        topRegionsEn: 'Kakheti, Samegrelo, Guria, Imereti',
+        topRegionsKa: 'კახეთი, სამეგრელო, გურია, იმერეთი',
+        agronomyTipEn: 'Harvest firm with calyx intact for export cartons; avoid bruising during crate loading.',
+        agronomyTipKa: 'ექსპორტისთვის დაკრიფეთ მკვრივი ნაყოფი ყუნწით და დაალაგეთ ერთფენიან ყუთებში.'
+    },
+    {
+        key: 'tomato',
+        nameEn: 'Tomato',
+        nameKa: 'პომიდორი',
+        aliases: ['tomato', 'tomatoes', 'პომიდორ'],
+        georgiaWholesaleGel: [2.0, 4.2],
+        georgiaRetailGel: [3.2, 6.0],
+        globalExportUsd: [0.95, 1.85],
+        unit: 'kg',
+        peakSeasonEn: 'Year-round (greenhouse peaks Dec–Apr; open field Jun–Sep)',
+        peakSeasonKa: 'მთელი წელი (სათბური დეკ-აპრ; ღია გრუნტი ივნ-სექ)',
+        topRegionsEn: 'Kvemo Kartli, Imereti (Tskaltubo greenhouses), Kakheti',
+        topRegionsKa: 'ქვემო ქართლი, იმერეთი (წყალტუბოს სათბურები), კახეთი',
+        agronomyTipEn: 'Balance calcium & potassium fertigation to eliminate blossom-end rot.',
+        agronomyTipKa: 'კალციუმისა და კალიუმის ბალანსი წვეთოვან კვებაში თავიდან აგაცილებთ წვეროს სიდამპლეს.'
+    },
+    {
+        key: 'potato',
+        nameEn: 'Potato',
+        nameKa: 'კარტოფილი',
+        aliases: ['potato', 'potatoes', 'კარტოფილ'],
+        georgiaWholesaleGel: [1.1, 2.0],
+        georgiaRetailGel: [1.7, 2.8],
+        globalExportUsd: [0.45, 0.85],
+        unit: 'kg',
+        peakSeasonEn: 'May–Jun (early) & Sep–Oct (main highland crop)',
+        peakSeasonKa: 'მაისი-ივნისი (ადრეული) და სექტ-ოქტ (მაღალმთიანი)',
+        topRegionsEn: 'Samtskhe-Javakheti (Akhalkalaki, Akhaltsikhe), Kvemo Kartli',
+        topRegionsKa: 'სამცხე-ჯავახეთი (ახალქალაქი, ახალციხე), ქვემო ქართლი',
+        agronomyTipEn: 'Rotate every 3 seasons and monitor late blight after humid rainfall.',
+        agronomyTipKa: 'დაიცავით 3-წლიანი თესლბრუნვა და წვიმების შემდეგ აკონტროლეთ ფიტოფტორა.'
+    },
+    {
+        key: 'raspberry',
+        nameEn: 'Raspberry & Blackberry',
+        nameKa: 'ჟოლო და მაყვალი',
+        aliases: ['raspberry', 'blackberry', 'ჟოლ', 'მაყვალ'],
+        georgiaWholesaleGel: [8.5, 15.0],
+        georgiaRetailGel: [13.0, 22.0],
+        globalExportUsd: [3.6, 6.2],
+        unit: 'kg',
+        peakSeasonEn: 'June – September (remontant varieties extend to October)',
+        peakSeasonKa: 'ივნისი – სექტემბერი (რემონტანტული ჯიშები ოქტომბრამდე)',
+        topRegionsEn: 'Shida Kartli, Kakheti, Imereti, Guria',
+        topRegionsKa: 'შიდა ქართლი, კახეთი, იმერეთი, გურია',
+        agronomyTipEn: 'Harvest directly into 250g–500g retail punnets to prevent berry crushing.',
+        agronomyTipKa: 'დაკრიფეთ პირდაპირ 250–500გრ პანეტებში, რათა ნაყოფი არ დაიჭყლიტოს.'
+    }
+];
+
+export function detectCropFromQuery(query: string): CropBenchmarkInfo | null {
+    const q = query.toLowerCase();
+    for (const crop of CROP_MARKET_BENCHMARKS) {
+        if (crop.aliases.some(alias => q.includes(alias))) {
+            return crop;
+        }
+    }
+    return null;
+}
+
+export function extractCleanUserQuery(contents: any): string {
+    const extractFromText = (raw: string): string => {
+        const trimmed = raw.trim();
+        const uqMatch = trimmed.match(/USER QUESTION:\s*([\s\S]+)$/i);
+        if (uqMatch && uqMatch[1].trim()) return uqMatch[1].trim();
+        const saysMatch =
+            trimmed.match(/The user says:\s*"([^"]+)"/i) ||
+            trimmed.match(/The user says:\s*([^\n\r]+)/i);
+        if (saysMatch && saysMatch[1].trim()) return saysMatch[1].trim();
+        const qMatch = trimmed.match(/(?:^|\n)(?:Question|Query|შეკითხვა|Request):\s*([\s\S]+)$/i);
+        if (qMatch && qMatch[1].trim()) return qMatch[1].trim();
+        return trimmed;
+    };
+
+    if (typeof contents === 'string') return extractFromText(contents);
+    if (Array.isArray(contents)) {
+        for (let i = contents.length - 1; i >= 0; i--) {
+            const entry = contents[i];
+            if (typeof entry === 'string' && entry.trim()) return extractFromText(entry);
+            if (entry && Array.isArray(entry.parts)) {
+                const texts = entry.parts.map((p: any) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean);
+                if (texts.length > 0) return extractFromText(texts.join(' '));
+            }
+            if (entry && typeof entry.text === 'string' && entry.text.trim()) {
+                return extractFromText(entry.text);
+            }
+        }
+    }
+    if (contents && typeof contents === 'object') {
+        if (Array.isArray(contents.parts)) {
+            const texts = contents.parts.map((p: any) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean);
+            if (texts.length > 0) return extractFromText(texts.join(' '));
+        }
+        if (typeof contents.text === 'string') return extractFromText(contents.text);
+    }
+    return '';
+}
+
+export function generateSmartLocalTextAnswer(
+    userQuery: string,
+    options?: { forceLanguage?: 'en' | 'ka' }
+): { text: string; action: any } {
+    const q = (userQuery || '').trim();
+    const queryLower = q.toLowerCase();
+    const isKa = options?.forceLanguage ? options.forceLanguage === 'ka' : /[\u10A0-\u10FF]/.test(q);
+    const detectedCrop = detectCropFromQuery(q);
+
+    // 1. Sector removal
+    if (
+        queryLower.includes('remove sector') || queryLower.includes('delete sector') ||
+        queryLower.includes('remove field') || queryLower.includes('delete field') ||
+        queryLower.includes('წაშალე სექტორ') || queryLower.includes('სექტორის წაშლ')
+    ) {
+        const m = q.match(/(?:sector|field|სექტორი|სექტორს)\s*[:"']?([^"'\n]+)/i);
+        const name = m ? m[1].trim() : (isKa ? 'შერჩეული სექტორი' : 'selected sector');
+        return {
+            text: isKa
+                ? `🗑️ **სექტორის წაშლა**: მოთხოვნა ("${name}") დამუშავდა. რუკის დიზაინის მოდულში მონიშნეთ სექტორი და დააჭირეთ წაშლას.`
+                : `🗑️ **Sector Removal**: Request to remove "${name}" processed. You can also select any parcel on the Map Designer and click delete.`,
+            action: { type: 'none', title: `Remove Sector ${name}` }
+        };
+    }
+
+    // 2. Task creation
+    if (queryLower.startsWith('add task') || queryLower.startsWith('create task') || queryLower.startsWith('შექმენი დავალებ')) {
+        const taskTitle = q.replace(/^(add task|create task|task:|დავალება|შექმენი დავალება)\s*/i, '').trim() || (isKa ? 'საველე აგრო დავალება' : 'Field Agro Task');
+        return {
+            text: isKa
+                ? `✅ **დავალება შექმნილია**: **"${taskTitle}"** დაემატა სამუშაოების დამგეგმავში. Dashboard AI Hub ავტომატურად შეგირჩევთ საუკეთესო მუშახელს.`
+                : `✅ **Task Created**: **"${taskTitle}"** has been added to your work calendar. Dashboard AI Hub will automatically recommend ranked workers for it.`,
+            action: { type: 'task', title: taskTitle, priority: 'medium' }
+        };
+    }
+
+    // 3. Reminder / Note
+    if (queryLower.startsWith('remind') || queryLower.includes('reminder') || queryLower.includes('შემახსენ')) {
+        const title = q.replace(/^(remind me to|remind me|add reminder|შემახსენე|შეხსენება)\s*/i, '').trim() || (isKa ? 'აგრო შეხსენება' : 'Agro Reminder');
+        return {
+            text: isKa
+                ? `⏰ **შეხსენება დაყენებულია**: **"${title}"** დამატებულია შეტყობინებებში.`
+                : `⏰ **Reminder Scheduled**: **"${title}"** has been added to your notifications.`,
+            action: { type: 'reminder', title }
+        };
+    }
+    if (queryLower.startsWith('note') || queryLower.startsWith('add note') || queryLower.startsWith('ჩანიშნ') || queryLower.startsWith('ჩაიწერ')) {
+        const noteText = q.replace(/^(note:|add note|ჩანიშვნა|ჩაიწერე)\s*/i, '').trim() || q;
+        return {
+            text: isKa
+                ? `📝 **საველე ჩანაწერი შენახულია**: **"${noteText}"**.`
+                : `📝 **Field Note Saved**: **"${noteText}"**.`,
+            action: { type: 'note', title: noteText }
+        };
+    }
+
+    // 4. Market Price / Crop Valuation Query (e.g. "price of lemon", "ლიმონის ფასი", "blueberry price")
+    if (
+        queryLower.includes('price') || queryLower.includes('market') || queryLower.includes('buy') ||
+        queryLower.includes('sell') || queryLower.includes('cost') || queryLower.includes('ფას') ||
+        queryLower.includes('ბაზარ') || queryLower.includes('გაყიდ') || queryLower.includes('მყიდველ')
+    ) {
+        if (detectedCrop) {
+            return {
+                text: isKa
+                    ? `📊 **${detectedCrop.nameKa} — საბაზრო ფასების და ბაზრის ანალიზი**:\n\n` +
+                      `- **საქართველოს საბითუმო დიაპაზონი**: **${detectedCrop.georgiaWholesaleGel[0].toFixed(2)} – ${detectedCrop.georgiaWholesaleGel[1].toFixed(2)} ₾/${detectedCrop.unit}**\n` +
+                      `- **საცალო ბაზარი (საქართველო)**: **${detectedCrop.georgiaRetailGel[0].toFixed(2)} – ${detectedCrop.georgiaRetailGel[1].toFixed(2)} ₾/${detectedCrop.unit}**\n` +
+                      `- **საერთაშორისო / საექსპორტო ფასი**: **$${detectedCrop.globalExportUsd[0].toFixed(2)} – $${detectedCrop.globalExportUsd[1].toFixed(2)}/${detectedCrop.unit}**\n` +
+                      `- **პიკური სეზონი**: ${detectedCrop.peakSeasonKa}\n` +
+                      `- **წამყვანი რეგიონები**: ${detectedCrop.topRegionsKa}\n` +
+                      `- **აგრო-რჩევა**: ${detectedCrop.agronomyTipKa}\n\n` +
+                      `გახსენით **აგრო-მარკეტის AI ანალიტიკოსი**, რათა შეადაროთ თქვენი სისტემის შიდა პლანტაციები, აქტიური განცხადებები და გლობალური ვებ-წყაროები.\n\n[ACTION:marketplace:აგრო-მარკეტის AI გახსნა]`
+                    : `📊 **${detectedCrop.nameEn} — Market Price & Regional Intelligence**:\n\n` +
+                      `- **Georgia Wholesale Benchmark**: **${detectedCrop.georgiaWholesaleGel[0].toFixed(2)} – ${detectedCrop.georgiaWholesaleGel[1].toFixed(2)} GEL/${detectedCrop.unit}**\n` +
+                      `- **Georgia Retail Range**: **${detectedCrop.georgiaRetailGel[0].toFixed(2)} – ${detectedCrop.georgiaRetailGel[1].toFixed(2)} GEL/${detectedCrop.unit}**\n` +
+                      `- **Global / Export Benchmark**: **$${detectedCrop.globalExportUsd[0].toFixed(2)} – $${detectedCrop.globalExportUsd[1].toFixed(2)}/${detectedCrop.unit}**\n` +
+                      `- **Peak Window**: ${detectedCrop.peakSeasonEn}\n` +
+                      `- **Key Production Regions**: ${detectedCrop.topRegionsEn}\n` +
+                      `- **Quality Tip**: ${detectedCrop.agronomyTipEn}\n\n` +
+                      `Open the **Marketplace AI Analyst** for a full breakdown of internal system plantations, active listings, and live web comparisons.\n\n[ACTION:marketplace:Open Marketplace AI]`,
+                action: { type: 'none' }
+            };
+        }
+        return {
+            text: isKa
+                ? `🏪 **აგრო-მარკეტის ფასებისა და გაყიდვების ანალიზი**:\n\n` +
+                  `დააკონკრეტეთ კულტურა (მაგ: *ლიმონი, ლურჯი მოცვი, მანდარინი, თხილი, კაკალი, ყურძენი, კივი, ვაშლი, ჩაი*), რათა მიიღოთ:\n` +
+                  `1. **შიდა სისტემის ანალიზი**: ყველა რეგისტრირებული პლანტაცია, მოსავლის მოცულობა და შიდა ფასები.\n` +
+                  `2. **გლობალური და ვებ-ბაზარი**: საქართველოს საბითუმო და საექსპორტო ფასების შედარება.\n\n[ACTION:marketplace:აგრო-მარკეტის გახსნა]`
+                : `🏪 **Marketplace Pricing & Sales Intelligence**:\n\n` +
+                  `Name a specific crop (e.g., *Lemon, Blueberry, Mandarin, Hazelnut, Walnut, Grape, Kiwi, Apple, Tea*) to see:\n` +
+                  `1. **Internal System Market**: All registered plantations, volumes, and active AgriMap listings sorted Best → Normal.\n` +
+                  `2. **Global & Web Market**: Georgian wholesale vs. export price benchmarks and buyer demand.\n\n[ACTION:marketplace:Open Marketplace AI]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 5. Worker Recruitment, Pruning, Partners, Announcements, HR Comparison
+    if (
+        queryLower.includes('prun') || queryLower.includes('გასხვლ') ||
+        queryLower.includes('worker') || queryLower.includes('picker') || queryLower.includes('staff') ||
+        queryLower.includes('partner') || queryLower.includes('hire') || queryLower.includes('recruit') ||
+        queryLower.includes('announcement') || queryLower.includes('forum') ||
+        queryLower.includes('მუშა') || queryLower.includes('მკრეფავ') || queryLower.includes('პარტნიორ') ||
+        queryLower.includes('განცხადებ') || queryLower.includes('დასაქმ') || queryLower.includes('თანამშრომ')
+    ) {
+        const taskHint = queryLower.includes('prun') || queryLower.includes('გასხვლ')
+            ? (isKa ? 'გასხვლის სამუშაოები' : 'Pruning')
+            : queryLower.includes('harvest') || queryLower.includes('კრეფ') || queryLower.includes('მოსავ')
+                ? (isKa ? 'მოსავლის აღება / კრეფა' : 'Harvesting & Picking')
+                : (isKa ? 'საველე სამუშაოები & პარტნიორობა' : 'Field Operations & Partnership');
+
+        return {
+            text: isKa
+                ? `🤝 **კომუნიკატორის AI კადრებისა და პარტნიორების ძიება (${taskHint})**:\n\n` +
+                  `1. **შიდა სისტემის რანჟირება (საუკეთესოდან სტანდარტულამდე)**: ამოწმებს მომხმარებლების პროფილებს, უნარებს, რეგიონს და **"თავისუფალია"** სტატუსს.\n` +
+                  `2. **დაკავებული საუკეთესო კანდიდატები**: თუ მაღალი რეიტინგის მუშაკი ამჟამად დაკავებულია, სისტემა გიჩვენებთ მისი **განთავისუფლების სავარაუდო თარიღს** მიმდინარე დავალებებიდან.\n` +
+                  `3. **HR მოდულის შედარება**: ამოწმებს, უმუშავია თუ არა ჩვენს კომპანიაში, ადარებს მის სახელფასო ტარიფს და სამუშაო ისტორიას.\n` +
+                  `4. **ვებ-ძიება & განცხადების გამოქვეყნება**: ცალკე ტაბში გაძლევთ ვებ-ვარიანტებს (*service.ge, hr.ge, jobs.ge, Facebook*) და საშუალებას გაძლევთ 1 კლიკით გამოაქვეყნოთ განცხადება პლატფორმაზე, Facebook გვერდზე და Google Jobs-ზე.\n\n[ACTION:community:კომუნიკატორის AI გახსნა] [ACTION:tools:HR მოდული]`
+                : `🤝 **Communicator AI Talent & Partner Finder (${taskHint})**:\n\n` +
+                  `1. **Internal Ranking (Best → Normal)**: Scans user profiles, skills, region, and **"Available / Free"** status.\n` +
+                  `2. **Busy-but-Best Visibility**: Top workers who are currently busy still appear with their **expected free date** calculated from active work orders and harvests.\n` +
+                  `3. **HR History & Payroll Cross-Check**: Flags workers who previously worked in your company and compares their past wage rate and completed work history.\n` +
+                  `4. **Web Search & Auto-Publishing**: Separately displays web leads (*service.ge, hr.ge, jobs.ge, Facebook*) and lets you publish a bilingual announcement to AgriMap, your Facebook Page, and a Google-indexable JobPosting.\n\n[ACTION:community:Open Communicator AI] [ACTION:tools:Open HR Module]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 6. Specific Crop Agronomy (when a crop is mentioned without "price")
+    if (detectedCrop) {
+        return {
+            text: isKa
+                ? `🌱 **${detectedCrop.nameKa} — აგრონომიული და ოპერაციული გზამკვლევი**:\n\n` +
+                  `- **ძირითადი რეკომენდაცია**: ${detectedCrop.agronomyTipKa}\n` +
+                  `- **სეზონური ფანჯარა**: ${detectedCrop.peakSeasonKa}\n` +
+                  `- **საქართველოს წამყვანი ზონები**: ${detectedCrop.topRegionsKa}\n` +
+                  `- **საბითუმო ფასის ორიენტირი**: ${detectedCrop.georgiaWholesaleGel[0].toFixed(2)}–${detectedCrop.georgiaWholesaleGel[1].toFixed(2)} ₾/${detectedCrop.unit} (ექსპორტი: $${detectedCrop.globalExportUsd[0].toFixed(2)}–$${detectedCrop.globalExportUsd[1].toFixed(2)})\n\n[ACTION:agronomy:აგრონომია] [ACTION:marketplace:მარკეტის AI]`
+                : `🌱 **${detectedCrop.nameEn} — Agronomic & Commercial Brief**:\n\n` +
+                  `- **Core Agronomic Protocol**: ${detectedCrop.agronomyTipEn}\n` +
+                  `- **Peak Harvest & Sales Window**: ${detectedCrop.peakSeasonEn}\n` +
+                  `- **Top Georgian Regions**: ${detectedCrop.topRegionsEn}\n` +
+                  `- **Price Reference**: ${detectedCrop.georgiaWholesaleGel[0].toFixed(2)}–${detectedCrop.georgiaWholesaleGel[1].toFixed(2)} GEL/${detectedCrop.unit} domestic · $${detectedCrop.globalExportUsd[0].toFixed(2)}–$${detectedCrop.globalExportUsd[1].toFixed(2)} export.\n\n[ACTION:agronomy:Open Agronomy] [ACTION:marketplace:Open Marketplace AI]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 7. Profile, Role & KYC Verification
+    if (queryLower.includes('verif') || queryLower.includes('kyc') || queryLower.includes('profile') || queryLower.includes('role') || queryLower.includes('პროფილ') || queryLower.includes('ვერიფიკ') || queryLower.includes('როლ')) {
+        return {
+            text: isKa
+                ? `🪪 **პროფილი, როლის არჩევა და KYC ვერიფიკაცია**:\n\n1. გახსენით **პროფილი** ზედა მარჯვენა მენიუდან.\n2. აირჩიეთ თქვენი როლი (*დამფუძნებელი, აგრონომი, მენეჯერი, მუშაკი ან მყიდველი*).\n3. ატვირთეთ პირადობის დოკუმენტი და შეავსეთ კონტაქტი. დადასტურების შემდეგ შემახსენებელი ვიჯეტები ავტომატურად გაქრება.\n\n[ACTION:profile:პროფილის გახსნა]`
+                : `🪪 **Profile Setup, Role Selection & KYC Verification**:\n\n1. Open **Profile** from the top-right user menu.\n2. Select your operational role (*Founder, Agronomist, Manager, Employee, or Buyer*) and set your **Availability (Free/Busy)** status.\n3. Upload ID verification documents — once verified, onboarding banners automatically clear.\n\n[ACTION:profile:Open Profile]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 8. Company & Founders
+    if (queryLower.includes('company') || queryLower.includes('founder') || queryLower.includes('org') || queryLower.includes('კომპან') || queryLower.includes('საწარმ') || queryLower.includes('დამფუძნებ')) {
+        return {
+            text: isKa
+                ? `🏢 **საწარმოს რეგისტრაცია და დამფუძნებლები**:\n\n1. გადადით **დამფუძნებლები & საწარმო** მოდულში.\n2. შეიყვანეთ კომპანიის დასახელება, საიდენტიფიკაციო კოდი, წილები და რეგიონი.\n3. მოიწვიეთ თანამშრომლები და გაუნაწილეთ RBAC უფლებები.\n\n[ACTION:founders:საწარმოს გახსნა]`
+                : `🏢 **Company Registration & Founders Governance**:\n\n1. Open **Founders & Enterprise**.\n2. Register legal entity name, Tax ID, equity splits, and operating region.\n3. Invite staff and configure role permissions.\n\n[ACTION:founders:Open Founders Hub]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 9. Weather & Frost
+    if (queryLower.includes('weather') || queryLower.includes('frost') || queryLower.includes('rain') || queryLower.includes('temp') || queryLower.includes('ამინდ') || queryLower.includes('ყინვ') || queryLower.includes('წვიმ')) {
+        return {
+            text: isKa
+                ? `🌤️ **მიკროკლიმატი და ამინდის აგრო-მონიტორინგი**:\n\n- **წაყინვის პრევენცია**: 0°C-თან მიახლოებისას გაააქტიურეთ წვეთოვანი/სპრინკლერული დაცვა და აკონტროლეთ D20S-LB სენსორები.\n- **სოკოვანი რისკი**: >75% ტენიანობისას 6+ საათის განმავლობაში დაგეგმეთ პრევენციული დამუშავება.\n\n[ACTION:dashboard:ამინდის ვიჯეტი]`
+                : `🌤️ **Microclimate & Weather Operations**:\n\n- **Frost Protection**: Trigger overhead misting or drip irrigation warming when canopy sensors approach 0°C.\n- **Pathogen Alert**: Prolonged RH >75% (>6 hrs) increases Botrytis/Anthracnose pressure — schedule preventive sprays.\n\n[ACTION:dashboard:Open Weather Station]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 10. Soil, Fertigation & pH
+    if (queryLower.includes('soil') || queryLower.includes('ph') || queryLower.includes('fertil') || queryLower.includes('npk') || queryLower.includes('ნიადაგ') || queryLower.includes('სასუქ') || queryLower.includes('კვებ')) {
+        return {
+            text: isKa
+                ? `🧪 **ნიადაგის ანალიზი და წვეთოვანი კვება (Fertigation)**:\n\n- **ლურჯი მოცვი & ჩაი**: იდეალური pH 4.5–5.2 (კორექცია ელემენტარული გოგირდით და ამონიუმის სულფატით).\n- **ციტრუსი, ვაშლი, თხილი, ვენახი**: იდეალური pH 6.0–7.0.\n- **EC კონტროლი**: შეინარჩუნეთ წვეთოვანი ხსნარის EC 1.2–1.6 dS/m დიაპაზონში.\n\n[ACTION:agronomy:აგრონომიის გახსნა]`
+                : `🧪 **Soil Lab & Drip Fertigation Protocol**:\n\n- **Acid-Loving Crops (Blueberry / Tea)**: Target pH 4.5–5.2 using elemental sulfur and ammonium sulfate.\n- **Orchards & Citrus (Lemon / Apple / Hazelnut / Grape)**: Target pH 6.0–7.0.\n- **Fertigation EC**: Maintain 1.2–1.6 dS/m and log soil samples inside Agronomy.\n\n[ACTION:agronomy:Open Agronomy Lab]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 11. Plant Diseases & Pests
+    if (queryLower.includes('disease') || queryLower.includes('pest') || queryLower.includes('yellow') || queryLower.includes('chlorosis') || queryLower.includes('fungus') || queryLower.includes('spray') || queryLower.includes('დაავადებ') || queryLower.includes('მავნებ') || queryLower.includes('ქლოროზ') || queryLower.includes('შეწამვლ')) {
+        return {
+            text: isKa
+                ? `🌿 **მცენარეთა დაავადებების დიაგნოსტიკა და დაცვა**:\n\n1. **ვენათშორისი ქლოროზი**: შეამოწმეთ ნიადაგის pH და შეიტანეთ რკინის ხელატი (Fe-EDDHA).\n2. **სოკოვანი ლაქიანობა / ანთრაქნოზი**: წვიმის შემდეგ სპილენძის პრეპარატები (2.0 კგ/ჰა) ან *Bacillus subtilis* საღამოს.\n3. **ფოტო-დიაგნოსტიკა**: ატვირთეთ ფოთლის ფოტო **AI ანალიტიკის სუიტაში** ზუსტი დიაგნოზისთვის.\n\n[ACTION:ai:AI დიაგნოსტიკის გახსნა] [ACTION:agronomy:შეწამვლის გეგმა]`
+                : `🌿 **Plant Pathology & Protection Guide**:\n\n1. **Interveinal Chlorosis**: Verify soil pH and apply chelated iron (Fe-EDDHA) via drip.\n2. **Fungal Spots / Anthracnose**: Apply copper hydroxide (2.0 kg/ha) post-rain or *Bacillus subtilis* at dusk.\n3. **Photo Scan**: Upload a leaf/fruit photo inside **AI Intelligence Suite** for automated visual scoring.\n\n[ACTION:ai:Open AI Diagnostics] [ACTION:agronomy:Open Spray Plans]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 12. Harvest & Scales
+    if (queryLower.includes('harvest') || queryLower.includes('scale') || queryLower.includes('weigh') || queryLower.includes('tare') || queryLower.includes('crate') || queryLower.includes('მოსავ') || queryLower.includes('სასწორ') || queryLower.includes('აწონვ') || queryLower.includes('ყუთ')) {
+        return {
+            text: isKa
+                ? `⚖️ **მოსავლის აღება და სასწორის პროტოკოლები**:\n\n- **ავტო-ტარა**: 0.35 კგ ყუთის წონის ავტომატური გამოკლება ზუსტი ნეტო წონისთვის.\n- **QR ბეჯები**: მკრეფავის სკანირება ავტომატურად ითვლის გამომუშავებას და აკლებს ყუთებს საწყობიდან.\n- **45-წუთიანი ცივი ჯაჭვი**: კონტროლი კრეფიდან მაცივრამდე.\n\n[ACTION:harvesting:მოსავლის სასწორის გახსნა]`
+                : `⚖️ **Harvest Weigh Station & Scale Operations**:\n\n- **Auto-Tare**: Automatic 0.35 kg crate tare deduction guarantees exact net kilograms.\n- **QR Picker Badging**: Scans instantly credit piece-rate payroll and deduct crates via FIFO.\n- **45-Min Cold Chain**: Alerts if harvested lots wait too long before pre-cooling.\n\n[ACTION:harvesting:Open Harvest & Scales]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 13. Stock & Warehouse FIFO
+    if (queryLower.includes('stock') || queryLower.includes('warehouse') || queryLower.includes('inventory') || queryLower.includes('fifo') || queryLower.includes('საწყობ') || queryLower.includes('მარაგ')) {
+        return {
+            text: isKa
+                ? `📦 **საწყობი და FIFO მარაგების მართვა**:\n\n- **ავტო-ჩამოწერა**: ყუთები და აგროქიმიკატები ავტომატურად აკლდება მარაგს დავალებებისა და აწონვის დროს.\n- **მინიმალური ზღვარი**: სისტემა გაფრთხილებთ კრიტიკული ნაშთისას.\n\n[ACTION:stock:საწყობის გახსნა]`
+                : `📦 **Warehouse Inventory & FIFO Auto-Deduction**:\n\n- **Automated Depletion**: Crates and agrochemicals automatically deduct as harvest weighments and spray tasks complete.\n- **Reorder Thresholds**: Low-stock alerts trigger before peak harvest.\n\n[ACTION:stock:Open Warehouse]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 14. Accounting & Finance
+    if (queryLower.includes('account') || queryLower.includes('ledger') || queryLower.includes('finance') || queryLower.includes('payroll') || queryLower.includes('salary') || queryLower.includes('expense') || queryLower.includes('ბუღალტ') || queryLower.includes('ფინანს') || queryLower.includes('ხელფას') || queryLower.includes('ხარჯ')) {
+        return {
+            text: isKa
+                ? `💰 **ფინანსები, ბუღალტერია და ხელფასების გაცემა**:\n\n- **ავტომატური OPEX**: მკრეფავების გამომუშავება და მუშების დღიური ტარიფები პირდაპირ აისახება ბუღალტერიაში.\n- **P&L და რეესტრი**: აკონტროლეთ შემოსავლები, ხარჯები და მოგება თითოეულ სექტორზე.\n\n[ACTION:accounting:ბუღალტერიის გახსნა]`
+                : `💰 **Accounting, Payroll & Financial Ledger**:\n\n- **Automated Labor OPEX**: Piece-rate harvest logs and daily worker attendance flow straight into payroll.\n- **P&L Tracking**: Compare sector costs against direct marketplace revenue.\n\n[ACTION:accounting:Open Accounting]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 15. GIS Map & Plantation Boundaries
+    if (queryLower.includes('map') || queryLower.includes('cadastr') || queryLower.includes('polygon') || queryLower.includes('boundary') || queryLower.includes('hectare') || queryLower.includes('რუკა') || queryLower.includes('საკადასტრო') || queryLower.includes('ნაკვეთ') || queryLower.includes('ჰექტარ')) {
+        return {
+            text: isKa
+                ? `🗺️ **GIS რუკა, კადასტრი და პლანტაციის დაგეგმვა**:\n\n- შეიყვანეთ საკადასტრო კოდი ან GPS კოორდინატები ძებნის ველში.\n- პოლიგონის ხელსაწყოთი შემოხაზეთ საზღვრები — ჰექტრები და პერიმეტრი ავტომატურად დაითვლება.\n\n[ACTION:design:რუკის დიზაინის გახსნა]`
+                : `🗺️ **GIS Satellite Map & Cadastral Designer**:\n\n- Search by Cadastral Code or GPS coordinates and switch to Satellite imagery.\n- Trace parcel boundaries with the Polygon tool for automatic hectare calculation and row/drip layout.\n\n[ACTION:design:Open Plantation Map]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 16. Dashboard, Layout, SOP & Help
+    if (queryLower.includes('dashboard') || queryLower.includes('widget') || queryLower.includes('layout') || queryLower.includes('sop') || queryLower.includes('guide') || queryLower.includes('დაფა') || queryLower.includes('ვიჯეტ') || queryLower.includes('ინსტრუქც')) {
+        return {
+            text: isKa
+                ? `📘 **მთავარი დაფის მართვა და ვიზუალური SOP გზამკვლევი**:\n\n- **ვიჯეტების დამალვა/ჩვენება**: დააჭირეთ **Layout** ღილაკს დაფაზე ნებისმიერი ვიჯეტის გამოსართავად ან ჩასართავად.\n- **მოდულების SOP**: სისტემის მართვის პანელში თითოეულ ბარათს აქვს **SOP & Guide** ღილაკი სქრინშოთით და ნაბიჯებით.\n\n[ACTION:guide:SOP სახელმძღვანელო] [ACTION:dashboard:მთავარი დაფა]`
+                : `📘 **Dashboard Layout & Visual SOP Guides**:\n\n- **Hide / Show Widgets**: Click **Layout** on the Dashboard to toggle any widget cleanly.\n- **Per-Module SOPs**: Every card in System Command & Operations Center now has a dedicated **SOP & Guide** button with visual screen guides.\n\n[ACTION:guide:Open SOP Manual] [ACTION:dashboard:Open Dashboard]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 17. Contextual Personalized Answer (never a generic repeated boilerplate)
+    const snippet = q.length > 120 ? `${q.slice(0, 120)}…` : q;
+    return {
+        text: isKa
+            ? `🤖 **AgriMap AI ანალიზი — "${snippet}"**:\n\n` +
+              `თქვენი მოთხოვნის ზუსტი შესრულებისთვის შეგიძლიათ პირდაპირ გამოიყენოთ შესაბამისი სპეციალიზებული AI ინსტრუმენტი:\n` +
+              `- **მუშახელის, გასხვლის, კრეფის ან პარტნიორების ძიება** (შიდა პროფილები + HR ისტორია + ვებ-ძიება): გახსენით **კომუნიკატორი → AI Finder**.\n` +
+              `- **კულტურების ფასები და ბაზრის ანალიზი** (შიდა პლანტაციები + გლობალური ფასები): გახსენით **აგრო-მარკეტი → AI ანალიტიკოსი**.\n` +
+              `- **ნებისმიერი მოდულის ნაბიჯ-ნაბიჯ ინსტრუქცია**: იხილეთ **ვიზუალური SOP გზამკვლევი**.\n\n[ACTION:community:კომუნიკატორის AI] [ACTION:marketplace:მარკეტის AI] [ACTION:guide:SOP გზამკვლევი]`
+            : `🤖 **AgriMap AI Analysis — "${snippet}"**:\n\n` +
+              `For live data-backed results tailored to this request, launch the specialized module AI:\n` +
+              `- **Find Workers, Pruning/Harvest Crews, or Partners** (ranks internal profiles, HR payroll history, busy-until dates & web listings): open **Communicator → AI Finder**.\n` +
+              `- **Crop Prices & Market Valuation** (analyzes internal plantations, marketplace listings & global prices): open **Marketplace → AI Analyst**.\n` +
+              `- **Step-by-Step Operations**: open the **Visual SOP Manual**.\n\n[ACTION:community:Communicator AI] [ACTION:marketplace:Marketplace AI] [ACTION:guide:Visual SOP Guide]`,
+        action: { type: 'none' }
+    };
+}

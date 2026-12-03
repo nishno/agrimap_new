@@ -1,15 +1,17 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
     AiAnomalyAlert, AiAnalysisReport, AiAnalysisScheduleConfig, 
-    AnalysisModuleScope 
+    AnalysisModuleScope, WorkAssignment, HarvestEvent, HarvestEntry,
+    Employee, User, Organization, ForumPost
 } from '../types';
 import { 
-    SparklesIcon, AlertTriangleIcon, ArrowTrendingUpIcon, 
+    SparklesIcon, ArrowTrendingUpIcon, 
     CheckIcon, CalendarDaysIcon, BeakerIcon, 
     BriefcaseIcon, ChevronDownIcon, ChevronUpIcon, 
-    ArrowPathIcon, WrenchScrewdriverIcon, ChartBarIcon
+    ArrowPathIcon, WrenchScrewdriverIcon, ChartBarIcon, UsersIcon
 } from './Icons';
 import { useLanguage } from '../contexts/LanguageContext';
+import { computeProactiveStaffingPlan } from '../services/communicatorAiService';
 
 interface DashboardAiStreamProps {
     anomalies: AiAnomalyAlert[];
@@ -18,6 +20,15 @@ interface DashboardAiStreamProps {
     onOpenAiHub: (initialMode?: 'scheduled' | 'interval' | 'on_demand', preselectedModule?: AnalysisModuleScope) => void;
     onRefreshAnalysis: () => void;
     isLoading?: boolean;
+    workAssignments?: WorkAssignment[];
+    harvestEvents?: HarvestEvent[];
+    harvestEntries?: HarvestEntry[];
+    employees?: Employee[];
+    allUsers?: User[];
+    organizations?: Organization[];
+    forumPosts?: ForumPost[];
+    activeOrgId?: string | null;
+    onNavigateMode?: (mode: string) => void;
 }
 
 export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
@@ -26,14 +37,53 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
     config,
     onOpenAiHub,
     onRefreshAnalysis,
-    isLoading = false
+    isLoading = false,
+    workAssignments = [],
+    harvestEvents = [],
+    harvestEntries = [],
+    employees = [],
+    allUsers = [],
+    organizations = [],
+    forumPosts = [],
+    activeOrgId = null,
+    onNavigateMode
 }) => {
     const { language } = useLanguage();
     const isKa = language === 'ka';
     const [isExpanded, setIsExpanded] = useState(true);
 
-
     const activeAnomalies = anomalies.slice(0, 3);
+
+    const proactiveStaffing = useMemo(() => {
+        if (workAssignments.length === 0 && harvestEvents.length === 0) return [];
+        return computeProactiveStaffingPlan({
+            workAssignments,
+            harvestEvents,
+            harvestEntries,
+            employees,
+            allUsers,
+            organizations,
+            forumPosts,
+            activeOrgId,
+            language
+        }).slice(0, 3);
+    }, [workAssignments, harvestEvents, harvestEntries, employees, allUsers, organizations, forumPosts, activeOrgId, language]);
+
+    const handleOpenInCommunicatorAi = (searchQuery: string) => {
+        try {
+            sessionStorage.setItem('agrimap_pending_comm_ai_query', searchQuery);
+        } catch (_) {}
+        if (onNavigateMode) {
+            onNavigateMode('community');
+        } else if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'community' }));
+        }
+        setTimeout(() => {
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('agrimap_communicator_ai_query', { detail: { query: searchQuery } }));
+            }
+        }, 120);
+    };
 
     const getModuleIcon = (module: AnalysisModuleScope) => {
         switch (module) {
@@ -77,19 +127,19 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
                         <SparklesIcon className="w-5 h-5 text-white" />
                     </div>
                     <div>
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center flex-wrap gap-2.5">
                             <h3 className="text-base sm:text-lg font-black tracking-tight text-white flex items-center gap-2">
-                                {isKa ? 'AI ოპერაციული ნაკადი & ანომალიების მონიტორი' : 'AI Autonomous Stream & Operational Anomaly Engine'}
+                                {isKa ? 'AI ოპერაციული ნაკადი & მუშახელის რეკომენდაციები' : 'AI Autonomous Stream & Proactive Staffing Hub'}
                             </h3>
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                                {isKa ? 'ავტო-ჩამოწერა აქტიურია' : 'Stock Auto-Deduct Synced'}
+                                {isKa ? 'ავტო-ანალიზი აქტიურია' : 'Auto-Staffing & Audit Live'}
                             </span>
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
                             {isKa 
-                                ? `განრიგი: ${config.cadence === 'weekly' ? 'ყოველკვირეული' : config.cadence === 'monthly' ? 'ყოველთვიური' : 'პერიოდული'} ანალიზი | მარაგები, აგრონომია, სამუშაოები & მოსავალი`
-                                : `Cadence: ${config.cadence.toUpperCase()} automated audit across Stock, Agronomy, Labor Tasks & Weight Station`}
+                                ? `განრიგი: ${config.cadence === 'weekly' ? 'ყოველკვირეული' : config.cadence === 'monthly' ? 'ყოველთვიური' : 'პერიოდული'} ანალიზი | მარაგები, აგრონომია, დაგეგმილი სამუშაოები & მოსავლის მუშახელი`
+                                : `Cadence: ${config.cadence.toUpperCase()} audit across Stock, Agronomy, Planned Works, Harvest Staffing & HR Payroll`}
                         </p>
                     </div>
                 </div>
@@ -98,7 +148,7 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
                     <button
                         onClick={onRefreshAnalysis}
                         disabled={isLoading}
-                        className="px-3.5 py-2 rounded-xl text-slate-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1.5 border active:scale-95 disabled:opacity-50"
+                        className="px-3.5 py-2 rounded-xl text-slate-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1.5 border active:scale-95 disabled:opacity-50 cursor-pointer"
                         style={{
                             backgroundColor: 'var(--bg-subsurface, #070c18)',
                             borderColor: 'var(--border-color, #1e293b)'
@@ -111,7 +161,7 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
 
                     <button
                         onClick={() => onOpenAiHub('scheduled')}
-                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-500 hover:to-indigo-500 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-indigo-600/30 transition-all hover:scale-105 active:scale-95 flex items-center gap-1.5"
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-500 hover:to-indigo-500 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-indigo-600/30 transition-all hover:scale-105 active:scale-95 flex items-center gap-1.5 cursor-pointer"
                     >
                         <WrenchScrewdriverIcon className="w-3.5 h-3.5" />
                         <span>{isKa ? 'AI კონფიგურატორი' : 'AI Analysis Hub'}</span>
@@ -119,7 +169,7 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
 
                     <button
                         onClick={() => setIsExpanded(!isExpanded)}
-                        className="p-2 rounded-xl text-slate-400 hover:text-white transition-colors border"
+                        className="p-2 rounded-xl text-slate-400 hover:text-white transition-colors border cursor-pointer"
                         style={{
                             backgroundColor: 'var(--bg-subsurface, #070c18)',
                             borderColor: 'var(--border-color, #1e293b)'
@@ -134,6 +184,100 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
             {/* Collapsible Content */}
             {isExpanded && (
                 <div className="mt-4 space-y-4 relative z-10 animate-fade-in">
+                    {/* Proactive AI Staffing Recommendations for Planned Works & Harvests */}
+                    {proactiveStaffing.length > 0 && (
+                        <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-2">
+                                    <UsersIcon className="w-4 h-4 text-emerald-400" />
+                                    <h4 className="text-xs font-black uppercase tracking-wider text-emerald-300">
+                                        {isKa
+                                            ? 'AI ავტო-რეკომენდაციები დაგეგმილი სამუშაოებისა და მოსავლისთვის'
+                                            : 'Proactive AI Worker Recommendations for Planned Works & Harvests'}
+                                    </h4>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => handleOpenInCommunicatorAi(
+                                        isKa ? 'იპოვე თავისუფალი მუშახელი დაგეგმილი სამუშაოებისთვის' : 'Find best available workers for planned field work and harvest'
+                                    )}
+                                    className="text-[11px] font-bold text-indigo-300 hover:text-white underline cursor-pointer"
+                                >
+                                    {isKa ? 'კომუნიკატორის AI-ში გახსნა →' : 'Open Communicator AI →'}
+                                </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                {proactiveStaffing.map((plan) => (
+                                    <div
+                                        key={plan.id}
+                                        className="border rounded-2xl p-3.5 space-y-2.5 flex flex-col justify-between"
+                                        style={{
+                                            backgroundColor: 'var(--bg-subsurface, #070c18)',
+                                            borderColor: 'var(--border-color, #1e293b)'
+                                        }}
+                                    >
+                                        <div className="space-y-2">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                                                    plan.kind === 'harvest'
+                                                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                                        : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                                                }`}>
+                                                    {plan.kind === 'harvest' ? (isKa ? 'მოსავალი' : 'Harvest') : (isKa ? 'სამუშაო' : 'Planned Work')}
+                                                </span>
+                                                <span className="text-[10px] text-slate-400 tabular-nums">{plan.date}</span>
+                                            </div>
+                                            <h5 className="text-sm font-bold text-white line-clamp-1">{plan.title}</h5>
+
+                                            {/* Top Ranked Candidates (Best -> Normal) */}
+                                            <div className="space-y-1.5 pt-1">
+                                                {plan.topCandidates.length > 0 ? (
+                                                    plan.topCandidates.map((cand) => (
+                                                        <div key={cand.id} className="flex items-center justify-between gap-2 text-[11px] bg-white/5 rounded-lg px-2.5 py-1.5">
+                                                            <div className="min-w-0">
+                                                                <span className="font-semibold text-white truncate block">{cand.name}</span>
+                                                                <span className="text-[10px] text-slate-400 truncate block">
+                                                                    {cand.hrInsight.workedWithUsBefore
+                                                                        ? (isKa ? `HR · ნამუშევარია (${cand.hrInsight.paymentRate || '—'}₾)` : `HR History (${cand.hrInsight.paymentRate || '—'} GEL)`)
+                                                                        : cand.region}
+                                                                </span>
+                                                            </div>
+                                                            <div className="text-right shrink-0">
+                                                                <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                                                    cand.isFree
+                                                                        ? 'bg-emerald-500/20 text-emerald-300'
+                                                                        : 'bg-amber-500/20 text-amber-300'
+                                                                }`}>
+                                                                    {cand.isFree
+                                                                        ? (isKa ? 'თავისუფალი' : 'Free')
+                                                                        : (cand.expectedFreeDate ? (isKa ? `თავ. ${cand.expectedFreeDate}` : `Free ${cand.expectedFreeDate}`) : (isKa ? 'დაკავ.' : 'Busy'))}
+                                                                </span>
+                                                                <span className="block text-[9px] text-slate-400 tabular-nums mt-0.5">{cand.score}%</span>
+                                                            </div>
+                                                        </div>
+                                                    ))
+                                                ) : (
+                                                    <p className="text-[11px] text-slate-400">
+                                                        {isKa ? 'მუშაკების ძიება ვებში და კომუნიკატორში.' : 'Search internal & web workers in Communicator AI.'}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => handleOpenInCommunicatorAi(`Find workers for ${plan.title} in ${plan.region}`)}
+                                            className="w-full py-1.5 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold transition-colors cursor-pointer"
+                                        >
+                                            {isKa ? 'სრული სია + ვებ-ძიება →' : 'View All Ranked + Web Search →'}
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Anomaly Cards Grid */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                         {activeAnomalies.map((anomaly) => (
@@ -173,7 +317,7 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
                                     </div>
                                     <button
                                         onClick={() => onOpenAiHub('on_demand', anomaly.module)}
-                                        className="text-xs font-black text-indigo-400 hover:text-indigo-300 hover:underline"
+                                        className="text-xs font-black text-indigo-400 hover:text-indigo-300 hover:underline cursor-pointer"
                                     >
                                         {isKa ? 'დიაგნოსტიკა →' : 'Diagnose →'}
                                     </button>
@@ -208,7 +352,7 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
                             <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                                 <button
                                     onClick={() => onOpenAiHub('interval')}
-                                    className="px-3 py-1.5 rounded-xl text-slate-300 hover:text-white text-[11px] font-bold border transition-colors flex items-center gap-1"
+                                    className="px-3 py-1.5 rounded-xl text-slate-300 hover:text-white text-[11px] font-bold border transition-colors flex items-center gap-1 cursor-pointer"
                                     style={{
                                         backgroundColor: 'var(--bg-canvas, #090d16)',
                                         borderColor: 'var(--border-color, #1e293b)'
@@ -227,3 +371,4 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
 };
 
 export default DashboardAiStream;
+

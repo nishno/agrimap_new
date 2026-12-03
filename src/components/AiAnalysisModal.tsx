@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { 
     X, 
     Minus,
@@ -163,9 +164,9 @@ export const AiAnalysisModal: React.FC<AiAnalysisModalProps> = ({
 
     if (!isOpen) return null;
 
-    return (
+    const modalNode = (
         <div 
-            className="fixed inset-0 z-[6000] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-1.5 sm:p-4 animate-in fade-in duration-200 select-none pointer-events-auto overflow-hidden"
+            className="fixed inset-0 z-[99990] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-1.5 sm:p-4 animate-in fade-in duration-200 select-none pointer-events-auto overflow-hidden"
             onClick={(e) => {
                 if (e.target === e.currentTarget) onClose();
             }}
@@ -382,6 +383,11 @@ export const AiAnalysisModal: React.FC<AiAnalysisModalProps> = ({
             </div>
         </div>
     );
+
+    if (typeof document !== 'undefined' && document.body) {
+        return createPortal(modalNode, document.body);
+    }
+    return modalNode;
 };
 
 export default AiAnalysisModal;

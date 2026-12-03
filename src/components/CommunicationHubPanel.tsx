@@ -13,7 +13,10 @@ import type {
     Membership,
     Role,
     Alert,
-    JoinRequest
+    JoinRequest,
+    WorkAssignment,
+    HarvestEvent,
+    HarvestEntry
 } from '../types';
 import {
     SparklesIcon,
@@ -50,6 +53,7 @@ import {
 import AnnouncementsPanel from './communicator/AnnouncementsPanel';
 import MapCheckpointsLayer from './communicator/MapCheckpointsLayer';
 import CheckpointDetailsModal from './communicator/CheckpointDetailsModal';
+import CommunicatorAiAssistant from './communicator/CommunicatorAiAssistant';
 
 interface CommunicationHubPanelProps {
     currentUser: User | null;
@@ -86,6 +90,9 @@ interface CommunicationHubPanelProps {
     canManageJoinRequests?: boolean;
     onApproveJoinRequest?: (request: JoinRequest) => Promise<void> | void;
     onDeclineJoinRequest?: (request: JoinRequest) => Promise<void> | void;
+    workAssignments?: WorkAssignment[];
+    harvestEvents?: HarvestEvent[];
+    harvestEntries?: HarvestEntry[];
 }
 
 interface QuickMessageRecipient {
@@ -252,12 +259,39 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
         joinRequests = [],
         canManageJoinRequests = false,
         onApproveJoinRequest,
-        onDeclineJoinRequest
+        onDeclineJoinRequest,
+        workAssignments = [],
+        harvestEvents = [],
+        harvestEntries = []
     } = props;
 
     // Google Chat & Google Meet removed from Communicator (kept in toolbars); Announcements is the primary tab.
-    const [mainTab, setMainTab] = useState<'ANNOUNCEMENTS' | 'COMMUNICATOR' | 'PARTNERS' | 'JOIN_REQUESTS'>('ANNOUNCEMENTS');
+    const [mainTab, setMainTab] = useState<'AI_FINDER' | 'ANNOUNCEMENTS' | 'COMMUNICATOR' | 'PARTNERS' | 'JOIN_REQUESTS'>('ANNOUNCEMENTS');
+    const [pendingAiQuery, setPendingAiQuery] = useState<string>('');
     const [processingJoinId, setProcessingJoinId] = useState<string | null>(null);
+
+    useEffect(() => {
+        try {
+            const stored = sessionStorage.getItem('agrimap_pending_comm_ai_query');
+            if (stored && stored.trim()) {
+                sessionStorage.removeItem('agrimap_pending_comm_ai_query');
+                setPendingAiQuery(stored.trim());
+                setMainTab('AI_FINDER');
+            }
+        } catch (_) {}
+
+        const onExternalAiQuery = (e: Event) => {
+            const detail = (e as CustomEvent)?.detail;
+            const q = typeof detail === 'string' ? detail : detail?.query;
+            if (q && String(q).trim()) {
+                setPendingAiQuery(String(q).trim());
+                setMainTab('AI_FINDER');
+                setViewMode('panel');
+            }
+        };
+        window.addEventListener('agrimap_communicator_ai_query', onExternalAiQuery);
+        return () => window.removeEventListener('agrimap_communicator_ai_query', onExternalAiQuery);
+    }, []);
 
     const pendingJoinRequests = useMemo(
         () => joinRequests.filter(r => r.status === 'pending'),
@@ -613,8 +647,20 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                     }`}
                     style={{ width: isDesktop ? `${communicatorPanelWidth}px` : undefined }}
                 >
-                    {/* Main Tabs: Announcements (replaces Google Chat & Meet), Forum & Hub, Partners Find */}
+                    {/* Main Tabs: AI Finder, Announcements, Forum & Hub, Partners Find */}
                     <div className="flex border-b border-slate-200 overflow-x-auto scrollbar-hide bg-slate-50/90 shrink-0 min-h-[52px] h-[52px] items-stretch">
+                        <button
+                            type="button"
+                            onClick={() => setMainTab('AI_FINDER')}
+                            className={`flex-1 py-3 px-3.5 flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 h-full cursor-pointer ${
+                                mainTab === 'AI_FINDER'
+                                    ? 'border-emerald-600 text-emerald-700 bg-white'
+                                    : 'border-transparent text-emerald-700/80 hover:text-emerald-800 hover:bg-emerald-50/50'
+                            }`}
+                        >
+                            <SparklesIcon size={15} className="shrink-0" />
+                            <span>{isKa ? 'AI ძიება' : 'AI Finder'}</span>
+                        </button>
                         <button
                             type="button"
                             onClick={() => setMainTab('ANNOUNCEMENTS')}
@@ -675,6 +721,52 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
 
                     {/* Sub Content View */}
                     <div className="flex-grow flex flex-col overflow-hidden min-h-0">
+                        {/* Tab 0: AI Worker, HR & Partner Finder */}
+                        {mainTab === 'AI_FINDER' && (
+                            <CommunicatorAiAssistant
+                                currentUser={currentUser}
+                                allUsers={allUsers}
+                                employees={employees}
+                                organizations={organizations}
+                                forumPosts={forumPosts}
+                                workAssignments={workAssignments}
+                                harvestEvents={harvestEvents}
+                                harvestEntries={harvestEntries}
+                                activeOrgId={activeOrgId}
+                                activeOrgName={activeOrganization?.name}
+                                isKa={isKa}
+                                initialQuery={pendingAiQuery}
+                                onAddAnnouncement={onAddPost}
+                                onContactWorker={(worker, mode) => {
+                                    setQuickMessageRecipient({
+                                        id: worker.userId || worker.id,
+                                        name: worker.name,
+                                        type: 'user',
+                                        initialMode: mode,
+                                        contextTitle: worker.isFree
+                                            ? (isKa ? 'AI რეკომენდაცია · თავისუფალი მუშაკი' : 'AI Match · Free Worker')
+                                            : (isKa ? `AI რეკომენდაცია · თავისუფალი: ${worker.expectedFreeDate || 'მოთხოვნით'}` : `AI Match · Free on ${worker.expectedFreeDate || 'request'}`),
+                                        contextSummary: isKa
+                                            ? `გამარჯობა ${worker.name}, გვესაჭიროება მუშახელი (${worker.region}). გთხოვთ დაგვიკავშირდეთ დეტალებისთვის.`
+                                            : `Hello ${worker.name}, we would like to invite you for agricultural work in ${worker.region}. Please confirm your availability.`
+                                    });
+                                }}
+                                onContactPartner={(partner) => {
+                                    setQuickMessageRecipient({
+                                        id: partner.orgId || partner.authorId || partner.id,
+                                        name: partner.title,
+                                        type: partner.kind === 'organization' ? 'org' : 'user',
+                                        initialMode: 'ticket',
+                                        organizationId: partner.orgId,
+                                        contextTitle: partner.subtitle,
+                                        contextSummary: isKa
+                                            ? `გამარჯობა, AI-ს რეკომენდაციით დაგიკავშირდით თანამშრომლობისთვის (${partner.title}).`
+                                            : `Hello, reaching out regarding partnership / collaboration via AgriMap AI (${partner.title}).`
+                                    });
+                                }}
+                            />
+                        )}
+
                         {/* Tab 1: Announcements & Plantations Discovery */}
                         {mainTab === 'ANNOUNCEMENTS' && (
                             <AnnouncementsPanel

@@ -20,7 +20,7 @@ import {
 import { toast } from 'sonner';
 import type { NutritionPlan, User } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
-import { executeGeminiCall } from '../services/geminiService';
+import { executeGeminiCall, openAiManagementConsole } from '../services/geminiService';
 import {
     deleteClinicalRecordTombstone,
     loadClinicalRecords,
@@ -33,9 +33,11 @@ import {
 
 export interface AiAnalysisSuiteProps {
     mode?: 'full' | 'compact';
+    initialTool?: 'disease' | 'document' | 'agro_image' | 'history' | 'archive';
     activeOrgId?: string;
     currentUser?: User | null;
     sectorOptions?: string[];
+    onClose?: () => void;
     onAddTask?: (task: any) => void;
     onAddNutritionPlan?: (plan: NutritionPlan) => void | Promise<void>;
 }
@@ -62,7 +64,15 @@ const fileToBase64 = (file: File): Promise<{ mimeType: string; data: string; dat
         reader.readAsDataURL(file);
     });
 
+const mapToolToTab = (tool?: string): 'disease' | 'document' | 'agro_image' | 'archive' => {
+    if (tool === 'history' || tool === 'archive') return 'archive';
+    if (tool === 'document') return 'document';
+    if (tool === 'agro_image') return 'agro_image';
+    return 'disease';
+};
+
 export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
+    initialTool,
     activeOrgId = '',
     currentUser = null,
     sectorOptions = [],
@@ -73,7 +83,13 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
 
     const canDispatchToAgronomy = Boolean(activeOrgId && activeOrgId !== 'ALL' && onAddNutritionPlan);
 
-    const [activeTab, setActiveTab] = useState<'disease' | 'document' | 'agro_image' | 'archive'>('disease');
+    const [activeTab, setActiveTab] = useState<'disease' | 'document' | 'agro_image' | 'archive'>(() => mapToolToTab(initialTool));
+
+    useEffect(() => {
+        if (initialTool) {
+            setActiveTab(mapToolToTab(initialTool));
+        }
+    }, [initialTool]);
 
     // AI Analysis Input & Result State
     const [analysisTitle, setAnalysisTitle] = useState('');
@@ -82,6 +98,7 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
     const [uploadedImagePayload, setUploadedImagePayload] = useState<{ mimeType: string; data: string } | null>(null);
     const [uploadedDocNames, setUploadedDocNames] = useState<string[]>([]);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
+    const [aiError, setAiError] = useState<string | null>(null);
 
     // Explicit AI-Generated Plan Section (always separated & marked as requiring specialist review)
     const [aiRawResult, setAiRawResult] = useState<any>(null);
@@ -146,6 +163,7 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
         setUploadedImageUrl('');
         setUploadedImagePayload(null);
         setUploadedDocNames([]);
+        setAiError(null);
         setAiRawResult(null);
         setAiSummaryText('');
         setAiSuggestedPlan('');
@@ -161,10 +179,11 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
     const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = e.target.files;
         if (!files || files.length === 0) return;
+        setAiError(null);
         const first = files[0];
-        if (first.type.startsWith('image/')) {
+        if (first.type.startsWith('image/') || first.type === 'application/pdf') {
             const encoded = await fileToBase64(first);
-            setUploadedImageUrl(encoded.dataUrl);
+            setUploadedImageUrl(first.type.startsWith('image/') ? encoded.dataUrl : '');
             setUploadedImagePayload({ mimeType: encoded.mimeType, data: encoded.data });
             setUploadedDocNames(Array.from(files).map(f => f.name));
         } else {
@@ -182,6 +201,7 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
             return;
         }
         setIsAnalyzing(true);
+        setAiError(null);
         try {
             const parts: any[] = [
                 {
@@ -190,7 +210,7 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
                         `Language: ${isKa ? 'Georgian (ka)' : 'English (en)'}.`,
                         `Important safety rules: Do NOT fabricate lab test results, recovery percentages, or unverified chemical dosages. Clearly separate observations from suggested steps and note that every treatment requires licensed agronomist review.`,
                         targetSector ? `Target Sector/Plot: ${targetSector}` : '',
-                        `User input:\n${symptomsOrPrompt.trim() || 'Inspect the attached plant/field image.'}`
+                        `User input:\n${symptomsOrPrompt.trim() || 'Inspect the attached plant/field image or document.'}`
                     ]
                         .filter(Boolean)
                         .join('\n')
@@ -229,7 +249,7 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
                     : isKa ? 'ვიზუალური ინსპექტირების AI შეფასება' : 'AI Field Vision Assessment');
 
             setAnalysisTitle(title);
-            setAiRawResult({ text, model: resp?.model || 'gemini', analyzedAt: new Date().toISOString() });
+            setAiRawResult({ text, model: resp?.modelUsed || resp?.model || 'gemini', analyzedAt: new Date().toISOString() });
             setAiSummaryText(text);
             setAiSuggestedPlan(text);
 
@@ -264,7 +284,15 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
             await refreshArchive();
             toast.success(isKa ? 'AI ანალიზი დასრულდა და დაარქივდა' : 'AI analysis completed and archived');
         } catch (err: any) {
-            toast.error(err?.message || (isKa ? 'AI ანალიზი ვერ შესრულდა' : 'AI analysis failed'));
+            const code = err?.statusCode || err?.upstreamNotice?.code;
+            const msg =
+                code === 402
+                    ? (isKa
+                        ? 'ფოტოს/დოკუმენტის AI დიაგნოსტიკა შეჩერებულია: Google AI Studio-ს პროექტს (WMDA) ამოეწურა კრედიტები (Code 402). ცრუ დიაგნოზი არ შექმნილა — შეცვალეთ/შეავსეთ გასაღები AI კონსოლში, ან აღწერეთ სიმპტომები ტექსტით.'
+                        : 'Cloud Vision Diagnostic paused: Google AI Studio project credits are depleted (Code 402). No fake diagnosis was generated — switch or recharge your Gemini key in AI Console, or enter text symptoms.')
+                    : (err?.message || (isKa ? 'AI ანალიზი ვერ შესრულდა' : 'AI analysis failed'));
+            setAiError(msg);
+            toast.error(msg);
         } finally {
             setIsAnalyzing(false);
         }
@@ -737,6 +765,22 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
                                         <span>{isKa ? 'AI ანალიზის მოთხოვნა' : 'AI Diagnostic Input'}</span>
                                     </h2>
                                 </div>
+
+                                {aiError && (
+                                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs space-y-2">
+                                        <div className="flex items-start gap-2">
+                                            <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                                            <p className="leading-relaxed font-medium">{aiError}</p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => openAiManagementConsole({ tab: 'diagnostics' })}
+                                            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] cursor-pointer"
+                                        >
+                                            {isKa ? 'AI მართვის კონსოლის გახსნა' : 'Open AI Management Console'}
+                                        </button>
+                                    </div>
+                                )}
 
                                 <div>
                                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">

@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import type { PurchaseOrder, Supplier, InventoryItem, PurchaseOrderItem, PurchaseDocumentAnalysis, PurchaseDocumentType } from '../types';
 import { PURCHASE_DOCUMENT_TYPES } from '../types';
 import { XCircleIcon, PlusIcon, TrashIcon, SparklesIcon, ArrowUpTrayIcon, DocumentTextIcon, ChevronRightIcon } from './Icons';
 import { ScanLine, Barcode } from 'lucide-react';
-import { analyzePurchaseDocument } from '../services/geminiService';
+import { analyzePurchaseDocument, openAiManagementConsole } from '../services/geminiService';
 import { useLanguage } from '../contexts/LanguageContext';
 import QrScannerModal from './QrScannerModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
@@ -105,7 +106,7 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
         setAnalysisError(null);
         try {
             const base64Data = fileToBase64(documentDataUrl);
-            const analysis = await analyzePurchaseDocument(base64Data, uploadedFile!.type, shouldTranslate);
+            const analysis = await analyzePurchaseDocument(base64Data, uploadedFile?.type || 'image/jpeg', shouldTranslate, language);
             
             setFormState(prev => {
                 const existingSupplier = suppliers.find(s => analysis.supplierName && s.name.toLowerCase().includes(analysis.supplierName.toLowerCase()));
@@ -125,15 +126,15 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
                 });
 
                 if (newItems.length > 0) {
-                    toast.success(isKa ? `AI-მ დოკუმენტიდან ამოიცნო ${newItems.length} ნივთი და დაამატა სიაში` : `AI extracted ${newItems.length} items and added to order`);
+                    toast.success(isKa ? `AI-მ ინვოისიდან ზუსტად ამოიცნო ${newItems.length} ნივთი` : `AI extracted ${newItems.length} real items from your invoice`);
                 }
 
                 return {
                     ...prev,
                     documentAnalysis: analysis,
                     documentUrl: documentDataUrl,
-                    supplierId: existingSupplier?.id || 'new-supplier',
-                    supplierName: existingSupplier ? existingSupplier.name : analysis.supplierName,
+                    supplierId: existingSupplier?.id || (analysis.supplierName ? 'new-supplier' : prev.supplierId),
+                    supplierName: existingSupplier ? existingSupplier.name : (analysis.supplierName || prev.supplierName),
                     date: analysis.date || prev.date,
                     items: newItems.length > 0 ? newItems : prev.items,
                     status: 'Received',
@@ -142,8 +143,9 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
             
             setUploadedFile(null);
         } catch (err) {
-            setAnalysisError(err instanceof Error ? err.message : (isKa ? 'ანალიზი ვერ შესრულდა.' : 'Analysis failed.'));
-            toast.error(isKa ? 'დოკუმენტის AI ანალიზი ვერ შესრულდა' : 'Document AI analysis failed');
+            const message = err instanceof Error ? err.message : (isKa ? 'ანალიზი ვერ შესრულდა.' : 'Analysis failed.');
+            setAnalysisError(message);
+            toast.error(isKa ? 'ინვოისის AI სკანირება ვერ შესრულდა (ცრუ ნივთები არ დაემატა)' : 'Invoice AI OCR failed (no fake items were added)');
         } finally {
             setIsAnalyzing(false);
         }
@@ -218,15 +220,26 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
         onClose();
     };
 
+    useEffect(() => {
+        if (!isOpen) return;
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !isScannerOpen) {
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [isOpen, isScannerOpen, onClose]);
+
     if (!isOpen) return null;
     
     const currentSupplierName = formState.supplierName || suppliers.find(s => s.id === formState.supplierId)?.name || '';
 
-    return (
+    const modalContent = (
         <>
-            <div className="fixed inset-0 bg-black/50 z-[5000] flex items-center justify-center p-4 backdrop-blur-xs" onClick={onClose}>
-                <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl overflow-hidden border border-slate-100" onClick={e => e.stopPropagation()}>
-                <div className="p-4 border-b border-slate-100 bg-slate-900 text-white flex justify-between items-center">
+            <div className="fixed inset-0 bg-black/60 z-[99990] flex items-center justify-center p-2 sm:p-4 backdrop-blur-xs" onClick={onClose}>
+                <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92dvh] flex flex-col overflow-hidden border border-slate-100" onClick={e => e.stopPropagation()}>
+                <div className="p-4 border-b border-slate-100 bg-slate-900 text-white flex justify-between items-center shrink-0">
                     <div>
                         <h2 className="text-lg font-black tracking-tight">
                             {order ? (isKa ? 'შესყიდვის შეკვეთის რედაქტირება' : 'Edit Purchase Order') : (isKa ? 'ახალი შესყიდვის შეკვეთა' : 'New Purchase Order')}
@@ -239,18 +252,24 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
                         <XCircleIcon className="h-6 w-6" />
                     </button>
                 </div>
-                <form onSubmit={handleSubmit}>
-                    <div className="p-6 grid grid-cols-1 md:grid-cols-5 gap-6 max-h-[72vh] overflow-y-auto">
-                        <div className="md:col-span-2 space-y-4 border-r border-slate-200 pr-6">
+                <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+                    <div className="p-4 sm:p-6 grid grid-cols-1 md:grid-cols-5 gap-6 flex-1 min-h-0 overflow-y-auto">
+                        <div className="md:col-span-2 space-y-4 md:border-r border-slate-200 md:pr-6">
                             <h3 className="font-bold text-slate-800 flex items-center gap-2 text-xs uppercase tracking-wider">
                                 <SparklesIcon className="h-4 w-4 text-emerald-600"/> {isKa ? 'AI ინვოისისა და ჩეკის სკანერი' : 'AI Invoice & Receipt Scanner'}
                             </h3>
-                            <input type="file" accept="image/*,application/pdf" ref={fileInputRef} onChange={handleFileSelect} className="hidden" />
+                            <input type="file" accept="image/*,application/pdf,.csv,.txt,text/csv,text/plain" ref={fileInputRef} onChange={handleFileSelect} className="hidden" />
                             
                             {documentDataUrl && !uploadedFile ? (
                                 <div className="space-y-2">
                                     <h4 className="font-bold text-xs text-slate-700">{isKa ? 'მიბმული დოკუმენტი:' : 'Attached Document:'}</h4>
-                                    <img src={documentDataUrl} alt="Document preview" className="w-full rounded-xl border border-slate-200 shadow-sm max-h-48 object-contain bg-slate-50" />
+                                    {documentDataUrl.startsWith('data:image/') ? (
+                                        <img src={documentDataUrl} alt="Document preview" className="w-full rounded-xl border border-slate-200 shadow-sm max-h-48 object-contain bg-slate-50" />
+                                    ) : (
+                                        <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 font-medium">
+                                            {isKa ? 'დოკუმენტი მიბმულია' : 'Document attached'}
+                                        </div>
+                                    )}
                                     <button type="button" onClick={resetAnalysisState} className="text-xs text-red-500 font-bold hover:underline w-full mt-2 cursor-pointer">
                                         {isKa ? 'დოკუმენტის წაშლა' : 'Remove Document'}
                                     </button>
@@ -259,13 +278,19 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
                                 <button type="button" onClick={() => fileInputRef.current?.click()} className="w-full p-5 border-2 border-dashed border-slate-300 rounded-2xl text-center hover:border-emerald-500 hover:bg-emerald-50/50 transition-all cursor-pointer">
                                     <ArrowUpTrayIcon className="h-7 w-7 mx-auto text-slate-400" />
                                     <span className="mt-2 block font-black text-xs text-emerald-700">{isKa ? 'ატვირთეთ ინვოისი ან ქვითარი' : 'Upload Invoice or Receipt'}</span>
-                                    <span className="text-[10px] text-slate-400 block mt-0.5">PNG, JPG, PDF</span>
+                                    <span className="text-[10px] text-slate-400 block mt-0.5">PNG, JPG, PDF, CSV, TXT</span>
                                 </button>
                             ) : null}
 
                             {documentDataUrl && uploadedFile && (
                                 <div className="space-y-3">
-                                    <img src={documentDataUrl} alt="Uploaded document preview" className="w-full rounded-xl border border-slate-200 shadow-sm max-h-48 object-contain bg-slate-50" />
+                                    {uploadedFile.type.startsWith('image/') ? (
+                                        <img src={documentDataUrl} alt="Uploaded document preview" className="w-full rounded-xl border border-slate-200 shadow-sm max-h-48 object-contain bg-slate-50" />
+                                    ) : (
+                                        <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 font-medium truncate">
+                                            {uploadedFile.name}
+                                        </div>
+                                    )}
                                     <div className="p-3 bg-slate-50 rounded-xl space-y-3 border border-slate-200">
                                         <div className="flex items-center gap-2">
                                             <button type="button" onClick={handleAnalyze} disabled={isAnalyzing} className="button-primary text-xs flex-1 flex items-center justify-center gap-1.5 shadow-sm cursor-pointer">
@@ -282,7 +307,18 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
                                          <button type="button" onClick={resetAnalysisState} className="text-[11px] text-red-500 font-bold hover:underline w-full text-center cursor-pointer">
                                             {isKa ? 'დოკუმენტის წაშლა' : 'Remove Document'}
                                          </button>
-                                         {analysisError && <p className="text-[11px] text-red-600 font-bold text-center">{analysisError}</p>}
+                                         {analysisError && (
+                                            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 space-y-2 text-left">
+                                                <p className="text-[11px] font-semibold leading-relaxed">{analysisError}</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openAiManagementConsole({ tab: 'diagnostics' })}
+                                                    className="w-full py-1.5 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                                                >
+                                                    {isKa ? 'AI დიაგნოსტიკის კონსოლის გახსნა' : 'Open AI Diagnostics Console'}
+                                                </button>
+                                            </div>
+                                         )}
                                     </div>
                                 </div>
                             )}
@@ -521,6 +557,11 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
             `}</style>
         </>
     );
+
+    if (typeof document !== 'undefined' && document.body) {
+        return createPortal(modalContent, document.body);
+    }
+    return modalContent;
 };
 
 export default PurchaseOrderModal;
