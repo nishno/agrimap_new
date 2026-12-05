@@ -1078,6 +1078,8 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
         const startY = e.clientY;
         const startLeft = rect ? rect.left : (window.innerWidth / 2 - 200);
         const startTop = rect ? rect.top : 32;
+        let rafId: number | null = null;
+        let latestPos: { x: number; y: number } | null = null;
 
         const onPointerMove = (moveEvt: PointerEvent) => {
             moveEvt.preventDefault();
@@ -1091,23 +1093,35 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
 
             const newX = Math.max(10, Math.min(maxX, startLeft + dx));
             const newY = Math.max(10, Math.min(maxY, startTop + dy));
+            latestPos = { x: Math.round(newX), y: Math.round(newY) };
 
-            setToolbarPos({ x: Math.round(newX), y: Math.round(newY) });
+            if (rafId === null) {
+                rafId = requestAnimationFrame(() => {
+                    rafId = null;
+                    if (latestPos) setToolbarPos(latestPos);
+                });
+            }
         };
 
-        const onPointerUp = () => {
+        const cleanup = () => {
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
             window.removeEventListener('pointermove', onPointerMove);
-            window.removeEventListener('pointerup', onPointerUp);
-            setToolbarPos(prev => {
-                if (prev) {
-                    safeStorage.setItem('agrimap_design_toolbar_pos', JSON.stringify(prev));
-                }
-                return prev;
-            });
+            window.removeEventListener('pointerup', cleanup);
+            window.removeEventListener('pointercancel', cleanup);
+            window.removeEventListener('blur', cleanup);
+            if (latestPos) {
+                setToolbarPos(latestPos);
+                safeStorage.setItem('agrimap_design_toolbar_pos', JSON.stringify(latestPos));
+            }
         };
 
         window.addEventListener('pointermove', onPointerMove, { passive: false });
-        window.addEventListener('pointerup', onPointerUp, { passive: false });
+        window.addEventListener('pointerup', cleanup);
+        window.addEventListener('pointercancel', cleanup);
+        window.addEventListener('blur', cleanup);
     };
 
     const handleToolbarPointerMove = (_e: React.PointerEvent<HTMLDivElement>) => {};

@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { toast } from 'sonner';
 import type { Role, Permission, Employee, EmployeeGroup, Machinery, PaymentType, ThemeSettings, User, UserRole, UploadedDocument, PlantDiseaseAnalysis, ForumPost, PlantationFeature, Membership, Organization, SubscriptionRequest, WorkAssignment, HarvestEvent, HarvestEntry, DailyLogEntry, Alert } from '../types';
 import { ALL_PERMISSIONS, PAYMENT_TYPES } from '../types';
@@ -33,14 +33,16 @@ import ScannedIdCardModal from './ScannedIdCardModal';
 import { findMatchingEmployee } from '../utils/employeeMatching';
 import type { MapComponentProps } from './MapComponent';
 import { GoogleSheetsModal, GoogleSheetsModuleType } from './GoogleSheetsModal';
-import { FileSpreadsheet } from 'lucide-react';
+import { FileSpreadsheet, ChevronLeft, ChevronRight } from 'lucide-react';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
 import { finalFirebaseConfig as firebaseConfig } from '../firebase'; 
 import DailyLogManager from './SystemManagement/DailyLogManager'; 
 import { TeamHubManager } from './TeamHubManager';
 
-interface ToolsViewProps {
+export type ToolsTab = 'ai_tools' | 'system' | 'logs' | 'super_admin' | 'root';
+
+export interface ToolsViewProps {
     roles: Role[];
     onSetRoles: (roles: Role[]) => void;
     employees: Employee[];
@@ -101,165 +103,193 @@ interface ToolsViewProps {
     onSetDailyLogs?: (logs: DailyLogEntry[]) => void;
     alerts?: Alert[];
     onSetAlerts?: React.Dispatch<React.SetStateAction<Alert[]>> | ((alerts: Alert[]) => void);
+    isSystemAdmin?: boolean;
+    initialTab?: ToolsTab | null;
+    onConsumeInitialTab?: () => void;
+    renderLogsView?: () => React.ReactNode;
+    renderSuperAdminView?: () => React.ReactNode;
 }
 
 const ToolsView: React.FC<ToolsViewProps> = (props) => {
-    const { currentUserPermissions, onExportBackup, onImportBackup, onDeleteOrganization, onSetUsers, onSetOrganizations, users, organizations, employees, machinery, onSetEmployees } = props;
-    const [activeTab, setActiveTab] = useState<'roles' | 'hr' | 'daily' | 'groups' | 'system' | 'ai_tools' | 'team_hub' | 'root'>('hr');
-    const [isGoogleSheetsOpen, setIsGoogleSheetsOpen] = useState(false);
-    const [googleSheetsModule, setGoogleSheetsModule] = useState<GoogleSheetsModuleType>('workers');
-    const { t: translate, language } = useLanguage();
-    
-    const unreadCount = useMemo(() => {
-        if (!props.currentUser) return 0;
-        return props.forumPosts.filter(p => p.isDirectMessage && p.recipientId === props.currentUser?.id && !p.isRead).length;
-    }, [props.forumPosts, props.currentUser]);
+    const {
+        onExportBackup,
+        onImportBackup,
+        isSystemAdmin,
+        initialTab,
+        onConsumeInitialTab,
+        renderLogsView,
+        renderSuperAdminView
+    } = props;
+    const { language } = useLanguage();
+    const isKa = language === 'ka';
+    const canSeeSuperAdmin = Boolean((isSystemAdmin || props.isRoot) && renderSuperAdminView);
 
-    const pendingHrRequestCount = useMemo(() => {
-        const activeOrg = props.activeOrgId;
-        const matchedKeys = new Set<string>();
-        let count = 0;
-        (props.memberships || []).forEach(m => {
-            if (m.status === 'pending' && (!activeOrg || activeOrg === 'ALL' || m.organizationId === activeOrg)) {
-                matchedKeys.add(`${m.userId}_${m.organizationId}`);
-                count += 1;
-            }
-        });
-        (props.forumPosts || []).forEach(p => {
-            if (!isCompanyJoinTicketPost(p) || p.authorId === props.currentUser?.id) return;
-            const targetOrgId = resolveTicketTargetOrgId({
-                post: p,
-                activeOrgId: activeOrg,
-                organizations: props.organizations,
-                memberships: props.memberships
-            });
-            if (activeOrg && activeOrg !== 'ALL' && targetOrgId && targetOrgId !== activeOrg) return;
-            if (getTicketResolutionState(p, props.memberships, targetOrgId) !== 'pending') return;
-            const key = `${p.authorId}_${targetOrgId || 'unknown'}`;
-            if (!matchedKeys.has(key)) {
-                matchedKeys.add(key);
-                count += 1;
-            }
-        });
-        return count;
-    }, [props.memberships, props.forumPosts, props.activeOrgId, props.organizations, props.currentUser?.id]);
+    const resolveSafeTab = useCallback((tab?: ToolsTab | null): ToolsTab => {
+        if (!tab) return 'ai_tools';
+        if (tab === 'super_admin' && !canSeeSuperAdmin) return 'ai_tools';
+        if (tab === 'root' && !props.isRoot) return 'ai_tools';
+        if (tab === 'logs' && !renderLogsView) return 'ai_tools';
+        return tab;
+    }, [canSeeSuperAdmin, props.isRoot, renderLogsView]);
 
-    if (!currentUserPermissions.has('edit_roles') && !currentUserPermissions.has('edit_employees')) {
-        return (
-            <main className="flex-1 bg-slate-50 p-8 flex items-center justify-center">
-                <div className="text-center p-12 bg-white rounded-[3rem] shadow-sm border border-red-100 text-red-600">
-                    <AlertTriangleIcon className="h-16 w-16 mx-auto opacity-50" />
-                    <h2 className="mt-6 text-2xl font-black uppercase tracking-tighter">Security Alert</h2>
-                    <p className="mt-2 text-slate-500 font-bold">Unauthorized entry attempt detected.</p>
-                </div>
-            </main>
-        );
-    }
+    const [activeTab, setActiveTab] = useState<ToolsTab>(() => resolveSafeTab(initialTab));
+
+    useEffect(() => {
+        if (initialTab) {
+            setActiveTab(resolveSafeTab(initialTab));
+            onConsumeInitialTab?.();
+        }
+    }, [initialTab, onConsumeInitialTab, resolveSafeTab]);
+
+    // Horizontal tab scroll arrows
+    const toolsTabsRef = useRef<HTMLDivElement>(null);
+    const [canScrollLeft, setCanScrollLeft] = useState(false);
+    const [canScrollRight, setCanScrollRight] = useState(false);
+
+    const updateTabScrollState = useCallback(() => {
+        const el = toolsTabsRef.current;
+        if (!el) return;
+        setCanScrollLeft(el.scrollLeft > 2);
+        setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    }, []);
+
+    useEffect(() => {
+        const el = toolsTabsRef.current;
+        if (!el) return;
+        updateTabScrollState();
+        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTabScrollState) : null;
+        ro?.observe(el);
+        window.addEventListener('resize', updateTabScrollState);
+        return () => {
+            ro?.disconnect();
+            window.removeEventListener('resize', updateTabScrollState);
+        };
+    }, [updateTabScrollState, language, canSeeSuperAdmin, props.isRoot]);
+
+    const scrollTabs = useCallback((delta: number) => {
+        const el = toolsTabsRef.current;
+        if (!el) return;
+        el.scrollBy({ left: delta, behavior: 'smooth' });
+        window.setTimeout(updateTabScrollState, 220);
+    }, [updateTabScrollState]);
+
+    const isWideTab = activeTab === 'logs' || activeTab === 'super_admin';
 
     return (
         <main className="flex-1 bg-slate-50 overflow-y-auto p-4 md:p-8 safe-area-bottom">
-            <div className="max-w-6xl mx-auto space-y-8 pb-20">
+            <div className={`${isWideTab ? 'max-w-7xl' : 'max-w-6xl'} mx-auto space-y-6 pb-20 transition-all`}>
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                     <div>
-                        <h1 className="text-4xl font-black text-slate-900 tracking-tighter uppercase">Application <span className="text-blue-600">Tools</span></h1>
-                        <p className="text-sm font-bold text-slate-400">Global system configuration, HR registry, and specialized AI tools.</p>
+                        <h1 className="text-3xl md:text-4xl font-black text-slate-900 tracking-tighter uppercase">
+                            {isKa ? (
+                                <>ინდივიდუალური <span className="text-blue-600">ხელსაწყოები</span></>
+                            ) : (
+                                <>Individual <span className="text-blue-600">Tools</span></>
+                            )}
+                        </h1>
+                        <p className="text-sm font-bold text-slate-400 mt-1">
+                            {isKa
+                                ? 'AI ანალიზის ხელსაწყოები, სისტემის რეზერვი, სისტემური ჟურნალი და სუპერ ადმინის მართვა.'
+                                : 'AI analysis tools, system backup, system logs, and super admin administration.'}
+                        </p>
                     </div>
                 </div>
 
-                <div className="flex gap-2 border-b border-slate-700/80 overflow-x-auto scrollbar-hide py-2 px-1">
-                    {currentUserPermissions.has('edit_employees') && (
-                        <>
-                            <button 
-                                onClick={() => setActiveTab('hr')} 
-                                data-active={activeTab === 'hr' ? "true" : "false"}
-                                className={`px-6 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all relative standing-light standing-beam ${activeTab === 'hr' ? 'bg-blue-600 text-white shadow-md underglow-box-active active' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'}`}
-                            >
-                                Human Resources
-                                {pendingHrRequestCount > 0 && (
-                                    <span className="ml-2 inline-flex items-center justify-center px-1.5 py-0.5 bg-amber-500 text-white text-[9px] font-black rounded-full">
-                                        {pendingHrRequestCount}
-                                    </span>
-                                )}
-                            </button>
-                            <button 
-                                onClick={() => setActiveTab('daily')} 
-                                data-active={activeTab === 'daily' ? "true" : "false"}
-                                className={`px-6 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all standing-light standing-beam ${activeTab === 'daily' ? 'bg-blue-600 text-white shadow-md underglow-box-active active' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'}`}
-                            >
-                                Daily Attendance
-                            </button>
-                            <button 
-                                onClick={() => setActiveTab('groups')} 
-                                data-active={activeTab === 'groups' ? "true" : "false"}
-                                className={`px-6 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all standing-light standing-beam ${activeTab === 'groups' ? 'bg-blue-600 text-white shadow-md underglow-box-active active' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'}`}
-                            >
-                                Teams & Units
-                            </button>
-                        </>
-                    )}
-                    {currentUserPermissions.has('edit_roles') && (
-                        <button 
-                            onClick={() => setActiveTab('roles')} 
-                            data-active={activeTab === 'roles' ? "true" : "false"}
-                            className={`px-6 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all standing-light standing-beam ${activeTab === 'roles' ? 'bg-blue-600 text-white shadow-md underglow-box-active active' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'}`}
-                        >
-                            Privileges
-                        </button>
-                    )}
-                    <button 
-                        onClick={() => setActiveTab('ai_tools')} 
-                        data-active={activeTab === 'ai_tools' ? "true" : "false"}
-                        className={`px-6 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all standing-light standing-beam ${activeTab === 'ai_tools' ? 'bg-blue-600 text-white shadow-md underglow-box-active active' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'}`}
+                <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+                    <button
+                        type="button"
+                        onClick={() => scrollTabs(-220)}
+                        aria-label={isKa ? 'მენიუს მარცხნივ გასწევა' : 'Scroll menu left'}
+                        className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                            canScrollLeft
+                                ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 active:scale-95'
+                                : 'bg-slate-50/60 border-slate-100 text-slate-300 hover:text-slate-500'
+                        }`}
                     >
-                        AI Analysis Tools
+                        <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <button 
-                        onClick={() => setActiveTab('team_hub')} 
-                        data-active={activeTab === 'team_hub' ? "true" : "false"}
-                        className={`px-6 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all relative standing-light standing-beam ${activeTab === 'team_hub' ? 'bg-blue-600 text-white shadow-md underglow-box-active active' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'}`}
+
+                    <div
+                        ref={toolsTabsRef}
+                        onScroll={updateTabScrollState}
+                        className="flex-1 flex items-center gap-1.5 overflow-x-auto scrollbar-hide scroll-smooth min-w-0"
                     >
-                        Team Hub
-                        {unreadCount > 0 && (
-                            <span className="absolute top-1 right-2 bg-red-500 text-white text-[8px] font-black h-4 w-4 rounded-full flex items-center justify-center animate-pulse border-2 border-slate-50">
-                                {unreadCount}
-                            </span>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('ai_tools')}
+                            data-active={activeTab === 'ai_tools' ? "true" : "false"}
+                            className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'ai_tools' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                        >
+                            {isKa ? 'AI ანალიზის ხელსაწყოები' : 'AI Analysis Tools'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('system')}
+                            data-active={activeTab === 'system' ? "true" : "false"}
+                            className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'system' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                        >
+                            {isKa ? 'სისტემა და რეზერვი' : 'System & Backup'}
+                        </button>
+                        {renderLogsView && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('logs')}
+                                data-active={activeTab === 'logs' ? "true" : "false"}
+                                className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'logs' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                            >
+                                {isKa ? 'სისტემური ჟურნალი' : 'System Logs'}
+                            </button>
                         )}
-                    </button>
-                    <button 
-                        onClick={() => setActiveTab('system')} 
-                        data-active={activeTab === 'system' ? "true" : "false"}
-                        className={`px-6 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all standing-light standing-beam ${activeTab === 'system' ? 'bg-blue-600 text-white shadow-md underglow-box-active active' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'}`}
+                        {canSeeSuperAdmin && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('super_admin')}
+                                data-active={activeTab === 'super_admin' ? "true" : "false"}
+                                className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${activeTab === 'super_admin' ? 'bg-red-600 text-white shadow-md' : 'text-red-600 hover:bg-red-50'}`}
+                            >
+                                <ShieldCheckIcon className="w-3.5 h-3.5" />
+                                <span>{isKa ? 'სუპერ ადმინი' : 'Super Admin'}</span>
+                            </button>
+                        )}
+                        {props.isRoot && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('root')}
+                                data-active={activeTab === 'root' ? "true" : "false"}
+                                className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'root' ? 'bg-amber-600 text-white shadow-md' : 'text-amber-700 hover:bg-amber-50'}`}
+                            >
+                                {isKa ? 'Root ავტორიტეტი' : 'Root Authority'}
+                            </button>
+                        )}
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => scrollTabs(220)}
+                        aria-label={isKa ? 'მენიუს მარჯვნივ გასწევა' : 'Scroll menu right'}
+                        className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                            canScrollRight
+                                ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 active:scale-95'
+                                : 'bg-slate-50/60 border-slate-100 text-slate-300 hover:text-slate-500'
+                        }`}
                     >
-                        System & Backup
+                        <ChevronRight className="w-4 h-4" />
                     </button>
-                    {props.isRoot && (
-                        <button 
-                            onClick={() => setActiveTab('root')} 
-                            data-active={activeTab === 'root' ? "true" : "false"}
-                            className={`px-6 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all standing-light standing-beam ${activeTab === 'root' ? 'bg-amber-600 text-white shadow-md underglow-box-active active' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'}`}
-                        >
-                            Root Authority
-                        </button>
-                    )}
                 </div>
 
                 <div className="animate-fade-in">
-                    {activeTab === 'hr' && currentUserPermissions.has('edit_employees') && <HrManager {...props} />}
-                    {activeTab === 'daily' && currentUserPermissions.has('edit_employees') && (
-                        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100">
-                            <DailyLogManager
-                                employees={employees}
-                                dailyLogs={props.dailyLogs || []}
-                                onSetDailyLogs={props.onSetDailyLogs || (() => {})}
-                                currentUserPermissions={currentUserPermissions}
-                            />
+                    {activeTab === 'ai_tools' && <AiToolsManager {...props} />}
+                    {activeTab === 'system' && <SystemBackupManager onExport={onExportBackup} onImport={onImportBackup} onClearMap={props.onClearMap} onResetSystem={props.onResetSystem} isRoot={props.isRoot} />}
+                    {activeTab === 'logs' && renderLogsView && (
+                        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                            {renderLogsView()}
                         </div>
                     )}
-                    {activeTab === 'groups' && currentUserPermissions.has('edit_employees') && props.onSetEmployeeGroups && <GroupManager employeeGroups={props.employeeGroups || []} onSetEmployeeGroups={props.onSetEmployeeGroups} employees={employees} activeOrgId={props.activeOrgId} />}
-                    {activeTab === 'roles' && currentUserPermissions.has('edit_roles') && <RoleManager {...props} />}
-                    {activeTab === 'ai_tools' && <AiToolsManager {...props} />}
-                    {activeTab === 'team_hub' && <ToolsTeamHubWrapper {...props} />}
-                    {activeTab === 'system' && <SystemBackupManager onExport={onExportBackup} onImport={onImportBackup} onClearMap={props.onClearMap} onResetSystem={props.onResetSystem} isRoot={props.isRoot} />}
+                    {activeTab === 'super_admin' && canSeeSuperAdmin && renderSuperAdminView && (
+                        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                            {renderSuperAdminView()}
+                        </div>
+                    )}
                     {activeTab === 'root' && props.isRoot && <RootAuthorityManager users={props.users} onSetUsers={props.onSetUsers} organizations={props.organizations} onSetOrganizations={props.onSetOrganizations} onDeleteOrganization={props.onDeleteOrganization} subscriptionRequests={props.subscriptionRequests} memberships={props.memberships} />}
                 </div>
             </div>
@@ -274,7 +304,7 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
     );
 };
 
-const HrManager: React.FC<ToolsViewProps> = (props) => {
+export const HrManager: React.FC<ToolsViewProps> = (props) => {
     const { 
         employees, onSetEmployees, roles, users, onSetUsers, activeOrgId, 
         memberships, onSetMemberships, autoOpenHRModal, organizations, machinery,
@@ -1671,7 +1701,7 @@ const HrManager: React.FC<ToolsViewProps> = (props) => {
     );
 };
 
-const GroupManager: React.FC<{ employeeGroups: EmployeeGroup[], onSetEmployeeGroups: (groups: EmployeeGroup[]) => void, employees: Employee[], activeOrgId: string | null }> = ({ employeeGroups, onSetEmployeeGroups, employees, activeOrgId }) => {
+export const GroupManager: React.FC<{ employeeGroups: EmployeeGroup[], onSetEmployeeGroups: (groups: EmployeeGroup[]) => void, employees: Employee[], activeOrgId: string | null }> = ({ employeeGroups, onSetEmployeeGroups, employees, activeOrgId }) => {
     const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState<EmployeeGroup | null>(null);
 
@@ -1741,7 +1771,7 @@ const GroupManager: React.FC<{ employeeGroups: EmployeeGroup[], onSetEmployeeGro
     );
 };
 
-const RoleManager: React.FC<ToolsViewProps> = ({ roles, onSetRoles }) => {
+export const RoleManager: React.FC<ToolsViewProps> = ({ roles, onSetRoles }) => {
     const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
     const [editingRole, setEditingRole] = useState<Role | null>(null);
 
@@ -2295,7 +2325,7 @@ const AiToolsManager: React.FC<ToolsViewProps> = (props) => {
     );
 };
 
-const ToolsTeamHubWrapper: React.FC<ToolsViewProps> = (props) => {
+export const ToolsTeamHubWrapper: React.FC<ToolsViewProps> = (props) => {
     return (
         <TeamHubManager
             currentUser={props.currentUser || null}

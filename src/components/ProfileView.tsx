@@ -10,6 +10,7 @@ import { KeyIcon } from './Icons';
 import { useLanguage } from '../contexts/LanguageContext';
 import { Database, RefreshCw, HardDrive, ChevronDown, ChevronUp, BookOpen, Home, HelpCircle, FileText, Download } from 'lucide-react';
 import { safeStorage } from '../services/storageService';
+import { ProfileEarningsSwitcher } from './ProfileEarningsSwitcher';
 
 interface ProfileViewProps {
     currentUser: User;
@@ -1220,6 +1221,13 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
     return (
         <main className="flex-1 bg-slate-50 overflow-y-auto p-4 md:p-10 safe-area-bottom">
             <div className="max-w-7xl mx-auto space-y-8">
+                {onSetAppMode && (
+                    <ProfileEarningsSwitcher
+                        activeTab="profile"
+                        onSelect={onSetAppMode}
+                        language={language}
+                    />
+                )}
                 {renderIdentityHierarchy()}
                 
                 {/* Password Change Modal */}
@@ -1584,8 +1592,9 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
                                                 replies: []
                                             });
                                             setDiscoveryOrg(null);
-                                            if (onSetAppMode) onSetAppMode('tools' as any);
-                                            toast.success("Message sent! Redirecting to Team Hub.");
+                                            window.dispatchEvent(new CustomEvent('agrimap_open_vault_tab', { detail: 'team_hub' }));
+                                            if (onSetAppMode) onSetAppMode('founders');
+                                            toast.success("Message sent! Redirecting to TeamHub in HR & Company Vaults.");
                                         }
                                     }}
                                     className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-lg shadow-slate-200 hover:bg-slate-800 active:scale-95 transition-all flex items-center justify-center gap-3"

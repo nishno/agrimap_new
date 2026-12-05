@@ -2026,8 +2026,12 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
         return null;
     }, [event.sectorIds, plantationFeatures, searchFlyToBounds, hasFlownToInitial]);
 
-    // Handle completion of fly-to
-    const handleFlyToComplete = () => {
+    // Handle setting search bounds OR completion (null) of fly-to
+    const handleFlyToComplete = (bounds?: L.LatLngBoundsExpression | null) => {
+        if (bounds) {
+            setSearchFlyToBounds(bounds);
+            return;
+        }
         if (searchFlyToBounds) {
             setSearchFlyToBounds(null);
         } else {

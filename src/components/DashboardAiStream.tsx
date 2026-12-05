@@ -50,11 +50,12 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
 }) => {
     const { language } = useLanguage();
     const isKa = language === 'ka';
-    const [isExpanded, setIsExpanded] = useState(true);
+    const [isExpanded, setIsExpanded] = useState(false);
 
     const activeAnomalies = anomalies.slice(0, 3);
 
     const proactiveStaffing = useMemo(() => {
+        if (!isExpanded) return [];
         if (workAssignments.length === 0 && harvestEvents.length === 0) return [];
         return computeProactiveStaffingPlan({
             workAssignments,
@@ -67,7 +68,7 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
             activeOrgId,
             language
         }).slice(0, 3);
-    }, [workAssignments, harvestEvents, harvestEntries, employees, allUsers, organizations, forumPosts, activeOrgId, language]);
+    }, [isExpanded, workAssignments, harvestEvents, harvestEntries, employees, allUsers, organizations, forumPosts, activeOrgId, language]);
 
     const handleOpenInCommunicatorAi = (searchQuery: string) => {
         try {
@@ -131,32 +132,41 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
                             <h3 className="text-base sm:text-lg font-black tracking-tight text-white flex items-center gap-2">
                                 {isKa ? 'AI ოპერაციული ნაკადი & მუშახელის რეკომენდაციები' : 'AI Autonomous Stream & Proactive Staffing Hub'}
                             </h3>
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                                {isKa ? 'ავტო-ანალიზი აქტიურია' : 'Auto-Staffing & Audit Live'}
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                                isExpanded || isLoading
+                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                    : 'bg-slate-700/40 text-slate-300 border-slate-600/40'
+                            }`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${isExpanded || isLoading ? 'bg-emerald-400 animate-ping' : 'bg-slate-400'}`} />
+                                {isExpanded || isLoading
+                                    ? (isKa ? 'AI ანალიზი აქტიურია' : 'AI Active')
+                                    : (isKa ? 'მოლოდინის რეჟიმი • მოთხოვნით' : 'Standby • On-Demand')}
                             </span>
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
                             {isKa 
-                                ? `განრიგი: ${config.cadence === 'weekly' ? 'ყოველკვირეული' : config.cadence === 'monthly' ? 'ყოველთვიური' : 'პერიოდული'} ანალიზი | მარაგები, აგრონომია, დაგეგმილი სამუშაოები & მოსავლის მუშახელი`
-                                : `Cadence: ${config.cadence.toUpperCase()} audit across Stock, Agronomy, Planned Works, Harvest Staffing & HR Payroll`}
+                                ? `AI ირთვება მხოლოდ თქვენი მოთხოვნისას | მარაგები, აგრონომია, დაგეგმილი სამუშაოები & მოსავლის მუშახელი`
+                                : `Runs only when requested | Stock, Agronomy, Planned Works, Harvest Staffing & HR Payroll`}
                         </p>
                     </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
                     <button
-                        onClick={onRefreshAnalysis}
+                        onClick={() => {
+                            setIsExpanded(true);
+                            onRefreshAnalysis();
+                        }}
                         disabled={isLoading}
                         className="px-3.5 py-2 rounded-xl text-slate-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1.5 border active:scale-95 disabled:opacity-50 cursor-pointer"
                         style={{
                             backgroundColor: 'var(--bg-subsurface, #070c18)',
                             borderColor: 'var(--border-color, #1e293b)'
                         }}
-                        title={isKa ? 'ანალიზის განახლება' : 'Refresh AI Analysis'}
+                        title={isKa ? 'AI ანალიზის გაშვება' : 'Run AI Analysis'}
                     >
                         <ArrowPathIcon className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                        <span className="hidden sm:inline">{isKa ? 'განახლება' : 'Scan Now'}</span>
+                        <span className="hidden sm:inline">{isKa ? 'გაშვება' : 'Scan Now'}</span>
                     </button>
 
                     <button

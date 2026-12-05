@@ -22,7 +22,7 @@ import { getDailyBriefing } from '../services/geminiService';
 import CropManagementModal, { formatPlantationCrops } from './CropManagementModal';
 import CreateOrganizationModal from './CreateOrganizationModal';
 import DashboardAiStream from './DashboardAiStream';
-import AiCrossModuleAnalysisModal from './AiCrossModuleAnalysisModal';
+const AiCrossModuleAnalysisModal = React.lazy(() => import('./AiCrossModuleAnalysisModal'));
 import { 
   detectCrossModuleAnomalies, getSavedAnalysisConfig, 
   getStoredAnalysisReports, runMultiModuleAiAnalysis 
@@ -527,6 +527,7 @@ const DailyNewsWidget: React.FC = () => {
     const [news, setNews] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const { t, language } = useLanguage();
+    const isKa = language === 'ka';
     const fetchNews = async () => {
         setLoading(true);
         try {
@@ -534,7 +535,6 @@ const DailyNewsWidget: React.FC = () => {
             setNews(content);
         } catch (e) { setNews(t('dash.news.failed')); } finally { setLoading(false); }
     };
-    useEffect(() => { fetchNews(); }, [language]);
     return (
         <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col">
             <div className="flex justify-between items-center mb-4">
@@ -542,7 +542,7 @@ const DailyNewsWidget: React.FC = () => {
                     <CalendarDaysIcon className="h-4 w-4 text-blue-600"/>
                     {t('dash.widget.daily_news')}
                 </h3>
-                <button onClick={fetchNews} disabled={loading} className={`p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-all ${loading ? 'animate-spin' : ''}`}><ArrowPathIcon className="h-5 w-5" /></button>
+                <button onClick={fetchNews} disabled={loading} className={`p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-all cursor-pointer ${loading ? 'animate-spin' : ''}`} title={isKa ? 'AI ბრიფინგის განახლება' : 'Generate AI Briefing'}><ArrowPathIcon className="h-5 w-5" /></button>
             </div>
             <div className="flex-grow overflow-y-auto max-h-[350px] pr-2 custom-scrollbar">
                 {loading && !news ? (
@@ -550,9 +550,23 @@ const DailyNewsWidget: React.FC = () => {
                         <SparklesIcon className="h-10 w-10 animate-pulse text-blue-400"/>
                         <p className="text-[10px] font-black uppercase tracking-widest">{t('dash.news.curating')}</p>
                     </div>
-                ) : (
+                ) : news ? (
                     <div className="prose prose-slate max-w-none text-slate-600 whitespace-pre-wrap text-sm leading-relaxed font-medium">
-                        {news || t('dash.news.none')}
+                        {news}
+                    </div>
+                ) : (
+                    <div className="flex flex-col items-center justify-center h-full text-center py-8 space-y-3">
+                        <p className="text-xs text-slate-500 font-medium max-w-xs">
+                            {isKa ? 'AI დღის ბრიფინგი მზად არის მოთხოვნით გენერაციისთვის.' : 'Daily AI briefing stays idle until you request it.'}
+                        </p>
+                        <button
+                            type="button"
+                            onClick={fetchNews}
+                            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer flex items-center gap-1.5"
+                        >
+                            <SparklesIcon className="h-4 w-4" />
+                            <span>{isKa ? 'AI ბრიფინგის გენერაცია' : 'Generate Daily AI Briefing'}</span>
+                        </button>
                     </div>
                 )}
             </div>
@@ -691,13 +705,16 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
     e.preventDefault();
     e.stopPropagation();
     const targetEl = e.currentTarget;
-    try { targetEl.setPointerCapture(e.pointerId); } catch {}
+    const pointerId = e.pointerId;
+    try { targetEl.setPointerCapture(pointerId); } catch {}
     const rect = dashboardMapToolsRef.current?.getBoundingClientRect();
     const startX = e.clientX;
     const startY = e.clientY;
     const startLeft = rect ? rect.left : 24;
     const startTop = rect ? rect.top : (window.innerHeight - 80);
     const toolsWidth = rect?.width || 220;
+    let rafId: number | null = null;
+    let latestPos: { x: number; y: number } | null = null;
 
     const onPointerMove = (moveEvt: PointerEvent) => {
       moveEvt.preventDefault();
@@ -705,21 +722,35 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       const deltaY = moveEvt.clientY - startY;
       const newLeft = Math.max(10, Math.min(window.innerWidth - toolsWidth - 10, startLeft + deltaX));
       const newTop = Math.max(10, Math.min(window.innerHeight - 70, startTop + deltaY));
-      setDashboardMapToolsPos({ x: Math.round(newLeft), y: Math.round(newTop) });
+      latestPos = { x: Math.round(newLeft), y: Math.round(newTop) };
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (latestPos) setDashboardMapToolsPos(latestPos);
+        });
+      }
     };
 
-    const onPointerUp = (upEvt: PointerEvent) => {
-      try { targetEl.releasePointerCapture(upEvt.pointerId); } catch {}
+    const cleanup = (upEvt?: Event) => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      try { targetEl.releasePointerCapture((upEvt as PointerEvent)?.pointerId ?? pointerId); } catch {}
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      setDashboardMapToolsPos(curr => {
-        if (curr) safeStorage.setItem('agrimap_dash_map_tools_pos', JSON.stringify(curr));
-        return curr;
-      });
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
+      if (latestPos) {
+        setDashboardMapToolsPos(latestPos);
+        safeStorage.setItem('agrimap_dash_map_tools_pos', JSON.stringify(latestPos));
+      }
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: false });
-    window.addEventListener('pointerup', onPointerUp, { passive: false });
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   };
 
   // Right-click context menu state on Dashboard map
@@ -777,8 +808,8 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   const [aiModalModule, setAiModalModule] = useState<AnalysisModuleScope | undefined>(undefined);
   const [isAiLoading, setIsAiLoading] = useState(false);
 
-  // Compute live anomalies on mount / when datasets update
-  useEffect(() => {
+  // Cross-module anomalies are computed strictly on demand (when user clicks Scan Now or opens AI Hub)
+  const handleOpenAiHub = (mode: AnalysisTriggerMode = 'scheduled', preselectedModule?: AnalysisModuleScope) => {
     const detected = detectCrossModuleAnomalies({
       inventoryItems: props.inventoryItems,
       nutritionPlans: props.nutritionPlans,
@@ -790,9 +821,6 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       language: language === 'ka' ? 'ka' : 'en'
     });
     setAnomalies(detected);
-  }, [props.inventoryItems, props.nutritionPlans, props.workAssignments, props.dailyLogs, props.harvestEvents, props.accounts, language]);
-
-  const handleOpenAiHub = (mode: AnalysisTriggerMode = 'scheduled', preselectedModule?: AnalysisModuleScope) => {
     setAiModalMode(mode);
     setAiModalModule(preselectedModule);
     setIsAiModalOpen(true);
@@ -1695,25 +1723,29 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             />
         )}
 
-        <AiCrossModuleAnalysisModal
-            isOpen={isAiModalOpen}
-            onClose={() => setIsAiModalOpen(false)}
-            initialMode={aiModalMode}
-            preselectedModule={aiModalModule}
-            inventoryItems={props.inventoryItems}
-            nutritionPlans={props.nutritionPlans}
-            planExecutions={[]}
-            workAssignments={props.workAssignments}
-            dailyLogs={props.dailyLogs}
-            harvestEvents={props.harvestEvents}
-            accounts={props.accounts}
-            config={aiConfig}
-            onUpdateConfig={setAiConfig}
-            onAnalysisCompleted={(report) => {
-                setLatestReport(report);
-                setAnomalies(report.anomalies);
-            }}
-        />
+        {isAiModalOpen && (
+          <React.Suspense fallback={null}>
+          <AiCrossModuleAnalysisModal
+              isOpen={isAiModalOpen}
+              onClose={() => setIsAiModalOpen(false)}
+              initialMode={aiModalMode}
+              preselectedModule={aiModalModule}
+              inventoryItems={props.inventoryItems}
+              nutritionPlans={props.nutritionPlans}
+              planExecutions={[]}
+              workAssignments={props.workAssignments}
+              dailyLogs={props.dailyLogs}
+              harvestEvents={props.harvestEvents}
+              accounts={props.accounts}
+              config={aiConfig}
+              onUpdateConfig={setAiConfig}
+              onAnalysisCompleted={(report) => {
+                  setLatestReport(report);
+                  setAnomalies(report.anomalies);
+              }}
+          />
+          </React.Suspense>
+        )}
 
         <IntercomPopUpModal
             isOpen={isIntercomPopUpOpen}

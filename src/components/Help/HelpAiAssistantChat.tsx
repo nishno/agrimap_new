@@ -295,7 +295,7 @@ Follow this end-to-end implementation sequence to orchestrate your entire agricu
             actions: [
                 { label: isKa ? 'მოსავლის აღება' : 'Live Harvest Monitor', mode: 'harvesting' },
                 { label: isKa ? 'საწყობი & ყუთები' : 'Stock & Crates', mode: 'stock' },
-                { label: isKa ? 'HR & მკრეფავები' : 'HR & Pickers', mode: 'tools' }
+                { label: isKa ? 'HR & მკრეფავები' : 'HR & Pickers', mode: 'founders' }
             ]
         };
     }
@@ -383,7 +383,7 @@ Follow this end-to-end implementation sequence to orchestrate your entire agricu
         return {
             text,
             actions: [
-                { label: isKa ? 'HR & მუშახელი' : 'HR & Workforce', mode: 'tools' },
+                { label: isKa ? 'HR & მუშახელი' : 'HR & Workforce', mode: 'founders' },
                 { label: isKa ? 'მოსავლის აღება' : 'Harvesting', mode: 'harvesting' }
             ]
         };

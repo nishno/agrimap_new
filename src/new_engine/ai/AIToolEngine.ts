@@ -29,8 +29,10 @@ export class AIToolEngine {
     private workerJobCounter = 0;
     private workerPendingJobs: Map<string, { resolve: (val: any) => void; reject: (err: any) => void }> = new Map();
 
+    private workerAttempted = false;
+
     private constructor() {
-        this.setupWorker();
+        // Lazy: Web Worker is only spawned when a spatial job is explicitly requested
     }
 
     public static getInstance(): AIToolEngine {
@@ -286,6 +288,10 @@ export class AIToolEngine {
     }
 
     private async runWorkerJob(type: string, payload: any): Promise<any> {
+        if (!this.worker && !this.workerAttempted) {
+            this.workerAttempted = true;
+            this.setupWorker();
+        }
         if (!this.worker) {
             // Fallback directly
             if (type === 'ANALYZE_EMPTY_LAND') {

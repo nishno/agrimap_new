@@ -97,16 +97,37 @@ export class AppEventEngine {
         };
     }
 
+    private aiEngineBootstrapPromise: Promise<void> | null = null;
+
+    private async ensureAiEngineBootstrapped(): Promise<void> {
+        if (!this.aiEngineBootstrapPromise) {
+            this.aiEngineBootstrapPromise = import('./ai/AIToolEngine')
+                .then(({ aiToolEngine }) => {
+                    aiToolEngine.init();
+                })
+                .catch(err => {
+                    this.aiEngineBootstrapPromise = null;
+                    throw err;
+                });
+        }
+        await this.aiEngineBootstrapPromise;
+    }
+
     /**
      * Dispatches a request to the registered service handler and awaits the typed response.
      * Includes automated timeout cleanup and correlation ID tracking.
+     * Lazily bootstraps AIToolEngine on the very first AI/GIS request.
      */
     public async request<TReq = any, TRes = any>(
         event: string,
         payload: TReq,
         timeoutMs = 30000
     ): Promise<TRes> {
-        const handler = this.requestHandlers.get(event);
+        let handler = this.requestHandlers.get(event);
+        if (!handler) {
+            await this.ensureAiEngineBootstrapped();
+            handler = this.requestHandlers.get(event);
+        }
         if (!handler) {
             throw new Error(`[AppEventEngine] No registered handler for request topic "${event}"`);
         }

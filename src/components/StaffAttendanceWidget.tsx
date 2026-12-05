@@ -156,8 +156,8 @@ export const StaffAttendanceWidget: React.FC<StaffAttendanceWidgetProps> = ({
                         {/* Quick Access to HR Button */}
                         <button
                             onClick={() => {
-                                if (onNavigateMode) onNavigateMode('tools');
-                                else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'tools' }));
+                                window.dispatchEvent(new CustomEvent('agrimap_open_vault_tab', { detail: 'hr' }));
+                                if (onNavigateMode) onNavigateMode('founders');
                             }}
                             className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
                             title={t('staff_widget.open_hr_quick')}
@@ -297,8 +297,8 @@ export const StaffAttendanceWidget: React.FC<StaffAttendanceWidgetProps> = ({
 
                 <button
                     onClick={() => {
-                        if (onNavigateMode) onNavigateMode('tools');
-                        else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'tools' }));
+                        window.dispatchEvent(new CustomEvent('agrimap_open_vault_tab', { detail: 'daily' }));
+                        if (onNavigateMode) onNavigateMode('founders');
                     }}
                     className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl text-[10px] font-black uppercase tracking-wider shadow-sm shadow-indigo-100 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                 >

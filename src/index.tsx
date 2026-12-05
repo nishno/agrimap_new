@@ -39,14 +39,9 @@ import { LanguageProvider } from './contexts/LanguageContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { registerSW } from 'virtual:pwa-register';
 import { requestPersistentStorage } from './firebase';
-import { aiToolEngine } from './new_engine/ai/AIToolEngine';
 
-// Initialize decoupled AI & GIS Engine
-try {
-  aiToolEngine.init();
-} catch (engineErr) {
-  console.warn('[AIToolEngine] Boot failed:', engineErr);
-}
+// AI & GIS Engine (AIToolEngine) is now lazily bootstrapped on-demand by AppEventEngine
+// on the first explicit AI/spatial request — zero startup overhead.
 
 // Request persistent storage on load
 try {

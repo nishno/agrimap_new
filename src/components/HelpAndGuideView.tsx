@@ -72,7 +72,7 @@ const PROCESS_STEPS: ProcessStep[] = [
         descriptionKey: 'guide.step4.desc',
         icon: <UsersIcon className="h-6 w-6" />,
         color: 'bg-blue-50 text-blue-600',
-        targetMode: 'tools',
+        targetMode: 'founders',
         actionTextKey: 'guide.step4.action',
         detailsKeys: ['guide.step4.detail1', 'guide.step4.detail2', 'guide.step4.detail3'],
         category: 'Team & HR'

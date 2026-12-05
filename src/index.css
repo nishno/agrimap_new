@@ -219,6 +219,8 @@ body {
 .leaflet-container {
   height: 100%;
   width: 100%;
+  touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .leaflet-control-zoom {

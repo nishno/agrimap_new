@@ -191,7 +191,8 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
         e.preventDefault();
         e.stopPropagation();
         const targetEl = e.currentTarget;
-        try { targetEl.setPointerCapture(e.pointerId); } catch {}
+        const pointerId = e.pointerId;
+        try { targetEl.setPointerCapture(pointerId); } catch {}
         const rect = badgeRef.current?.getBoundingClientRect();
         const startX = e.clientX;
         const startY = e.clientY;
@@ -199,6 +200,8 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
         const startTop = rect ? rect.top : 70;
         const badgeWidth = rect?.width || 310;
         const badgeHeight = rect?.height || 60;
+        let rafId: number | null = null;
+        let latestPos: { x: number; y: number } | null = null;
 
         const onPointerMove = (moveEvt: PointerEvent) => {
             moveEvt.preventDefault();
@@ -206,21 +209,35 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
             const deltaY = moveEvt.clientY - startY;
             const newLeft = Math.max(8, Math.min(window.innerWidth - badgeWidth - 8, startLeft + deltaX));
             const newTop = Math.max(8, Math.min(window.innerHeight - badgeHeight - 8, startTop + deltaY));
-            setBadgePos({ x: Math.round(newLeft), y: Math.round(newTop) });
+            latestPos = { x: Math.round(newLeft), y: Math.round(newTop) };
+            if (rafId === null) {
+                rafId = requestAnimationFrame(() => {
+                    rafId = null;
+                    if (latestPos) setBadgePos(latestPos);
+                });
+            }
         };
 
-        const onPointerUp = (upEvt: PointerEvent) => {
-            try { targetEl.releasePointerCapture(upEvt.pointerId); } catch {}
+        const cleanup = (upEvt?: Event) => {
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
+            try { targetEl.releasePointerCapture((upEvt as PointerEvent)?.pointerId ?? pointerId); } catch {}
             window.removeEventListener('pointermove', onPointerMove);
-            window.removeEventListener('pointerup', onPointerUp);
-            setBadgePos(curr => {
-                if (curr) safeStorage.setItem(storageKey, JSON.stringify(curr));
-                return curr;
-            });
+            window.removeEventListener('pointerup', cleanup);
+            window.removeEventListener('pointercancel', cleanup);
+            window.removeEventListener('blur', cleanup);
+            if (latestPos) {
+                setBadgePos(latestPos);
+                safeStorage.setItem(storageKey, JSON.stringify(latestPos));
+            }
         };
 
         window.addEventListener('pointermove', onPointerMove, { passive: false });
-        window.addEventListener('pointerup', onPointerUp, { passive: false });
+        window.addEventListener('pointerup', cleanup);
+        window.addEventListener('pointercancel', cleanup);
+        window.addEventListener('blur', cleanup);
     };
 
     if (isHidden) {

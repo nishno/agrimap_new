@@ -1,5 +1,11 @@
-import React, { useMemo, useState, useEffect } from 'react';
-import type { InventoryItem, HarvestEvent, Transaction, Account, Employee, Machinery, YieldByVariety, Organization, Membership, User, OrganizationType, AgricultureType, UserRole, Crop, SubscriptionTier, SubscriptionStatus } from '../types';
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import type {
+    InventoryItem, HarvestEvent, HarvestEntry, HarvestedProduce, WorkAssignment, DailyLogEntry,
+    NutritionPlan, PlanExecution, PurchaseOrder, StockTransaction, InventoryTransaction,
+    Transaction, Account, Employee, Machinery, YieldByVariety, Organization, Membership, User,
+    OrganizationType, AgricultureType, UserRole, Crop, SubscriptionTier, SubscriptionStatus
+} from '../types';
 import { 
     ShieldCheckIcon, BanknotesIcon, ArrowTrendingUpIcon, 
     LeafIcon, InfoIcon, ChartBarIcon, TractorIcon, SparklesIcon,
@@ -14,6 +20,16 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { db, doc, setDoc } from '../firebase';
 import { USE_FIREBASE } from '../config';
 import { safeStorage } from '../services/storageService';
+import { HrManager, GroupManager, RoleManager, ToolsTeamHubWrapper, type ToolsViewProps } from './ToolsView';
+import DailyLogManager from './SystemManagement/DailyLogManager';
+import ErpAuditControlView from './ErpAuditControlView';
+import {
+    getTicketResolutionState,
+    isCompanyJoinTicketPost,
+    resolveTicketTargetOrgId
+} from '../utils/companyTicketActions';
+
+export type VaultTab = 'organizations' | 'control' | 'hr' | 'daily' | 'groups' | 'roles' | 'team_hub';
 
 const transliterateGeoToEng = (str: string): string => {
   const geoToEngMap: { [key: string]: string } = {
@@ -77,6 +93,18 @@ interface FoundersViewProps {
     allUsers?: User[];
     crops: Crop[];
     onAddPost?: (post: any) => void;
+    toolsProps?: ToolsViewProps;
+    initialTab?: VaultTab | null;
+    onConsumeInitialTab?: () => void;
+    harvestEntries?: HarvestEntry[];
+    harvestedProduce?: HarvestedProduce[];
+    workAssignments?: WorkAssignment[];
+    dailyLogs?: DailyLogEntry[];
+    nutritionPlans?: NutritionPlan[];
+    planExecutions?: PlanExecution[];
+    purchaseOrders?: PurchaseOrder[];
+    stockTransactions?: StockTransaction[];
+    inventoryTransactions?: InventoryTransaction[];
 }
 
 const SettlementTerminal: React.FC<{
@@ -272,11 +300,47 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
         onSetAccounts, employees, machinery, transactions, onSetTransactions, 
         organizations, discoverableOrganizations = [], memberships, onAddOrg, onUpdateOrg, 
         onDeleteOrganization, onDeleteAccount, onPauseOrg, onResetPlantation, onUpdateMemberships,
-        onSwitchOrg, onStartMapRegistration, activeOrgId, currentUser, allUsers = [], crops, onAddPost 
+        onSwitchOrg, onStartMapRegistration, activeOrgId, currentUser, allUsers = [], crops, onAddPost,
+        toolsProps, initialTab, onConsumeInitialTab,
+        harvestEntries = [], harvestedProduce = [], workAssignments = [], dailyLogs = [],
+        nutritionPlans = [], planExecutions = [], purchaseOrders = [],
+        stockTransactions = [], inventoryTransactions = []
     } = props;
 
     const { t, formatCurrency, language } = useLanguage();
     const isKa = language === 'ka';
+
+    // Horizontal tab menu scroll state + arrow buttons
+    const vaultTabsRef = useRef<HTMLDivElement>(null);
+    const [canScrollTabsLeft, setCanScrollTabsLeft] = useState(false);
+    const [canScrollTabsRight, setCanScrollTabsRight] = useState(false);
+
+    const updateTabScrollState = useCallback(() => {
+        const el = vaultTabsRef.current;
+        if (!el) return;
+        setCanScrollTabsLeft(el.scrollLeft > 2);
+        setCanScrollTabsRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    }, []);
+
+    useEffect(() => {
+        const el = vaultTabsRef.current;
+        if (!el) return;
+        updateTabScrollState();
+        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTabScrollState) : null;
+        ro?.observe(el);
+        window.addEventListener('resize', updateTabScrollState);
+        return () => {
+            ro?.disconnect();
+            window.removeEventListener('resize', updateTabScrollState);
+        };
+    }, [updateTabScrollState, language, toolsProps]);
+
+    const scrollVaultTabs = useCallback((delta: number) => {
+        const el = vaultTabsRef.current;
+        if (!el) return;
+        el.scrollBy({ left: delta, behavior: 'smooth' });
+        window.setTimeout(updateTabScrollState, 220);
+    }, [updateTabScrollState]);
 
     // Root / Super Admin Check
     const isRootOrSuperAdmin = useMemo(() => {
@@ -316,7 +380,65 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
     const [managingOrg, setManagingOrg] = useState<Organization | null>(null);
     const [messageModal, setMessageModal] = useState<{ org: Organization; mode: 'coFounders' | 'broadcast' } | null>(null);
 
-    const [view, setView] = useState<'organizations' | 'control'>('organizations');
+    const [view, setView] = useState<VaultTab>(() => {
+        if (initialTab) return initialTab;
+        if (toolsProps?.autoOpenHRModal) return 'hr';
+        return 'organizations';
+    });
+
+    useEffect(() => {
+        if (initialTab) {
+            setView(initialTab);
+            onConsumeInitialTab?.();
+        }
+    }, [initialTab, onConsumeInitialTab]);
+
+    useEffect(() => {
+        if (toolsProps?.autoOpenHRModal) {
+            setView('hr');
+        }
+    }, [toolsProps?.autoOpenHRModal]);
+
+    const canEditEmployees = Boolean(toolsProps?.currentUserPermissions?.has('edit_employees'));
+    const canEditRoles = Boolean(toolsProps?.currentUserPermissions?.has('edit_roles'));
+
+    const unreadTeamHubCount = useMemo(() => {
+        if (!toolsProps?.currentUser) return 0;
+        return (toolsProps.forumPosts || []).filter(
+            p => p.isDirectMessage && p.recipientId === toolsProps.currentUser?.id && !p.isRead
+        ).length;
+    }, [toolsProps?.forumPosts, toolsProps?.currentUser]);
+
+    const pendingHrRequestCount = useMemo(() => {
+        if (!toolsProps) return 0;
+        const activeOrg = toolsProps.activeOrgId;
+        const matchedKeys = new Set<string>();
+        let count = 0;
+        (toolsProps.memberships || []).forEach(m => {
+            if (m.status === 'pending' && (!activeOrg || activeOrg === 'ALL' || m.organizationId === activeOrg)) {
+                matchedKeys.add(`${m.userId}_${m.organizationId}`);
+                count += 1;
+            }
+        });
+        (toolsProps.forumPosts || []).forEach(p => {
+            if (!isCompanyJoinTicketPost(p) || p.authorId === toolsProps.currentUser?.id) return;
+            const targetOrgId = resolveTicketTargetOrgId({
+                post: p,
+                activeOrgId: activeOrg,
+                organizations: toolsProps.organizations,
+                memberships: toolsProps.memberships
+            });
+            if (activeOrg && activeOrg !== 'ALL' && targetOrgId && targetOrgId !== activeOrg) return;
+            if (getTicketResolutionState(p, toolsProps.memberships, targetOrgId) !== 'pending') return;
+            const key = `${p.authorId}_${targetOrgId || 'unknown'}`;
+            if (!matchedKeys.has(key)) {
+                matchedKeys.add(key);
+                count += 1;
+            }
+        });
+        return count;
+    }, [toolsProps]);
+
     const [isRegistrationOpen, setIsRegistrationOpen] = useState(false);
     const [orgSearchQuery, setOrgSearchQuery] = useState('');
     const [debouncedOrgQuery, setDebouncedOrgQuery] = useState('');
@@ -762,7 +884,7 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
 
     const handleConfirmSettlement = (data: any) => {
         console.log("Settlement Confirmed:", data);
-        alert("Institutional Settlement bridge committed to ledger.");
+        toast.success(isKa ? 'ინსტიტუციური ანგარიშსწორება ჩაიწერა რეესტრში.' : 'Institutional Settlement bridge committed to ledger.');
         setSelectedHarvestId(null);
     };
 
@@ -775,46 +897,169 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
         <div className="min-h-screen bg-[#f8fafc] p-4 md:p-8">
             <div className="max-w-7xl mx-auto space-y-8">
                 {/* Header */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div>
-                        <h1 className="text-3xl font-black tracking-tight text-slate-900 uppercase">
-                            {view === 'organizations' ? 'Organizations' : 'Institutional Control'}
-                        </h1>
-                        <p className="text-slate-500 text-sm mt-1 font-medium">
-                            {view === 'organizations' 
-                                ? "Join your team's workspace or register a new one to unlock AgriMap's full potential."
-                                : "High-level oversight and forensic auditing of your agricultural operations."}
-                        </p>
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                        {/* Delete User Account Profile Button */}
-                        <button
-                            onClick={() => setShowDeleteProfileModal(true)}
-                            className="px-4 py-2.5 bg-red-50 hover:bg-red-600 hover:text-white text-red-600 border border-red-200 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 shadow-sm active:scale-95"
-                            title={isKa ? "საკუთარი მომხმარებლის პროფილის წაშლა" : "Delete your user account profile"}
-                        >
-                            <TrashIcon className="w-3.5 h-3.5" />
-                            {isKa ? 'პროფილის წაშლა' : 'Delete User Profile'}
-                        </button>
-
-                        <div className="flex items-center gap-2 bg-white p-1 rounded-2xl border border-slate-200 shadow-sm">
-                            <button 
-                                onClick={() => setView('organizations')}
-                                className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${view === 'organizations' ? 'bg-slate-900 text-white shadow-lg shadow-slate-200' : 'text-slate-500 hover:bg-slate-50'}`}
+                <div className="space-y-4">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div>
+                            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-black uppercase tracking-widest mb-2">
+                                <ShieldCheckIcon className="w-3.5 h-3.5" />
+                                <span>{isKa ? 'HR და კომპანიის სეიფი' : 'HR & Company Vaults'}</span>
+                            </div>
+                            <h1 className="text-3xl font-black tracking-tight text-slate-900 uppercase">
+                                {view === 'organizations' && (isKa ? 'ორგანიზაციები და კომპანიები' : 'Organizations & Company Vault')}
+                                {view === 'control' && (isKa ? 'აუდიტი და კონტროლი · ERP' : 'Audit & Control · Platform ERP')}
+                                {view === 'hr' && (isKa ? 'ადამიანური რესურსები (HR)' : 'Human Resources')}
+                                {view === 'daily' && (isKa ? 'ყოველდღიური დასწრება' : 'Daily Attendance')}
+                                {view === 'groups' && (isKa ? 'გუნდები და ერთეულები' : 'Teams & Units')}
+                                {view === 'roles' && (isKa ? 'პრივილეგიები და როლები' : 'Privileges & Roles')}
+                                {view === 'team_hub' && (isKa ? 'გუნდის ჰაბი (TeamHub)' : 'Team Hub')}
+                            </h1>
+                            <p className="text-slate-500 text-sm mt-1 font-medium">
+                                {view === 'organizations' && (isKa
+                                    ? 'მართეთ თქვენი კომპანიები, დამფუძნებლები და სამუშაო სივრცეები.'
+                                    : "Manage your organizations, founders, subscriptions, and team workspaces.")}
+                                {view === 'control' && (isKa
+                                    ? 'პლატფორმის ერთიანი ERP სისტემა — კრეფის, საველე სამუშაოების, აგრონომიის, შესყიდვების, ხელფასებისა და არაპირდაპირი ხარჯების ანალიტიკა.'
+                                    : "Unified platform ERP — cross-module revenues, expenses, cost/kg unit economics, payroll, and indirect overhead.")}
+                                {view === 'hr' && (isKa
+                                    ? 'თანამშრომელთა რეესტრი, მოწვევები, ტარიფები და ID ბარათები.'
+                                    : "Employee registry, join requests, wage tariffs, and QR ID cards.")}
+                                {view === 'daily' && (isKa
+                                    ? 'ყოველდღიური ცვლების დასწრებისა და სამუშაო საათების აღრიცხვა.'
+                                    : "Track daily shift attendance and automated workforce logs.")}
+                                {view === 'groups' && (isKa
+                                    ? 'ბრიგადების, გუნდების და საველე ქვედანაყოფების ორგანიზება.'
+                                    : "Organize crews, field teams, and operational units.")}
+                                {view === 'roles' && (isKa
+                                    ? 'მოდულების წვდომის უფლებებისა და პრივილეგიების მართვა.'
+                                    : "Configure custom roles and module access permissions.")}
+                                {view === 'team_hub' && (isKa
+                                    ? 'შიდა გუნდური კომუნიკაცია, განცხადებები და პირდაპირი შეტყობინებები.'
+                                    : "Internal team channels, announcements, and direct messages.")}
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            {/* Delete User Account Profile Button */}
+                            <button
+                                onClick={() => setShowDeleteProfileModal(true)}
+                                className="px-4 py-2.5 bg-red-50 hover:bg-red-600 hover:text-white text-red-600 border border-red-200 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 shadow-sm active:scale-95"
+                                title={isKa ? "საკუთარი მომხმარებლის პროფილის წაშლა" : "Delete your user account profile"}
                             >
-                                Organizations
-                            </button>
-                            <button 
-                                onClick={() => setView('control')}
-                                className={`px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${view === 'control' ? 'bg-slate-900 text-white shadow-lg shadow-slate-200' : 'text-slate-500 hover:bg-slate-50'}`}
-                            >
-                                Audit & Control
+                                <TrashIcon className="w-3.5 h-3.5" />
+                                {isKa ? 'პროფილის წაშლა' : 'Delete User Profile'}
                             </button>
                         </div>
                     </div>
+
+                    {/* Unified Vault Navigation Tabs with Left/Right Scroll Arrows */}
+                    <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+                        <button
+                            type="button"
+                            onClick={() => scrollVaultTabs(-220)}
+                            aria-label={isKa ? 'მენიუს მარცხნივ გასწევა' : 'Scroll menu left'}
+                            title={isKa ? 'მარცხნივ გასწევა' : 'Scroll left'}
+                            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                                canScrollTabsLeft
+                                    ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 shadow-xs active:scale-95'
+                                    : 'bg-slate-50/60 border-slate-100 text-slate-300 hover:text-slate-500'
+                            }`}
+                        >
+                            <ChevronLeft className="w-4 h-4" />
+                        </button>
+
+                        <div
+                            ref={vaultTabsRef}
+                            onScroll={updateTabScrollState}
+                            className="flex-1 flex items-center gap-1.5 overflow-x-auto scrollbar-hide scroll-smooth min-w-0"
+                        >
+                            <button 
+                                type="button"
+                                onClick={() => setView('organizations')}
+                                className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer ${view === 'organizations' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                            >
+                                {isKa ? 'ორგანიზაციები' : 'Organizations'}
+                            </button>
+                            {toolsProps && (
+                                <button 
+                                    type="button"
+                                    onClick={() => setView('team_hub')}
+                                    className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 relative cursor-pointer ${view === 'team_hub' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                                >
+                                    {isKa ? 'TeamHub' : 'TeamHub'}
+                                    {unreadTeamHubCount > 0 && (
+                                        <span className="ml-1.5 inline-flex items-center justify-center px-1.5 py-0.5 bg-red-500 text-white text-[9px] font-black rounded-full animate-pulse">
+                                            {unreadTeamHubCount}
+                                        </span>
+                                    )}
+                                </button>
+                            )}
+                            {toolsProps && canEditEmployees && (
+                                <>
+                                    <button 
+                                        type="button"
+                                        onClick={() => setView('hr')}
+                                        className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 relative cursor-pointer ${view === 'hr' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                                    >
+                                        {isKa ? 'ადამიანური რესურსები' : 'Human Resources'}
+                                        {pendingHrRequestCount > 0 && (
+                                            <span className="ml-1.5 inline-flex items-center justify-center px-1.5 py-0.5 bg-amber-500 text-white text-[9px] font-black rounded-full">
+                                                {pendingHrRequestCount}
+                                            </span>
+                                        )}
+                                    </button>
+                                    <button 
+                                        type="button"
+                                        onClick={() => setView('daily')}
+                                        className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer ${view === 'daily' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                                    >
+                                        {isKa ? 'ყოველდღიური დასწრება' : 'Daily Attendance'}
+                                    </button>
+                                    <button 
+                                        type="button"
+                                        onClick={() => setView('groups')}
+                                        className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer ${view === 'groups' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                                    >
+                                        {isKa ? 'გუნდები და ერთეულები' : 'Teams & Units'}
+                                    </button>
+                                </>
+                            )}
+                            {toolsProps && canEditRoles && (
+                                <button 
+                                    type="button"
+                                    onClick={() => setView('roles')}
+                                    className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer ${view === 'roles' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                                >
+                                    {isKa ? 'პრივილეგიები' : 'Privileges'}
+                                </button>
+                            )}
+                            <button 
+                                type="button"
+                                onClick={() => setView('control')}
+                                className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${view === 'control' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                            >
+                                <span>{isKa ? 'აუდიტი და კონტროლი' : 'Audit & Control'}</span>
+                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black tracking-wider ${view === 'control' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-indigo-50 text-indigo-600'}`}>
+                                    ERP
+                                </span>
+                            </button>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => scrollVaultTabs(220)}
+                            aria-label={isKa ? 'მენიუს მარჯვნივ გასწევა' : 'Scroll menu right'}
+                            title={isKa ? 'მარჯვნივ გასწევა' : 'Scroll right'}
+                            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                                canScrollTabsRight
+                                    ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 shadow-xs active:scale-95'
+                                    : 'bg-slate-50/60 border-slate-100 text-slate-300 hover:text-slate-500'
+                            }`}
+                        >
+                            <ChevronRight className="w-4 h-4" />
+                        </button>
+                    </div>
                 </div>
 
-                {view === 'organizations' ? (
+                {view === 'organizations' && (
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 animate-slide-up">
                         {/* Left Column: List */}
                         <div className="lg:col-span-2 space-y-6">
@@ -1265,136 +1510,76 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
                             </div>
                         </div>
                     </div>
-                ) : (
-                    <div className="space-y-8 animate-slide-up">
-                        {/* Stats Grid */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                            <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 group hover:shadow-xl hover:shadow-indigo-50 transition-all">
-                                <div className="flex items-center justify-between mb-4">
-                                    <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl group-hover:scale-110 transition-transform">
-                                        <BanknotesIcon className="w-6 h-6" />
-                                    </div>
-                                    <span className="text-[10px] font-black text-emerald-500 bg-emerald-50 px-2 py-1 rounded-lg">+12.5%</span>
-                                </div>
-                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Total Valuation</p>
-                                <h4 className="text-2xl font-black text-slate-900 mt-1">{formatCurrency(2400000)}</h4>
-                            </div>
-                            
-                            <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 group hover:shadow-xl hover:shadow-emerald-50 transition-all">
-                                <div className="flex items-center justify-between mb-4">
-                                    <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl group-hover:scale-110 transition-transform">
-                                        <ArrowTrendingUpIcon className="w-6 h-6" />
-                                    </div>
-                                    <span className="text-[10px] font-black text-emerald-500 bg-emerald-50 px-2 py-1 rounded-lg">High</span>
-                                </div>
-                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Avg ROI</p>
-                                <h4 className="text-2xl font-black text-slate-900 mt-1">34.2%</h4>
-                            </div>
+                )}
+                {view === 'control' && (
+                    <ErpAuditControlView
+                        activeOrgId={activeOrgId}
+                        inventoryItems={inventoryItems}
+                        harvestEvents={harvestEvents}
+                        harvestEntries={harvestEntries.length > 0 ? harvestEntries : (toolsProps?.harvestEntries || [])}
+                        harvestedProduce={harvestedProduce}
+                        workAssignments={workAssignments.length > 0 ? workAssignments : (toolsProps?.workAssignments || [])}
+                        dailyLogs={dailyLogs.length > 0 ? dailyLogs : (toolsProps?.dailyLogs || [])}
+                        nutritionPlans={nutritionPlans}
+                        planExecutions={planExecutions}
+                        purchaseOrders={purchaseOrders}
+                        stockTransactions={stockTransactions}
+                        inventoryTransactions={inventoryTransactions}
+                        accounts={accounts}
+                        transactions={transactions}
+                        onSetTransactions={onSetTransactions}
+                        employees={employees}
+                        machinery={machinery}
+                        crops={crops}
+                        vaultItems={vaultItems}
+                        onOpenSettlement={(harvestEventId) => {
+                            const matchedItem = vaultItems.find(
+                                v => v.relatedHarvestId === harvestEventId || v.id === harvestEventId
+                            );
+                            if (matchedItem) {
+                                setSelectedHarvestId(matchedItem.id);
+                            }
+                        }}
+                    />
+                )}
 
-                            <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 group hover:shadow-xl hover:shadow-orange-50 transition-all">
-                                <div className="flex items-center justify-between mb-4">
-                                    <div className="p-3 bg-orange-50 text-orange-600 rounded-2xl group-hover:scale-110 transition-transform">
-                                        <LeafIcon className="w-6 h-6" />
-                                    </div>
-                                    <span className="text-[10px] font-black text-orange-500 bg-orange-50 px-2 py-1 rounded-lg">8 Fields</span>
-                                </div>
-                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Active Harvests</p>
-                                <h4 className="text-2xl font-black text-slate-900 mt-1">12.4t</h4>
-                            </div>
+                {view === 'hr' && toolsProps && canEditEmployees && (
+                    <div className="animate-fade-in">
+                        <HrManager {...toolsProps} />
+                    </div>
+                )}
 
-                            <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 group hover:shadow-xl hover:shadow-blue-50 transition-all">
-                                <div className="flex items-center justify-between mb-4">
-                                    <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl group-hover:scale-110 transition-transform">
-                                        <UsersIcon className="w-6 h-6" />
-                                    </div>
-                                    <span className="text-[10px] font-black text-blue-500 bg-blue-50 px-2 py-1 rounded-lg">Active</span>
-                                </div>
-                                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Workforce</p>
-                                <h4 className="text-2xl font-black text-slate-900 mt-1">{employees.length} Units</h4>
-                            </div>
-                        </div>
+                {view === 'daily' && toolsProps && canEditEmployees && (
+                    <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 animate-fade-in">
+                        <DailyLogManager
+                            employees={toolsProps.employees}
+                            dailyLogs={toolsProps.dailyLogs || []}
+                            onSetDailyLogs={toolsProps.onSetDailyLogs || (() => {})}
+                            currentUserPermissions={toolsProps.currentUserPermissions}
+                        />
+                    </div>
+                )}
 
-                        {/* Audit Table */}
-                        <div className="bg-white rounded-[2.5rem] shadow-sm border border-slate-100 overflow-hidden">
-                            <div className="p-8 border-b border-slate-50 flex items-center justify-between bg-slate-50/50">
-                                <div>
-                                    <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight flex items-center gap-2">
-                                        <ChartBarIcon className="w-5 h-5 text-indigo-600" /> Forensic Production Audit
-                                    </h3>
-                                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">Real-time settlement & ROI analysis</p>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <button className="p-2 hover:bg-white rounded-xl transition-colors text-slate-400">
-                                        <ArchiveBoxIcon className="w-5 h-5" />
-                                    </button>
-                                </div>
-                            </div>
-                            
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-left border-collapse">
-                                    <thead>
-                                        <tr className="bg-white">
-                                            <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Plantation</th>
-                                            <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Variety</th>
-                                            <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Production</th>
-                                            <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Total Cost</th>
-                                            <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">OPEX/KG</th>
-                                            <th className="px-8 py-5 text-[10px] font-black text-slate-400 uppercase tracking-widest">Action</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-50">
-                                        {vaultItems.map((item, idx) => {
-                                            const cost = forensics[idx];
-                                            const harvest = harvestEvents.find(e => e.id === item.relatedHarvestId);
-                                            return (
-                                                <tr key={item.id} className="hover:bg-slate-50/50 transition-colors group">
-                                                    <td className="px-8 py-6">
-                                                        <div className="flex items-center gap-3">
-                                                            <div className="w-10 h-10 bg-slate-100 rounded-xl flex items-center justify-center text-slate-400 group-hover:bg-indigo-600 group-hover:text-white transition-all">
-                                                                <TractorIcon className="w-5 h-5" />
-                                                            </div>
-                                                            <div>
-                                                                <p className="text-xs font-black text-slate-800 uppercase">{item.name}</p>
-                                                                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{item.id}</p>
-                                                            </div>
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-8 py-6">
-                                                        <div className="flex flex-wrap gap-1">
-                                                            {harvest?.yieldByVariety?.map(v => (
-                                                                <span key={v.variety} className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded text-[9px] font-black uppercase tracking-widest">
-                                                                    {v.variety}
-                                                                </span>
-                                                            )) || <span className="text-[10px] font-bold text-slate-400">N/A</span>}
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-8 py-6">
-                                                        <p className="text-xs font-black text-slate-800">{item.currentStock.toLocaleString()} KG</p>
-                                                        <p className="text-[9px] font-bold text-emerald-500 uppercase tracking-widest">Verified</p>
-                                                    </td>
-                                                    <td className="px-8 py-6">
-                                                        <p className="text-xs font-black text-slate-800">{formatCurrency(cost.total)}</p>
-                                                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">All-in Cost</p>
-                                                    </td>
-                                                    <td className="px-8 py-6">
-                                                        <p className="text-xs font-black text-slate-800">{formatCurrency(cost.total / (item.currentStock || 1))}</p>
-                                                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Unit Cost</p>
-                                                    </td>
-                                                    <td className="px-8 py-6">
-                                                        <button 
-                                                            onClick={() => setSelectedHarvestId(item.relatedHarvestId || null)}
-                                                            className="flex items-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-indigo-600 transition-all shadow-lg shadow-slate-100"
-                                                        >
-                                                            <SparklesIcon className="w-3.5 h-3.5" /> Settle
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
+                {view === 'groups' && toolsProps && canEditEmployees && toolsProps.onSetEmployeeGroups && (
+                    <div className="animate-fade-in">
+                        <GroupManager
+                            employeeGroups={toolsProps.employeeGroups || []}
+                            onSetEmployeeGroups={toolsProps.onSetEmployeeGroups}
+                            employees={toolsProps.employees}
+                            activeOrgId={toolsProps.activeOrgId}
+                        />
+                    </div>
+                )}
+
+                {view === 'roles' && toolsProps && canEditRoles && (
+                    <div className="animate-fade-in">
+                        <RoleManager {...toolsProps} />
+                    </div>
+                )}
+
+                {view === 'team_hub' && toolsProps && (
+                    <div className="animate-fade-in">
+                        <ToolsTeamHubWrapper {...toolsProps} />
                     </div>
                 )}
             </div>
@@ -2450,6 +2635,13 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
                     </div>
                 </div>
             )}
+            <style>{`
+                .input-field { width: 100%; padding: 0.75rem; border: 1px solid #e2e8f0; border-radius: 1rem; background-color: white; outline: none; }
+                .button-primary { padding: 0.75rem 1.5rem; background-color: #0f172a; color: white; border-radius: 1rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.75rem; }
+                .animate-fade-in { animation: fade-in 0.3s ease-out; }
+                @keyframes fade-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+                .scrollbar-hide::-webkit-scrollbar { display: none; }
+            `}</style>
         </div>
     );
 };

@@ -114,7 +114,9 @@ export default defineConfig(() => {
         target: 'esnext',
         chunkSizeWarningLimit: 3000,
         cssCodeSplit: true,
+        reportCompressedSize: false,
         rollupOptions: {
+          maxParallelFileOps: 3,
           input: {
             main: path.resolve(__dirname, 'index.html'),
             vision: path.resolve(__dirname, 'vision.html'),
@@ -128,6 +130,9 @@ export default defineConfig(() => {
                 if (id.includes('leaflet')) return 'vendor-maps';
                 if (id.includes('firebase')) return 'vendor-firebase';
                 if (id.includes('react')) return 'vendor-react';
+                if (id.includes('d3')) return 'vendor-d3';
+                if (id.includes('jspdf') || id.includes('pptxgenjs')) return 'vendor-docs';
+                if (id.includes('@turf')) return 'vendor-turf';
               }
             }
           }

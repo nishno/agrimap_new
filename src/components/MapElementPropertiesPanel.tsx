@@ -110,13 +110,16 @@ export const MapElementPropertiesPanel: React.FC<MapElementPropertiesPanelProps>
         e.preventDefault();
         e.stopPropagation();
         const targetEl = e.currentTarget;
-        try { targetEl.setPointerCapture(e.pointerId); } catch {}
+        const pointerId = e.pointerId;
+        try { targetEl.setPointerCapture(pointerId); } catch {}
         const rect = panelRef.current?.getBoundingClientRect();
         const startX = e.clientX;
         const startY = e.clientY;
         const startLeft = rect ? rect.left : 24;
         const startTop = rect ? rect.top : 80;
         const panelWidth = rect?.width || 410;
+        let rafId: number | null = null;
+        let latestPos: { x: number; y: number } | null = null;
 
         const onPointerMove = (moveEvt: PointerEvent) => {
             moveEvt.preventDefault();
@@ -124,17 +127,31 @@ export const MapElementPropertiesPanel: React.FC<MapElementPropertiesPanelProps>
             const deltaY = moveEvt.clientY - startY;
             const newLeft = Math.max(8, Math.min(window.innerWidth - panelWidth - 8, startLeft + deltaX));
             const newTop = Math.max(8, Math.min(window.innerHeight - 80, startTop + deltaY));
-            setPanelPos({ x: Math.round(newLeft), y: Math.round(newTop) });
+            latestPos = { x: Math.round(newLeft), y: Math.round(newTop) };
+            if (rafId === null) {
+                rafId = requestAnimationFrame(() => {
+                    rafId = null;
+                    if (latestPos) setPanelPos(latestPos);
+                });
+            }
         };
 
-        const onPointerUp = (upEvt: PointerEvent) => {
-            try { targetEl.releasePointerCapture(upEvt.pointerId); } catch {}
+        const cleanup = (upEvt?: Event) => {
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
+            try { targetEl.releasePointerCapture((upEvt as PointerEvent)?.pointerId ?? pointerId); } catch {}
             window.removeEventListener('pointermove', onPointerMove);
-            window.removeEventListener('pointerup', onPointerUp);
+            window.removeEventListener('pointerup', cleanup);
+            window.removeEventListener('pointercancel', cleanup);
+            window.removeEventListener('blur', cleanup);
         };
 
         window.addEventListener('pointermove', onPointerMove, { passive: false });
-        window.addEventListener('pointerup', onPointerUp, { passive: false });
+        window.addEventListener('pointerup', cleanup);
+        window.addEventListener('pointercancel', cleanup);
+        window.addEventListener('blur', cleanup);
     };
 
     // Debounced commit for silky-smooth 60fps sliders without map bottleneck

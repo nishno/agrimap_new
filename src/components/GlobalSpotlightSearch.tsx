@@ -303,10 +303,10 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
             },
             {
                 mode: 'founders',
-                title: 'Founders Vault & Plantation Subscriptions',
-                subtitle: 'Active plantation tickets, organization registry, multi-farm billing & enterprise licensing',
+                title: 'HR & Company Vaults',
+                subtitle: 'Organizations, Human Resources, Daily Attendance, Teams & Units, Privileges, TeamHub & subscriptions',
                 icon: <Building2 className="w-4 h-4 text-amber-500" />,
-                keywords: ['founders', 'vault', 'plantations', 'ticket', 'subscription', 'license', 'farms', 'enterprise', 'billing']
+                keywords: ['founders', 'vault', 'hr', 'human resources', 'attendance', 'daily', 'teams', 'units', 'privileges', 'roles', 'teamhub', 'plantations', 'ticket', 'subscription', 'license', 'farms', 'enterprise', 'billing']
             },
             {
                 mode: 'marketplace',

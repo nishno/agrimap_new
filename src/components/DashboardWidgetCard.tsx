@@ -115,16 +115,20 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
             }
         };
 
-        const onPointerUp = () => {
+        const cleanup = () => {
             window.removeEventListener('pointermove', onPointerMove);
-            window.removeEventListener('pointerup', onPointerUp);
+            window.removeEventListener('pointerup', cleanup);
+            window.removeEventListener('pointercancel', cleanup);
+            window.removeEventListener('blur', cleanup);
             setIsResizing(false);
             setActiveHandle(null);
             onUpdateDimensions(widget.id, latestColSpan, latestHeight);
         };
 
         window.addEventListener('pointermove', onPointerMove);
-        window.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('pointerup', cleanup);
+        window.addEventListener('pointercancel', cleanup);
+        window.addEventListener('blur', cleanup);
     };
 
     // Quick click on side arrow toggles column width

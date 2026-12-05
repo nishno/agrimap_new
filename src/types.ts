@@ -1941,7 +1941,7 @@ const permissionMatrix: Record<AppMode, Partial<Record<UserRole, AccessLevel>>> 
     harvesting: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Agronomist: 'read', 'Agro-Agent': 'read', Accountant: 'read', Buyer: 'read', Employee: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full' },
     stock: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Agronomist: 'read', 'Agro-Agent': 'read', Accountant: 'read', Buyer: 'read', Employee: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full' },
     accounting: { Founder: 'full', 'Co-Founder': 'full', Admin: 'read', Accountant: 'full', Agronomist: 'none', 'Agro-Agent': 'none', Buyer: 'none', Employee: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'read', company: 'full' },
-    founders: { Founder: 'full', 'Co-Founder': 'full', Accountant: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'none', company: 'full', Independent: 'full' },
+    founders: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'read', 'Field Manager': 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'none', company: 'full', Independent: 'full' },
     logs: { Founder: 'full', Admin: 'full', Accountant: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'read', company: 'full' },
     tools: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'read', company: 'full', Independent: 'full', Buyer: 'full', 'Agro-Agent': 'full' },
     // Defaulting other modules to restricted
@@ -2033,7 +2033,7 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
             (user.roles || []).some(r => ['Admin', 'Founder', 'Co-Founder'].includes(r)) || 
             (memberships || []).some(m => m.userId === user.id && (m.status === 'active' || !m.status) && ['Admin', 'Founder', 'Co-Founder'].includes(m.role));
             
-        if (hasAdminOrFounderPrivilege && (module === 'tools' || module === 'invitations' || module === 'system')) {
+        if (hasAdminOrFounderPrivilege && (module === 'tools' || module === 'founders' || module === 'invitations' || module === 'system')) {
             return 'full';
         }
         if (isIndividualRole && (module === 'ai' || module === 'marketplace' || module === 'tools')) return baseAccess;

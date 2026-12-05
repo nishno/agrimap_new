@@ -8,11 +8,11 @@ import {
   Maximize2, Minimize2, Minus, X, ArrowLeftRight, ArrowUpDown, MoreHorizontal,
   Calendar, FileSpreadsheet, FolderOpen, Search, Server, BookOpen
 } from 'lucide-react';
-import AiAnalysisSuite from './AiAnalysisSuite';
-import AiAnalysisModal from './AiAnalysisModal';
-import GlobalVoiceNotesModal from './GlobalVoiceNotesModal';
-import { HelpAiAssistantChat } from './Help/HelpAiAssistantChat';
-import { GodAIIntelligenceHubModal } from '../new_engine/ui/GodAIIntelligenceHubModal';
+const AiAnalysisSuite = React.lazy(() => import('./AiAnalysisSuite'));
+const AiAnalysisModal = React.lazy(() => import('./AiAnalysisModal'));
+const GlobalVoiceNotesModal = React.lazy(() => import('./GlobalVoiceNotesModal'));
+const HelpAiAssistantChat = React.lazy(() => import('./Help/HelpAiAssistantChat').then(m => ({ default: m.HelpAiAssistantChat })));
+const GodAIIntelligenceHubModal = React.lazy(() => import('../new_engine/ui/GodAIIntelligenceHubModal').then(m => ({ default: m.GodAIIntelligenceHubModal })));
 import { AIAssistantMode } from '../new_engine/types';
 import { safeStorage } from '../services/storageService';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -281,6 +281,34 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   const [isVoiceNotesOpen, setIsVoiceNotesOpen] = useState(false);
   const [isGodAIHubOpen, setIsGodAIHubOpen] = useState(false);
   const [isGoogleHubOpen, setIsGoogleHubOpen] = useState(false);
+
+  const hasOpenAssistantWindow =
+    !isCollapsed || isAnalysisModalOpen || isVoiceNotesOpen || isGodAIHubOpen || isGoogleHubOpen || isSettingsOpen;
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('agrimap_overlay_state', { detail: { isOpen: hasOpenAssistantWindow } }));
+  }, [hasOpenAssistantWindow]);
+
+  useEffect(() => {
+    const handleCloseTopOverlay = () => {
+      if (isSettingsOpen) {
+        setIsSettingsOpen(false);
+      } else if (isGoogleHubOpen) {
+        setIsGoogleHubOpen(false);
+      } else if (isGodAIHubOpen) {
+        setIsGodAIHubOpen(false);
+      } else if (isVoiceNotesOpen) {
+        setIsVoiceNotesOpen(false);
+      } else if (isAnalysisModalOpen) {
+        setIsAnalysisModalOpen(false);
+      } else if (!isCollapsed) {
+        setIsCollapsed(true);
+      }
+    };
+    window.addEventListener('agrimap_close_top_overlay', handleCloseTopOverlay);
+    return () => window.removeEventListener('agrimap_close_top_overlay', handleCloseTopOverlay);
+  }, [isSettingsOpen, isGoogleHubOpen, isGodAIHubOpen, isVoiceNotesOpen, isAnalysisModalOpen, isCollapsed]);
+
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [isTestingKey, setIsTestingKey] = useState(false);
   const [testStatus, setTestStatus] = useState<(GeminiTestResult & { model?: string }) | null>(null);
@@ -409,8 +437,9 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
     };
   }, [currentUser, isSystemAdminProp, isRootProp, activeOrgRole, activeOrgId, organizations]);
 
-  // Load currently active key on mount and when settings opens
+  // Load currently active key only when settings panel is explicitly opened
   useEffect(() => {
+    if (!isSettingsOpen) return;
     const key = getActiveGeminiApiKey();
     setApiKeyInput(key);
   }, [isSettingsOpen]);
@@ -1030,8 +1059,9 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
           </div>
         )}
 
-        {/* Global Voice Notes Modal */}
-        {onAddNote && (
+        {/* Global Voice Notes Modal (mounted strictly on demand) */}
+        {onAddNote && isVoiceNotesOpen && (
+            <React.Suspense fallback={null}>
             <GlobalVoiceNotesModal
                 isOpen={isVoiceNotesOpen}
                 onClose={() => setIsVoiceNotesOpen(false)}
@@ -1043,10 +1073,12 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 onDeleteNote={onDeleteNote}
                 onDeleteMultipleNotes={onDeleteMultipleNotes}
             />
+            </React.Suspense>
         )}
 
-        {/* God AI & Agronomy PM Intelligence Hub Modal (Privileged roles only) */}
-        {hasPrivilegedGoogleAiAccess && (
+        {/* God AI & Agronomy PM Intelligence Hub Modal (mounted strictly on demand) */}
+        {hasPrivilegedGoogleAiAccess && isGodAIHubOpen && (
+          <React.Suspense fallback={null}>
           <GodAIIntelligenceHubModal
               isOpen={isGodAIHubOpen}
               onClose={() => setIsGodAIHubOpen(false)}
@@ -1068,6 +1100,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
               notes={notes}
               onNavigateToTasks={onNavigateToTasks}
           />
+          </React.Suspense>
         )}
 
         {/* Dedicated Google Workspace & Farm Services Modal */}
@@ -1876,6 +1909,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
 
         {assistantView === 'guide' ? (
           <div className="flex-grow min-h-0 overflow-hidden flex flex-col bg-white">
+            <React.Suspense fallback={<div className="p-6 text-center text-xs text-slate-500">Loading AI Guide Assistant...</div>}>
             <HelpAiAssistantChat
               compact
               language={language}
@@ -1894,6 +1928,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 setIsCollapsed(true);
               }}
             />
+            </React.Suspense>
           </div>
         ) : assistantView === 'analysis' ? (
           <div className="flex-grow min-h-0 overflow-hidden flex flex-col bg-white">
@@ -1923,6 +1958,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 </button>
               </div>
             </div>
+            <React.Suspense fallback={<div className="p-6 text-center text-xs text-slate-500">Loading AI Diagnostics Suite...</div>}>
             <AiAnalysisSuite
               mode={isEnlarged ? 'full' : 'compact'}
               initialTool={analysisInitialTool}
@@ -1932,6 +1968,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
               onAddTask={onAddTask}
               onAddNutritionPlan={onAddNutritionPlan}
             />
+            </React.Suspense>
           </div>
         ) : (
           <>
@@ -2111,7 +2148,8 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
         )}
       </div>
 
-      {onAddNote && (
+      {onAddNote && isVoiceNotesOpen && (
+          <React.Suspense fallback={null}>
           <GlobalVoiceNotesModal
               isOpen={isVoiceNotesOpen}
               onClose={() => setIsVoiceNotesOpen(false)}
@@ -2123,10 +2161,12 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
               onDeleteNote={onDeleteNote}
               onDeleteMultipleNotes={onDeleteMultipleNotes}
           />
+          </React.Suspense>
       )}
 
-      {/* God AI & Agronomy PM Intelligence Hub Modal (Privileged roles only) */}
-      {hasPrivilegedGoogleAiAccess && (
+      {/* God AI & Agronomy PM Intelligence Hub Modal (mounted strictly on demand) */}
+      {hasPrivilegedGoogleAiAccess && isGodAIHubOpen && (
+        <React.Suspense fallback={null}>
         <GodAIIntelligenceHubModal
             isOpen={isGodAIHubOpen}
             onClose={() => setIsGodAIHubOpen(false)}
@@ -2148,19 +2188,24 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
             notes={notes}
             onNavigateToTasks={onNavigateToTasks}
         />
+        </React.Suspense>
       )}
 
-      {/* AI Analysis Suite Dedicated Pop-up Modal (Matches Console Window) */}
-      <AiAnalysisModal
-          isOpen={isAnalysisModalOpen}
-          onClose={() => setIsAnalysisModalOpen(false)}
-          initialTool={analysisInitialTool}
-          activeOrgId={activeOrgId}
-          activeOrgName={activeOrgName}
-          currentUser={currentUser}
-          onAddTask={onAddTask}
-          onAddNutritionPlan={onAddNutritionPlan}
-      />
+      {/* AI Analysis Suite Dedicated Pop-up Modal (mounted strictly on demand) */}
+      {isAnalysisModalOpen && (
+        <React.Suspense fallback={null}>
+        <AiAnalysisModal
+            isOpen={isAnalysisModalOpen}
+            onClose={() => setIsAnalysisModalOpen(false)}
+            initialTool={analysisInitialTool}
+            activeOrgId={activeOrgId}
+            activeOrgName={activeOrgName}
+            currentUser={currentUser}
+            onAddTask={onAddTask}
+            onAddNutritionPlan={onAddNutritionPlan}
+        />
+        </React.Suspense>
+      )}
     </>
   );
 };

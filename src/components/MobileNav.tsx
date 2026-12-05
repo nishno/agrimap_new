@@ -35,7 +35,7 @@ const MobileNav: React.FC<MobileNavProps> = ({
 
   const allItems: { mode: AppMode, icon: React.ReactNode, label: string }[] = [
     { mode: 'dashboard', icon: <HomeIcon className="h-5 w-5" />, label: t('nav.dashboard') },
-    { mode: 'my_work', icon: <Wallet className="h-5 w-5" />, label: isKa ? 'სამუშაო' : 'My Work' },
+    { mode: 'my_work', icon: <Wallet className="h-5 w-5" />, label: isKa ? 'პროფილი და შემოსავ.' : 'Profile & Pay' },
     { mode: 'community', icon: <ChatBubbleLeftRightIcon className="h-5 w-5" />, label: hasManagementTools ? t('nav.communicator') : (isKa ? 'ძიება' : 'Find Work') },
     { mode: 'ai', icon: <AcademicCapIcon className="h-5 w-5" />, label: t('nav.ai_analyst') },
     { mode: 'tasks', icon: <BellIcon className="h-5 w-5" />, label: t('nav.tasks') },
@@ -46,12 +46,10 @@ const MobileNav: React.FC<MobileNavProps> = ({
     { mode: 'accounting', icon: <BanknotesIcon className="h-5 w-5" />, label: t('nav.accounts') },
     { mode: 'system', icon: <BriefcaseIcon className="h-5 w-5" />, label: t('nav.field_manager') },
     { mode: 'marketplace', icon: <BuildingStorefrontIcon className="h-5 w-5" />, label: t('nav.market') },
-    { mode: 'tools', icon: <Cog6ToothIcon className="h-5 w-5" />, label: 'Tools' },
+    { mode: 'tools', icon: <Cog6ToothIcon className="h-5 w-5" />, label: isKa ? 'ხელსაწყოები' : 'Tools' },
     { mode: 'guide', icon: <BookOpen className="h-5 w-5" />, label: t('nav.guide') || 'Help' },
     { mode: 'labs', icon: <BeakerIcon className="h-5 w-5" />, label: 'Labs' },
-    { mode: 'logs', icon: <DocumentTextIcon className="h-5 w-5" />, label: 'Logs' },
-    { mode: 'founders', icon: <ShieldCheckIcon className="h-5 w-5" />, label: 'Founders' },
-    { mode: 'admin', icon: <ShieldCheckIcon className="h-5 w-5 text-red-500" />, label: 'Admin' },
+    { mode: 'founders', icon: <ShieldCheckIcon className="h-5 w-5" />, label: isKa ? 'HR და სეიფი' : 'HR & Vaults' },
   ];
 
   return (
@@ -63,7 +61,11 @@ const MobileNav: React.FC<MobileNavProps> = ({
       >
         {allItems.map((item) => {
           const hasAccess = checkPermission(item.mode);
-          const active = appMode === item.mode;
+          const active = item.mode === 'my_work'
+            ? (appMode === 'my_work' || appMode === 'profile')
+            : item.mode === 'tools'
+            ? (appMode === 'tools' || appMode === 'logs' || appMode === 'admin')
+            : appMode === item.mode;
           const isHelp = item.mode === 'guide';
           
           if (!hasAccess) return null;

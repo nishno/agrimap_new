@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, LayersControl, Polyline, Tooltip, useMapEvents, Polygon, LayerGroup, CircleMarker, Circle } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet-editable';
@@ -399,63 +399,91 @@ const createDroneFlightIcon = (headingDeg: number = 0) => {
     });
 };
 
-const MapUpdater: React.FC<{ center: [number, number]; zoom: number; hasBounds: boolean }> = ({ center, zoom, hasBounds }) => {
+const MapUpdater: React.FC<{ lat: number; lng: number; zoom: number; hasBounds: boolean }> = ({ lat, lng, zoom, hasBounds }) => {
   const map = useMap();
-  const lastPropsRef = useRef({ center: [center[0], center[1]] as [number, number], zoom });
-  const isInteractingRef = useRef(false);
+  const prevPropsRef = useRef<{ lat: number; lng: number; zoom: number }>({ lat, lng, zoom });
+  const hasBoundsRef = useRef<boolean>(hasBounds);
+  hasBoundsRef.current = hasBounds;
+  const isInteractingRef = useRef<boolean>(false);
 
   useMapEvents({
+    dragstart() {
+      isInteractingRef.current = true;
+    },
     movestart() {
       isInteractingRef.current = true;
     },
     zoomstart() {
       isInteractingRef.current = true;
     },
+    dragend() {
+      isInteractingRef.current = false;
+    },
     moveend() {
       isInteractingRef.current = false;
-      const c = map.getCenter();
-      if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng)) {
-        lastPropsRef.current.center = [c.lat, c.lng];
-      }
     },
     zoomend() {
       isInteractingRef.current = false;
-      const z = map.getZoom();
-      if (Number.isFinite(z)) {
-        lastPropsRef.current.zoom = z;
-      }
     }
   });
 
   useEffect(() => {
-    const lat = typeof center[0] === 'string' ? parseFloat(center[0]) : center[0];
-    const lng = typeof center[1] === 'string' ? parseFloat(center[1]) : center[1];
+    if (!isValidCoordinate([lat, lng]) || !Number.isFinite(zoom)) return;
 
-    if (!isValidCoordinate([lat, lng]) || !Number.isFinite(zoom) || hasBounds) return;
+    const prev = prevPropsRef.current;
+    const propCenterChanged = Math.abs(prev.lat - lat) > 0.0005 || Math.abs(prev.lng - lng) > 0.0005;
+    const propZoomChanged = Math.abs(prev.zoom - zoom) > 0.25;
 
-    // Check if the target is significantly different from what we last applied or tracked
-    const centerChanged = Math.abs(lastPropsRef.current.center[0] - lat) > 0.0005 || Math.abs(lastPropsRef.current.center[1] - lng) > 0.0005;
-    const zoomChanged = Math.abs(lastPropsRef.current.zoom - zoom) > 0.5;
+    // Always record the latest incoming props (NEVER overwrite with user pan/zoom!)
+    prevPropsRef.current = { lat, lng, zoom };
 
-    if (centerChanged || zoomChanged) {
-        lastPropsRef.current = { center: [lat, lng], zoom };
-        try {
-            const currentCenter = map.getCenter();
-            const currentZoom = map.getZoom();
-            const targetLatLng = L.latLng(lat, lng);
-            
-            const dist = currentCenter.distanceTo(targetLatLng);
-            const zoomDiff = Math.abs(currentZoom - zoom);
+    // Only move the map if the parent explicitly changed center/zoom props and no flyToBounds is active
+    if (!propCenterChanged && !propZoomChanged) return;
+    if (hasBoundsRef.current) return;
 
-            // Only issue setView if the map is not actively being dragged/pinched and has a tangible positional difference
-            if (!isInteractingRef.current && (dist > 30 || zoomDiff > 0.5)) {
-                map.setView([lat, lng], zoom, { animate: dist > 300 });
-            }
-        } catch (e) {
-            console.error("Map setView failed:", e);
-        }
+    try {
+      const currentCenter = map.getCenter();
+      const currentZoom = map.getZoom();
+      const targetLatLng = L.latLng(lat, lng);
+
+      const dist = currentCenter ? currentCenter.distanceTo(targetLatLng) : 999;
+      const zoomDiff = Number.isFinite(currentZoom) ? Math.abs(currentZoom - zoom) : 99;
+
+      // Ignore echoed updates where the map is already at the user's panned/zoomed position
+      if (!isInteractingRef.current && (dist > 35 || zoomDiff > 0.35)) {
+        map.setView([lat, lng], zoom, { animate: dist > 300 });
+      }
+    } catch (e) {
+      console.error("Map setView failed:", e);
     }
-  }, [center, zoom, map, hasBounds]);
+  }, [lat, lng, zoom, map]);
+
+  return null;
+};
+
+/**
+ * Guards precision tablet touchpads from hijacking page zoom (ctrl+wheel pinch)
+ * and prevents browser gesture overscroll while interacting with the map.
+ */
+const TouchpadSmoothGuard: React.FC = () => {
+  const map = useMap();
+  useEffect(() => {
+    const container = map.getContainer();
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      // Precision touchpad pinch-to-zoom fires wheel events with ctrlKey=true;
+      // prevent the browser from zooming the whole page so Leaflet handles map zoom cleanly.
+      if (e.ctrlKey) {
+        e.preventDefault();
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+    };
+  }, [map]);
   return null;
 };
 
@@ -526,87 +554,150 @@ const ResizeHandler: React.FC = () => {
     return null;
 };
 
-const FlyToBoundsUpdater: React.FC<{ bounds: L.LatLngBoundsExpression | null, onComplete?: () => void }> = ({ bounds, onComplete }) => {
+const FlyToBoundsUpdater: React.FC<{
+  bounds: L.LatLngBoundsExpression | null;
+  onComplete?: () => void;
+  onSyncView?: (center: [number, number], zoom: number) => void;
+}> = ({ bounds, onComplete, onSyncView }) => {
   const map = useMap();
+  const onCompleteRef = useRef(onComplete);
+  const onSyncViewRef = useRef(onSyncView);
+  onCompleteRef.current = onComplete;
+  onSyncViewRef.current = onSyncView;
+  const lastExecutedKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!bounds) return;
+    if (!bounds) {
+      lastExecutedKeyRef.current = null;
+      return;
+    }
+
+    let finished = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      try {
+        const c = map.getCenter();
+        const z = map.getZoom();
+        if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng) && Number.isFinite(z)) {
+          onSyncViewRef.current?.(
+            [Math.round(c.lat * 100000) / 100000, Math.round(c.lng * 100000) / 100000],
+            Math.round(z * 10) / 10
+          );
+        }
+      } catch {
+        // Ignore sync errors during teardown
+      }
+      onCompleteRef.current?.();
+    };
+
     try {
-        const getSafeBoundsForLeaflet = (val: any): L.LatLngBounds | null => {
-            if (!val) return null;
-            
-            const castToNumber = (v: any): number => {
-                const parsed = typeof v === 'number' ? v : parseFloat(String(v));
-                return Number.isFinite(parsed) ? parsed : NaN;
-            };
+      const getSafeBoundsForLeaflet = (val: any): L.LatLngBounds | null => {
+        if (!val) return null;
 
-            const points: [number, number][] = [];
-            const extractPoints = (item: any) => {
-                if (Array.isArray(item)) {
-                    if (item.length === 2 && !Array.isArray(item[0]) && typeof item[0] !== 'object') {
-                        const lat = castToNumber(item[0]);
-                        const lng = castToNumber(item[1]);
-                        if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-                            points.push([lat, lng]);
-                        }
-                    } else {
-                        item.forEach(extractPoints);
-                    }
-                } else if (typeof item === 'object' && item !== null) {
-                    const latVal = item.lat !== undefined ? item.lat : item.latitude;
-                    const lngVal = item.lng !== undefined ? item.lng : item.longitude;
-                    const lat = castToNumber(latVal);
-                    const lng = castToNumber(lngVal);
-                    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-                        points.push([lat, lng]);
-                    }
-                }
-            };
-
-            extractPoints(val);
-            
-            if (points.length === 1) {
-                return L.latLngBounds([points[0], points[0]]);
-            } else if (points.length > 1) {
-                return L.latLngBounds(points);
+        if (typeof val.getSouthWest === 'function' && typeof val.getNorthEast === 'function') {
+          try {
+            const sw = val.getSouthWest();
+            const ne = val.getNorthEast();
+            if (sw && ne && Number.isFinite(sw.lat) && Number.isFinite(sw.lng) && Number.isFinite(ne.lat) && Number.isFinite(ne.lng)) {
+              return L.latLngBounds([[sw.lat, sw.lng], [ne.lat, ne.lng]]);
             }
-            return null;
+          } catch {
+            // Fall through to generic point extraction
+          }
+        }
+
+        const castToNumber = (v: any): number => {
+          const parsed = typeof v === 'number' ? v : parseFloat(String(v));
+          return Number.isFinite(parsed) ? parsed : NaN;
         };
 
-        const validated = getSafeBoundsForLeaflet(bounds);
-        let valid = false;
-        if (validated && validated.isValid()) {
-            valid = true;
-            try {
-                const center = validated.getCenter();
-                const currentCenter = map.getCenter();
-                const dist = (currentCenter && center) ? currentCenter.distanceTo(center) : 999;
-                if (dist < 1) {
-                    // Already at bounds center, skip heavy fly animation to prevent 0/0 NaN
-                    onComplete?.();
-                    return;
-                }
-                map.flyToBounds(validated, { padding: [50, 50], duration: 1.5 });
-            } catch (err) {
-                console.warn("[MapComponent] Handled flyToBounds safely:", err);
-                try {
-                    map.fitBounds(validated, { padding: [50, 50] });
-                } catch (_) {}
+        const points: [number, number][] = [];
+        const extractPoints = (item: any) => {
+          if (Array.isArray(item)) {
+            if (item.length === 2 && !Array.isArray(item[0]) && typeof item[0] !== 'object') {
+              const lat = castToNumber(item[0]);
+              const lng = castToNumber(item[1]);
+              if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+                points.push([lat, lng]);
+              }
+            } else {
+              item.forEach(extractPoints);
             }
-            const timer = setTimeout(() => {
-                onComplete?.();
-            }, 1600);
-            return () => clearTimeout(timer);
+          } else if (typeof item === 'object' && item !== null) {
+            const latVal = item.lat !== undefined ? item.lat : item.latitude;
+            const lngVal = item.lng !== undefined ? item.lng : item.longitude;
+            const lat = castToNumber(latVal);
+            const lng = castToNumber(lngVal);
+            if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+              points.push([lat, lng]);
+            }
+          }
+        };
+
+        extractPoints(val);
+
+        if (points.length === 1) {
+          return L.latLngBounds([points[0], points[0]]);
+        } else if (points.length > 1) {
+          return L.latLngBounds(points);
         }
-        if (!valid) {
-            onComplete?.();
+        return null;
+      };
+
+      const validated = getSafeBoundsForLeaflet(bounds);
+      if (validated && validated.isValid()) {
+        const sw = validated.getSouthWest();
+        const ne = validated.getNorthEast();
+        const boundsKey = `${sw.lat.toFixed(5)},${sw.lng.toFixed(5)}:${ne.lat.toFixed(5)},${ne.lng.toFixed(5)}`;
+        if (lastExecutedKeyRef.current === boundsKey) {
+          return;
         }
+        lastExecutedKeyRef.current = boundsKey;
+
+        const targetCenter = validated.getCenter();
+        const currentCenter = map.getCenter();
+        const dist = (currentCenter && targetCenter) ? currentCenter.distanceTo(targetCenter) : 999;
+
+        if (dist < 1) {
+          finish();
+          return;
+        }
+
+        map.once('moveend', finish);
+        try {
+          map.flyToBounds(validated, { padding: [50, 50], duration: 0.85, maxZoom: 18 });
+        } catch (err) {
+          console.warn("[MapComponent] Handled flyToBounds safely:", err);
+          try {
+            map.fitBounds(validated, { padding: [50, 50], maxZoom: 18 });
+          } catch (_) {
+            finish();
+          }
+        }
+
+        fallbackTimer = setTimeout(finish, 1400);
+        return () => {
+          map.off('moveend', finish);
+          if (fallbackTimer) clearTimeout(fallbackTimer);
+        };
+      }
+
+      finish();
     } catch (e) {
-        console.warn("Invalid bounds for map flyToBounds:", e);
-        onComplete?.();
+      console.warn("Invalid bounds for map flyToBounds:", e);
+      finish();
     }
-  }, [bounds, map, onComplete]);
+  }, [bounds, map]);
+
   return null;
-}
+};
 
 const DrawingHandler: React.FC<{
   tool: string;
@@ -1214,17 +1305,19 @@ const MapEventsHandler: React.FC<{
 }> = ({ onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu }) => {
     const moveTimerRef = useRef<any>(null);
     const zoomTimerRef = useRef<any>(null);
+    const callbacksRef = useRef({ onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu });
+    callbacksRef.current = { onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu };
 
     useMapEvents({
-        click(e) { if (e && e.latlng && onMapClick) onMapClick(e.latlng); },
+        click(e) { if (e && e.latlng && callbacksRef.current.onMapClick) callbacksRef.current.onMapClick(e.latlng); },
         contextmenu(e) {
             if (e && e.originalEvent) {
                 e.originalEvent.preventDefault();
                 const coords = (e.latlng && Number.isFinite(e.latlng.lat) && Number.isFinite(e.latlng.lng))
                     ? { lat: e.latlng.lat, lng: e.latlng.lng }
                     : undefined;
-                onContextMenu?.({ x: e.originalEvent.clientX, y: e.originalEvent.clientY }, coords);
-                onMapContextMenu?.({ x: e.originalEvent.clientX, y: e.originalEvent.clientY }, coords);
+                callbacksRef.current.onContextMenu?.({ x: e.originalEvent.clientX, y: e.originalEvent.clientY }, coords);
+                callbacksRef.current.onMapContextMenu?.({ x: e.originalEvent.clientX, y: e.originalEvent.clientY }, coords);
             }
         },
         moveend(e) { 
@@ -1234,8 +1327,8 @@ const MapEventsHandler: React.FC<{
                 moveTimerRef.current = setTimeout(() => {
                     const roundedLat = Math.round(center.lat * 100000) / 100000;
                     const roundedLng = Math.round(center.lng * 100000) / 100000;
-                    onSetCenter?.([roundedLat, roundedLng]);
-                }, 450);
+                    callbacksRef.current.onSetCenter?.([roundedLat, roundedLng]);
+                }, 320);
             }
         },
         zoomend(e) { 
@@ -1243,8 +1336,9 @@ const MapEventsHandler: React.FC<{
             if (Number.isFinite(zoom)) {
                 if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current);
                 zoomTimerRef.current = setTimeout(() => {
-                    onSetZoom?.(Math.round(zoom));
-                }, 450);
+                    // Preserve 0.1 fractional precision so touchpad pinch-zoom never gets snapped back to an integer
+                    callbacksRef.current.onSetZoom?.(Math.round(zoom * 10) / 10);
+                }, 320);
             }
         }
     });
@@ -1417,7 +1511,7 @@ export interface MapComponentProps {
     simulatedDronePosition?: { lat: number; lng: number; heading: number } | null;
 }
 
-export const MapComponent: React.FC<MapComponentProps> = (props) => {
+const MapComponentInner: React.FC<MapComponentProps> = (props) => {
     const { t, language } = useLanguage();
     const isKa = language === 'ka';
     const { 
@@ -1437,11 +1531,29 @@ export const MapComponent: React.FC<MapComponentProps> = (props) => {
     } = props;
 
     const rawCenter = isValidCoordinate(center) ? center : [42.14, 42.0];
-    const safeCenter: [number, number] = [
-        typeof rawCenter[0] === 'string' ? parseFloat(rawCenter[0] as any) : rawCenter[0],
-        typeof rawCenter[1] === 'string' ? parseFloat(rawCenter[1] as any) : rawCenter[1]
-    ];
+    const safeLat = typeof rawCenter[0] === 'string' ? parseFloat(rawCenter[0] as any) : rawCenter[0];
+    const safeLng = typeof rawCenter[1] === 'string' ? parseFloat(rawCenter[1] as any) : rawCenter[1];
+    const safeCenter = useMemo<[number, number]>(() => [safeLat, safeLng], [safeLat, safeLng]);
     const safeZoom = Number.isFinite(zoom) ? zoom : 13;
+
+    // Local fallback bounds so map search and GPS Locate work in ALL modules even when parent omits onSetFlyToBounds
+    const [localFlyToBounds, setLocalFlyToBounds] = useState<L.LatLngBoundsExpression | null>(null);
+    const effectiveFlyToBounds = localFlyToBounds || flyToBounds;
+
+    const handleRequestFlyToBounds = useCallback((b: L.LatLngBoundsExpression | null) => {
+        setLocalFlyToBounds(b);
+        onSetFlyToBounds?.(b);
+    }, [onSetFlyToBounds]);
+
+    const handleFlyToComplete = useCallback(() => {
+        setLocalFlyToBounds(null);
+        onSetFlyToBounds?.(null);
+    }, [onSetFlyToBounds]);
+
+    const handleSyncViewAfterFly = useCallback((newCenter: [number, number], newZoom: number) => {
+        props.onSetMapCenter?.(newCenter);
+        props.onSetMapZoom?.(newZoom);
+    }, [props.onSetMapCenter, props.onSetMapZoom]);
 
     const [localIsSatellite, setLocalIsSatellite] = useState(true);
     const activeIsSatellite = props.isSatellite !== undefined ? props.isSatellite : localIsSatellite;
@@ -1523,7 +1635,7 @@ export const MapComponent: React.FC<MapComponentProps> = (props) => {
                 const { latitude, longitude } = position.coords;
                 if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
                     // Focus there
-                    onSetFlyToBounds?.([
+                    handleRequestFlyToBounds([
                         [latitude - 0.003, longitude - 0.003],
                         [latitude + 0.003, longitude + 0.003]
                     ]);
@@ -2312,7 +2424,7 @@ export const MapComponent: React.FC<MapComponentProps> = (props) => {
             {showSearch && <div className="absolute top-6 left-6 md:top-6 md:left-6 z-[2010] flex flex-col items-center gap-2 w-auto max-w-[280px] md:max-w-xs px-2 md:px-0 mobile-bottom-search transition-all leading-normal">
                 <FloatingSearch 
                     onSearch={(b) => {
-                        onSetFlyToBounds?.(b);
+                        handleRequestFlyToBounds(b);
                     }} 
                     plantationFeatures={plantationFeatures} 
                     onSelectFeature={onSelectFeature} 
@@ -2392,12 +2504,19 @@ export const MapComponent: React.FC<MapComponentProps> = (props) => {
                 center={safeCenter} 
                 zoom={safeZoom} 
                 scrollWheelZoom={true} 
-                style={{ height: '100%', width: '100%' }} 
+                wheelDebounceTime={100}
+                wheelPxPerZoomLevel={110}
+                zoomSnap={0.5}
+                zoomDelta={0.5}
+                bounceAtZoomLimits={false}
+                inertia={true}
+                inertiaDeceleration={3200}
+                style={{ height: '100%', width: '100%', touchAction: 'none' }} 
                 zoomControl={false} 
                 doubleClickZoom={!activeDrawingTool?.tool}
                 maxZoom={28}
                 preferCanvas={true}
-                {...{ editable: true } as any}
+                {...{ editable: true, tap: false } as any}
             >
                 {activeIsSatellite ? (
                     <TileLayer 
@@ -2859,9 +2978,10 @@ export const MapComponent: React.FC<MapComponentProps> = (props) => {
                   onUpdate={(f) => onUpdateFeature?.(f as any)} 
                 />
                 <ResizeHandler />
+                <TouchpadSmoothGuard />
                 {showZoomControls && <CustomZoomControls />}
-                <MapUpdater center={safeCenter} zoom={safeZoom} hasBounds={!!flyToBounds} />
-                <FlyToBoundsUpdater bounds={flyToBounds} onComplete={() => onSetFlyToBounds?.(null)} />
+                <MapUpdater lat={safeLat} lng={safeLng} zoom={safeZoom} hasBounds={!!effectiveFlyToBounds} />
+                <FlyToBoundsUpdater bounds={effectiveFlyToBounds} onComplete={handleFlyToComplete} onSyncView={handleSyncViewAfterFly} />
                 <MapEventsHandler 
                     onMapClick={props.onMapClick} 
                     onSetCenter={props.onSetMapCenter} 
@@ -2975,5 +3095,7 @@ export const MapComponent: React.FC<MapComponentProps> = (props) => {
         </div>
     );
 };
+
+export const MapComponent = React.memo(MapComponentInner);
 
 export default MapComponent;

@@ -394,10 +394,10 @@ export const OnboardingNavigatorWidget: React.FC<DashboardProfileManagerProps> =
                 stepNumber: 4,
                 title: isKa ? 'ეტაპი 4: მუშახელის და გუნდის რეგისტრაცია' : 'Step 4: Register Agricultural Personnel & Workers',
                 description: isKa 
-                    ? 'დაარეგისტრირეთ მკრეფავები, აგრონომები და თანამშრომლები HR & Tools მოდულში ყოველდღიური აღრიცხვისთვის.' 
-                    : 'Add field pickers, agronomists, and machinery operators in HR & Tools for automated daily attendance and harvest piece-rates.',
+                    ? 'დაარეგისტრირეთ მკრეფავები, აგრონომები და თანამშრომლები HR და კომპანიის სეიფში ყოველდღიური აღრიცხვისთვის.' 
+                    : 'Add field pickers, agronomists, and machinery operators in HR & Company Vaults for automated daily attendance and harvest piece-rates.',
                 actionText: isKa ? 'თანამშრომლების დამატება' : 'Register Workers',
-                targetMode: 'tools' as AppMode,
+                targetMode: 'founders' as AppMode,
                 icon: <Users className="w-5 h-5 text-blue-400" />
             };
         }

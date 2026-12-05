@@ -185,11 +185,11 @@ export const TeamHubsWidget: React.FC<TeamHubsWidgetProps> = ({
                 <button
                     type="button"
                     onClick={() => {
-                        if (onNavigateMode) onNavigateMode('tools');
-                        else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'tools' }));
+                        window.dispatchEvent(new CustomEvent('agrimap_open_vault_tab', { detail: 'team_hub' }));
+                        if (onNavigateMode) onNavigateMode('founders');
                     }}
                     className="px-3 py-2.5 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0"
-                    title="Open System Tools"
+                    title="Open TeamHub in HR & Company Vaults"
                 >
                     <span>{t('team_widget.open_team_hub')}</span>
                     <ChevronRight size={13} />

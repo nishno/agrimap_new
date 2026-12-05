@@ -30,6 +30,7 @@ import { useWorkerAccount } from '../worker/useWorkerAccount';
 import { personalTasks } from '../worker/activities';
 import { summarizeWorker } from '../worker/summary';
 import { OfferServiceModal } from './OfferServiceModal';
+import { ProfileEarningsSwitcher } from './ProfileEarningsSwitcher';
 
 interface MyWorkViewProps {
     currentUser: User | null;
@@ -113,11 +114,18 @@ export const MyWorkView: React.FC<MyWorkViewProps> = ({
     }, [activeMembership?.organizationId, activeOrg?.id, organizations, discoverableOrganizations]);
 
     const services = currentUser?.servicesOffered || [];
-    const experiences = currentUser?.workHistory || [];
+    const experiences = (currentUser as any)?.workHistory || (currentUser as any)?.workExperiences || [];
 
     return (
         <div className="flex-1 h-full overflow-y-auto bg-slate-50/80 p-4 sm:p-6 lg:p-8">
             <div className="max-w-6xl mx-auto space-y-6">
+                {/* Unified Switcher: My Profile <-> Work & Earnings */}
+                <ProfileEarningsSwitcher
+                    activeTab="my_work"
+                    onSelect={onNavigateMode}
+                    language={language}
+                />
+
                 {/* Header */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
                     <div className="flex items-start gap-3.5 min-w-0">
@@ -126,7 +134,7 @@ export const MyWorkView: React.FC<MyWorkViewProps> = ({
                         </div>
                         <div className="min-w-0">
                             <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
-                                {isKa ? 'ჩემი სამუშაო და ანაზღაურება' : 'My Work & Earnings'}
+                                {isKa ? 'ჩემი პროფილი და შემოსავალი' : 'My Profile & Earnings'}
                             </h1>
                             <p className="text-xs text-slate-500 mt-0.5">
                                 {currentEmployer ? (
@@ -155,13 +163,6 @@ export const MyWorkView: React.FC<MyWorkViewProps> = ({
                         >
                             <Compass size={15} />
                             <span>{isKa ? 'პარტნიორისა და სამუშაოს ძიება' : 'Find Partner & Work'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => onNavigateMode('profile')}
-                            className="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                            {isKa ? 'პროფილი და არჩევანი' : 'Profile & Onboarding'}
                         </button>
                     </div>
                 </div>

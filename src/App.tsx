@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import L from 'leaflet';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
@@ -7,13 +7,13 @@ import MarketplaceView from './components/MarketplaceView';
 import HarvestingView from './components/HarvestingView';
 import TasksAndWorksView from './components/TasksAndWorksView';
 import PlannerAndRemainderView from './components/PlannerAndRemainderView';
-import AiAnalystView from './components/AiAnalystView';
+const AiAnalystView = React.lazy(() => import('./components/AiAnalystView'));
 import DesignView from './components/DesignView';
 import AgronomyView from './components/AgronomyView';
 import StockView from './components/InventoryView';
 import AccountingView from './components/AccountingView';
-import FoundersView from './components/FoundersView';
-import ToolsView from './components/ToolsView';
+import FoundersView, { type VaultTab } from './components/FoundersView';
+import ToolsView, { type ToolsViewProps, type ToolsTab } from './components/ToolsView';
 import PersonalizationView from './components/PersonalizationView';
 import CommunicationHubPanel from './components/CommunicationHubPanel';
 import AdminView from './components/AdminView';
@@ -24,16 +24,16 @@ import LoginModal from './components/LoginModal';
 import RegistrationModal from './components/RegistrationModal';
 import PostRegistrationChoiceModal from './components/PostRegistrationChoiceModal';
 import LocalServerModal from './components/LocalServerModal';
-import AiBalanceTopUpModal from './components/AiBalanceTopUpModal';
-import { AiKeyDiagnosticsModal } from './components/AiKeyDiagnosticsModal';
-import { AiManagementConsoleModal } from './components/AiManagementConsoleModal';
+const AiBalanceTopUpModal = React.lazy(() => import('./components/AiBalanceTopUpModal'));
+const AiKeyDiagnosticsModal = React.lazy(() => import('./components/AiKeyDiagnosticsModal').then(m => ({ default: m.AiKeyDiagnosticsModal })));
+const AiManagementConsoleModal = React.lazy(() => import('./components/AiManagementConsoleModal').then(m => ({ default: m.AiManagementConsoleModal })));
 import { SmartOfflineDisconnectModal, ReSyncNotificationPrompt } from './components/SmartOfflineDisconnectModal';
 import TicketManager from './components/TicketManager';
 import { generateAgriBusinessAnalysis, analyzePlantDisease, generateDocumentComparison, generateSoilAnalysis } from './services/geminiService';
 import DataStateAuditor from './components/SystemManagement/DataStateAuditor';
 import { SyncConflictModal } from './components/SystemManagement/SyncConflictModal';
-import HardwareLabs from './components/SystemManagement/HardwareLabs';
-import { ExternalModuleModal } from './components/ExternalModuleModal';
+const HardwareLabs = React.lazy(() => import('./components/SystemManagement/HardwareLabs'));
+const ExternalModuleModal = React.lazy(() => import('./components/ExternalModuleModal').then(m => ({ default: m.ExternalModuleModal })));
 import { ExternalBridgeSettingsModal } from './components/ExternalBridgeSettingsModal';
 import { launchExternalModule, openExternalBridgeSettings, type PreparedBridgeSession } from './services/ExternalModuleBridge';
 import type { DeviceRegistryRecord, ExternalModuleId, ExternalTelemetryReturn } from './types/hardwareContract';
@@ -43,6 +43,8 @@ import { MapComponentProps } from './components/MapComponent';
 import { safeStorage } from './services/storageService';
 import { initGlobalHardwareScannerListener } from './utils/hardwareScannerBus';
 import { resolveCompanyTicketOrJoin } from './utils/companyTicketActions';
+import { getPathForAppMode, parsePathToAppMode, getAppModeLabel, isReservedStandalonePath } from './utils/appRoutes';
+import { ArrowLeft } from 'lucide-react';
 import { checkModuleAccess, canUseManagementTools, canUseDraftPlanner, JoinRequest, User, Organization, Membership, AppMode, SystemLog, InventoryItem, InventoryTransaction, HarvestEvent, HarvestEntry, Pallet, HarvestLog, Account, Transaction, Role, Employee, DailyLogEntry, WorkAssignment, Machinery, EmployeeGroup, ForumPost, Listing, Bid, Review, Alert, Project, ProjectData, PlantationFeature, Layer, AreaPlantationFeature, NutritionPlan, PlanExecution, DashboardWidget, ActiveDrawingTool, FeatureType, LinePlantationFeature, SeedlingPlantationFeature, VarietyRule, AiReport, SoilAnalysisResult, UploadedDocument, PlantDiseaseAnalysis, SoilData, AnalysisResult, GroundingSource, AssistantMessage, NotePlantationFeature, Permission, ALL_PERMISSIONS, Supplier, PurchaseOrder, OperationalLog, Note, UserRole, OrganizationTicket, WorkExperience, Crop, isValidCoordinate, LocalServerConfig, MaterialUsed, AssignedVehicle, StockTransaction, HarvestedProduce } from './types';
 import MyWorkView from './components/MyWorkView';
 import DraftPlanner from './worker/DraftPlanner';
@@ -50,7 +52,7 @@ import { CreateOrganizationModal } from './components/CreateOrganizationModal';
 import { useJoinRequests, approveJoinRequestTransactional, declineJoinRequest } from './worker/joinRequestsService';
 import { useLanguage } from './contexts/LanguageContext';
 import { Toaster, toast } from 'sonner';
-import { db, auth, doc, getDocFromServer, onSnapshot, collection, query, where, setDoc, updateDoc, deleteDoc, addDoc, getDocs, writeBatch, enableNetwork, disableNetwork, getSyncQueueSize, clearSyncQueue, testFirestoreConnection, resetFirestorePersistence, setConnectionState, trackModification } from './firebase';
+import { db, auth, doc, getDocFromServer, onSnapshot, collection, query, where, setDoc, updateDoc, deleteDoc, addDoc, getDocs, writeBatch, enableNetwork, disableNetwork, getSyncQueueSize, clearSyncQueue, testFirestoreConnection, resetFirestorePersistence, setConnectionState, trackModification, touchUserPresence } from './firebase';
 import { syncManager, CLOUD_SYNC_TOAST_ID } from './services/SyncManager';
 import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut, signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
 import { getMainPlantation, resolvePlantationCenter, CANONICAL_AGROBARI_CENTER } from './utils/plantationHelper';
@@ -66,13 +68,12 @@ import { FirebaseDataProvider, useFirebaseDataContext } from './contexts/Firebas
 import { GlobalDataInterceptorProvider } from './contexts/GlobalDataInterceptorContext';
 import { useAiAssistant } from './hooks/useAiAssistant';
 import GlobalAssistantPanel from './components/GlobalAssistantPanel';
-import { godAIKnowledgeEngine } from './new_engine/ai/GodAIKnowledgeEngine';
 import { getSavedDashboardLayout, saveDashboardLayout } from './utils/dashboardLayoutStorage';
 import FloatingCommunicationHub, { LiveMapShowcase } from './components/FloatingCommunicationHub';
 import LiveMapShowcaseOverlay from './components/LiveMapShowcaseOverlay';
 import { useProjectManagement } from './hooks/useProjectManagement';
 import { handleFirestoreError, sanitizeFeatureForFirestore, sanitizeOrganizationForFirestore, testFirebaseConnection, sanitizeObject } from './lib/firebaseUtils';
-import { AdvancedAnalytics } from './features/AdvancedAnalytics';
+const AdvancedAnalytics = React.lazy(() => import('./features/AdvancedAnalytics').then(m => ({ default: m.AdvancedAnalytics })));
 import { ThemeProvider } from './contexts/ThemeContext';
 import ThemeColorStudio from './components/ThemeColorStudio';
 import LetterColorStudio from './components/LetterColorStudio';
@@ -105,12 +106,12 @@ const EnterpriseLock: React.FC<{ onSwitchToFounders: () => void }> = ({ onSwitch
                 <LockClosedIcon className="h-10 w-10" />
             </div>
             <h2 className="text-3xl font-black text-slate-900 tracking-tighter uppercase mb-4">Enterprise <span className="text-amber-600">Locked</span></h2>
-            <p className="text-slate-500 font-bold mb-8 leading-relaxed">This module requires an active Plantation Ticket. Please select or register a plantation in the Founders Vault.</p>
+            <p className="text-slate-500 font-bold mb-8 leading-relaxed">This module requires an active Plantation Ticket. Please select or register a plantation in HR &amp; Company Vaults.</p>
             <button 
                 onClick={onSwitchToFounders}
                 className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-slate-800 transition-all shadow-xl shadow-slate-200"
             >
-                Go to Founders Vault
+                Go to HR &amp; Company Vaults
             </button>
         </div>
     </div>
@@ -184,10 +185,78 @@ const executeDecoupledPresenceUpdate = async (updateFn: () => Promise<void>) => 
 const App: React.FC = () => {
     const { language } = useLanguage();
     const lastValidPermissionsRef = React.useRef<Set<Permission>>(new Set<Permission>());
-    const [appMode, setAppMode] = useState<AppMode>(() => {
+    const [appMode, _setAppMode] = useState<AppMode>(() => {
+        if (typeof window !== 'undefined') {
+            const fromUrl = parsePathToAppMode(window.location.pathname);
+            if (fromUrl) return fromUrl;
+        }
         const saved = localStorage.getItem('agri-planter-mode');
         return (saved as AppMode) || 'dashboard';
     });
+    const [navHistory, setNavHistory] = useState<AppMode[]>([]);
+    const [isExternalOverlayOpen, setIsExternalOverlayOpen] = useState(false);
+    const appModeRef = useRef<AppMode>(appMode);
+    appModeRef.current = appMode;
+
+    const syncBrowserPath = useCallback((mode: AppMode, replace = false) => {
+        if (typeof window === 'undefined') return;
+        try {
+            if (isReservedStandalonePath(window.location.pathname)) return;
+            const targetPath = getPathForAppMode(mode);
+            const searchAndHash = `${window.location.search || ''}${window.location.hash || ''}`;
+            if (window.location.pathname !== targetPath) {
+                const fn = replace ? window.history.replaceState : window.history.pushState;
+                fn.call(window.history, { ...(window.history.state || {}), appMode: mode }, '', `${targetPath}${searchAndHash}`);
+            } else if (replace && window.history.state?.appMode !== mode) {
+                window.history.replaceState({ ...(window.history.state || {}), appMode: mode }, '', `${targetPath}${searchAndHash}`);
+            }
+        } catch {
+            // Ignore history restrictions in sandboxed iframes
+        }
+    }, []);
+
+    const setAppMode = useCallback((next: AppMode | ((prev: AppMode) => AppMode)) => {
+        const prev = appModeRef.current;
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        if (resolved !== prev) {
+            appModeRef.current = resolved;
+            setNavHistory((hist) => [...hist.slice(-49), prev]);
+            syncBrowserPath(resolved, false);
+            _setAppMode(resolved);
+        }
+    }, [syncBrowserPath]);
+
+    useEffect(() => {
+        syncBrowserPath(appModeRef.current, true);
+        const handlePopState = (e: PopStateEvent) => {
+            if (e.state?.sandboxPointEdit) return;
+            const nextFromUrl = parsePathToAppMode(window.location.pathname) || (e.state?.appMode as AppMode | undefined);
+            if (nextFromUrl && nextFromUrl !== appModeRef.current) {
+                _setAppMode(nextFromUrl);
+            }
+        };
+        const handleOverlayState = (e: Event) => {
+            const detail = (e as CustomEvent<{ isOpen?: boolean }>).detail;
+            setIsExternalOverlayOpen(Boolean(detail?.isOpen));
+        };
+        const handleOpenVaultTab = (e: Event) => {
+            const detail = (e as CustomEvent<VaultTab>).detail;
+            if (detail) {
+                setFoundersInitialTab(detail);
+            }
+            setAppMode('founders');
+        };
+        window.addEventListener('popstate', handlePopState);
+        window.addEventListener('agrimap_overlay_state', handleOverlayState);
+        window.addEventListener('agrimap_open_vault_tab', handleOpenVaultTab);
+        return () => {
+            window.removeEventListener('popstate', handlePopState);
+            window.removeEventListener('agrimap_overlay_state', handleOverlayState);
+            window.removeEventListener('agrimap_open_vault_tab', handleOpenVaultTab);
+        };
+    }, [syncBrowserPath, setAppMode]);
+    const [foundersInitialTab, setFoundersInitialTab] = useState<VaultTab | null>(null);
+    const [toolsInitialTab, setToolsInitialTab] = useState<ToolsTab | null>(null);
     const [labTab, setLabTab] = useState<'hardware' | 'devices_map' | 'theme' | 'letters' | 'analytics'>('hardware');
     const [hardwareSubTab, setHardwareSubTab] = useState<string>(() => {
         return safeStorage.getItem('agrimap_hardware_subtab') || 'bluetooth';
@@ -828,23 +897,8 @@ const App: React.FC = () => {
         handleCompareDocuments
     } = useAiAssistant(language);
 
-    // Automated Evolutionary God AI Learning Cycle (monitors works, tasks, harvest, features)
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            try {
-                godAIKnowledgeEngine.runDeepLearningCycle({
-                    organizations: organizations || [],
-                    workAssignments: workAssignments || [],
-                    harvestEntries: harvestEntries || [],
-                    plantationFeatures: currentOrgFeatures || plantationFeatures || [],
-                    nutritionPlans: nutritionPlans || []
-                });
-            } catch (e) {
-                console.error("Auto God AI learning cycle error:", e);
-            }
-        }, 3000);
-        return () => clearTimeout(timer);
-    }, [workAssignments?.length, harvestEntries?.length, organizations?.length]);
+    // God AI Learning Cycle is now strictly on-demand (triggered only when requested inside God AI Console)
+    // to keep initial app startup and normal browsing completely free of background AI work.
 
     const [syncDelay, setSyncDelay] = useState<number>(() => {
         const saved = localStorage.getItem('agrimap-sync-delay');
@@ -1325,7 +1379,10 @@ const App: React.FC = () => {
         };
 
         checkConnection();
-        const interval = setInterval(checkConnection, 15000);
+        const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            checkConnection();
+        }, 45000);
 
         return () => {
             clearInterval(interval);
@@ -1371,43 +1428,40 @@ const App: React.FC = () => {
         return () => window.removeEventListener('firestore-quota-exceeded', handleQuotaExceeded);
     }, []);
 
-    // Presence Heartbeat
+    // Unified Lightweight Presence Heartbeat (direct Firestore write; zero localStorage/sync-queue/re-render churn)
     useEffect(() => {
-        if (!auth.currentUser || !USE_FIREBASE || isManualOffline) return;
-        
+        if (!currentUser || !USE_FIREBASE || isManualOffline || currentUser.id === 'root-system' || currentUser.isGuest) return;
+        let consecutiveErrors = 0;
+        let interval: ReturnType<typeof setInterval> | null = null;
+
         const updatePresence = async () => {
-            // Strict offline pre-flight check
-            if (typeof navigator !== 'undefined' && !navigator.onLine) {
-                try {
-                    const localProfiles = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
-                    const uid = auth.currentUser?.uid;
-                    if (uid) {
-                        localProfiles[uid] = {
-                            ...(localProfiles[uid] || {}),
-                            id: uid,
-                            lastActive: new Date().toISOString(),
-                            lastSeen: new Date().toISOString()
-                        };
-                        localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(localProfiles));
-                    }
-                } catch (e) {
-                    // Suppress local cache write errors
-                }
-                return;
-            }
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            if (!auth.currentUser || auth.currentUser.uid !== currentUser.id) return;
+            if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
             await executeDecoupledPresenceUpdate(async () => {
-                await setDoc(doc(db, 'users', auth.currentUser!.uid), {
-                    lastSeen: new Date().toISOString(),
-                    lastActive: new Date().toISOString()
-                }, { merge: true });
+                try {
+                    await touchUserPresence(auth.currentUser!.uid);
+                    consecutiveErrors = 0;
+                } catch (err: any) {
+                    consecutiveErrors++;
+                    const errMsg = String(err?.message || err).toLowerCase();
+                    if ((errMsg.includes('permission-denied') || errMsg.includes('insufficient permissions')) && consecutiveErrors >= 3 && interval) {
+                        clearInterval(interval);
+                        interval = null;
+                    }
+                    throw err;
+                }
             });
         };
 
-        const interval = setInterval(updatePresence, 60000); // Every minute
-        updatePresence();
-        return () => clearInterval(interval);
-    }, [currentUser?.id, isManualOffline]);
+        interval = setInterval(updatePresence, 180000); // Every 3 minutes while tab is active
+        const initialTimer = setTimeout(updatePresence, 8000); // Defer initial ping past startup paint
+        return () => {
+            clearTimeout(initialTimer);
+            if (interval) clearInterval(interval);
+        };
+    }, [currentUser?.id, currentUser?.isGuest, isManualOffline]);
 
     // New Message Notifications
     useEffect(() => {
@@ -1817,13 +1871,18 @@ const App: React.FC = () => {
         canManage: canManageActiveOrg
     });
 
+    const lastHarvestAutoCenterKeyRef = useRef<string>('');
     useEffect(() => {
         if (appMode === 'onboarding') {
             setActiveDrawingTool({ tool: 'boundary', activeLayerId: null });
         }
         
-        // Auto-fly to organization boundary when switching to Harvesting view
+        // Auto-fly to organization boundary ONLY once per switching into Harvesting view for a given org
         if (appMode === 'harvesting' && activeOrg) {
+             const key = `${appMode}:${activeOrg.id}`;
+             if (lastHarvestAutoCenterKeyRef.current === key) return;
+             lastHarvestAutoCenterKeyRef.current = key;
+
              const boundary = currentOrgFeatures.find(f => f.type === 'boundary' || (f.type === 'area' && f.name?.toLowerCase().includes('boundary')));
              if (boundary) {
                  handleSelectFeature(boundary.id, { fromPanel: true });
@@ -1847,12 +1906,18 @@ const App: React.FC = () => {
                      }
                  }
              }
+        } else if (appMode !== 'harvesting') {
+             lastHarvestAutoCenterKeyRef.current = '';
         }
-    }, [appMode, activeOrg]);
+    }, [appMode, activeOrg?.id]);
 
-    // Fly map to active profile's plantation location upon switching profile (company or personal use)
+    // Fly map to active profile's plantation location ONLY once per activeOrgId switch
+    const lastMainPlantationOrgRef = useRef<string | null>(null);
     useEffect(() => {
         if (!isAuthReady) return;
+        const orgKey = activeOrgId || '__personal__';
+        if (lastMainPlantationOrgRef.current === orgKey) return;
+        lastMainPlantationOrgRef.current = orgKey;
         const main = getMainPlantation(currentOrgFeatures, mapCenter || [41.9023, 44.5], activeOrgId);
         if (main && Array.isArray(main.center) && Number.isFinite(main.center[0]) && Number.isFinite(main.center[1])) {
             setMapCenter([main.center[0], main.center[1]]);
@@ -2058,8 +2123,12 @@ const App: React.FC = () => {
         return planExecutions.filter(pe => pe.sectorIds?.some(sid => currentFeatureIds.has(sid)));
     }, [planExecutions, currentOrgFeatures, activeOrgId]);
 
-    // Fly to Org location on switch
+    // Fly to Org location ONLY when switching organizations (never re-trigger during user search/zoom)
+    const lastCenteredOrgIdRef = useRef<string | null>(null);
     useEffect(() => {
+        const targetOrgKey = activeOrg?.id || activeOrgId || null;
+        if (!targetOrgKey || lastCenteredOrgIdRef.current === targetOrgKey) return;
+
         if (activeOrg) {
             if (activeOrg.areaGeometry && Array.isArray(activeOrg.areaGeometry) && activeOrg.areaGeometry.length > 2) {
                 const validPoints = (activeOrg.areaGeometry || [])
@@ -2069,24 +2138,27 @@ const App: React.FC = () => {
                         typeof p[1] === 'string' ? parseFloat(p[1]) : p[1]
                     ] as [number, number]);
                 if (validPoints.length > 2) {
+                    lastCenteredOrgIdRef.current = targetOrgKey;
                     setFlyToBounds(validPoints);
                 } else if (activeOrg.location && isValidCoordinate(activeOrg.location)) {
+                    lastCenteredOrgIdRef.current = targetOrgKey;
                     setMapCenter(activeOrg.location);
                     setMapZoom(15);
                 }
             } else if (activeOrg.location && isValidCoordinate(activeOrg.location)) {
+                lastCenteredOrgIdRef.current = targetOrgKey;
                 setMapCenter(activeOrg.location);
                 setMapZoom(15);
             }
         } else if (activeOrgId === 'ALL' && organizations.length > 0) {
-            // Optional: Fly to bounds of all orgs?
             const firstWithLoc = organizations.find(o => o.location && isValidCoordinate(o.location));
             if (firstWithLoc && firstWithLoc.location) {
-                 setMapCenter(firstWithLoc.location);
-                 setMapZoom(10); // Zoom out a bit
+                lastCenteredOrgIdRef.current = targetOrgKey;
+                setMapCenter(firstWithLoc.location);
+                setMapZoom(10); // Zoom out a bit
             }
         }
-    }, [activeOrgId, activeOrg?.id, activeOrg?.location?.[0], activeOrg?.location?.[1], activeOrg?.areaGeometry?.length, organizations.length, setFlyToBounds, setMapCenter, setMapZoom]);
+    }, [activeOrgId, activeOrg?.id, organizations.length, setFlyToBounds, setMapCenter, setMapZoom]);
 
     // Auto-select 'ALL' workspace if user has organizations but none selected
     useEffect(() => {
@@ -2371,11 +2443,14 @@ const App: React.FC = () => {
 
     useEffect(() => {
         const updateSyncCount = () => {
-            setPendingSyncCount(getSyncQueueSize());
             try {
                 const syncQueue = JSON.parse(localStorage.getItem('agrimap-pending-sync') || '[]');
-                const pendingCount = syncQueue.filter((item: any) => item.status === 'pending' && item.path !== 'users/guest' && !String(item.path || '').startsWith('users/guest/')).length;
-                setPendingOfflineCount(pendingCount);
+                const totalLen = Array.isArray(syncQueue) ? syncQueue.length : 0;
+                const pendingCount = Array.isArray(syncQueue)
+                    ? syncQueue.filter((item: any) => item.status === 'pending' && item.path !== 'users/guest' && !String(item.path || '').startsWith('users/guest/')).length
+                    : 0;
+                setPendingSyncCount(prev => (prev === totalLen ? prev : totalLen));
+                setPendingOfflineCount(prev => (prev === pendingCount ? prev : pendingCount));
             } catch {}
         };
         updateSyncCount();
@@ -5991,10 +6066,12 @@ const App: React.FC = () => {
         setShowPostRegChoice(false);
 
         if (choice === 'hr') {
-            setAppMode('tools'); // HR is the default tab in Tools
+            setFoundersInitialTab('hr');
+            setAppMode('founders');
             setAutoOpenHRModal(false);
         } else if (choice === 'add_new') {
-            setAppMode('tools');
+            setFoundersInitialTab('hr');
+            setAppMode('founders');
             setAutoOpenHRModal(true);
         } else {
             setAppMode('profile');
@@ -6012,69 +6089,7 @@ const App: React.FC = () => {
         }
     }, [currentUser, appMode]);
 
-    // --- Status Ticker (Real-time Online Status) ---
-    useEffect(() => {
-        if (!currentUser || !USE_FIREBASE || currentUser.id === 'root-system' || currentUser.isGuest) return;
-        
-        let consecutiveErrors = 0;
-        let interval: any = null;
-
-        const updateStatus = async () => {
-            // Explicit authorization check
-            if (!auth.currentUser || auth.currentUser.uid !== currentUser.id) {
-                console.warn("[Status Ticker] Explicit authorization check failed. Skipping update.");
-                return;
-            }
-
-            // Strict offline pre-flight check
-            if (typeof navigator !== 'undefined' && !navigator.onLine) {
-                console.info("[Status Ticker] Device is offline. Bypassing cloud write and using local cache priority mode.");
-                try {
-                    const localProfiles = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
-                    if (currentUser?.id) {
-                        localProfiles[currentUser.id] = {
-                            ...(localProfiles[currentUser.id] || {}),
-                            id: currentUser.id,
-                            email: currentUser.email,
-                            name: currentUser.name,
-                            lastActive: new Date().toISOString()
-                        };
-                        localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(localProfiles));
-                    }
-                } catch (e) {
-                    // Suppress local cache write errors
-                }
-                return;
-            }
-
-            await executeDecoupledPresenceUpdate(async () => {
-                try {
-                    await updateDoc(doc(db, 'users', currentUser.id), {
-                        lastActive: new Date().toISOString()
-                    });
-                    consecutiveErrors = 0;
-                } catch (err: any) {
-                    consecutiveErrors++;
-                    const errMsg = String(err?.message || err).toLowerCase();
-                    if (errMsg.includes('permission-denied') || errMsg.includes('insufficient permissions')) {
-                        console.warn("[Status Ticker] Permission-denied or Insufficient permissions detected. Preventing continuous cache cycling.");
-                        // Stop further updates if we hit too many permission errors (erratic network / session expired / unauthorized state)
-                        if (consecutiveErrors >= 3 && interval) {
-                            clearInterval(interval);
-                            console.warn("[Status Ticker] Pausing status ticker to prevent cyclic updates due to persistent permission errors.");
-                        }
-                    }
-                    throw err; // Re-throw so that executeDecoupledPresenceUpdate can absorb and handle it
-                }
-            });
-        };
-
-        interval = setInterval(updateStatus, 120000); // Pulse every 2 mins
-        updateStatus();
-        return () => {
-            if (interval) clearInterval(interval);
-        };
-    }, [currentUser?.id, currentUser?.isGuest]);
+    // Presence updates are handled by the unified lightweight touchUserPresence heartbeat above.
 
     const mergedHardwareAndCoreAlerts = useMemo<Alert[]>(() => {
         const hardwareAlerts: Alert[] = systemNotifications.map(n => ({
@@ -6239,7 +6254,7 @@ const App: React.FC = () => {
                     </div>
                     <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tighter italic">Module <span className="text-indigo-600">Restricted</span></h2>
                     <p className="mt-2 text-slate-500 max-w-md font-medium uppercase text-[10px] tracking-widest leading-relaxed">
-                        This section requires a verified account or active organization membership. {(currentUser?.roles?.length || 0) === 0 ? "Please complete your profile to continue." : "Manage your organizations in the Founders Vault."}
+                        This section requires a verified account or active organization membership. {(currentUser?.roles?.length || 0) === 0 ? "Please complete your profile to continue." : "Manage your organizations in HR & Company Vaults."}
                     </p>
                     <div className="flex gap-4 mt-8">
                         {(currentUser?.roles?.length || 0) === 0 ? (
@@ -6322,6 +6337,242 @@ const App: React.FC = () => {
             }
         };
 
+        const renderSystemLogsView = () => (
+            <LogsView 
+                logs={systemLogs} 
+                isManualOffline={isManualOffline}
+                onToggleOffline={handleToggleOffline}
+                onPushToCloud={handlePushToCloud}
+                onExportBackup={handleExportCurrentState}
+                onImportBackup={handleImportState}
+                onResetSystem={handleFullReset}
+                onOpenDataAuditor={() => setIsDataStateAuditorOpen(true)}
+                isSystemAdmin={isSystemAdmin}
+                onDeleteLog={handleDeleteLog}
+            />
+        );
+
+        const renderSuperAdminView = () => isSystemAdmin ? (
+            <RootAdminView 
+                currentUser={currentUser} 
+                organizations={organizations}
+                users={allUsers}
+                plantationFeatures={plantationFeatures}
+                onUpdateOrganization={async (o) => {
+                    setOrganizations(organizations.map(org => org.id === o.id ? o : org));
+                    if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                        try {
+                            const sanitized = sanitizeOrganizationForFirestore(o);
+                            await setDoc(doc(db, 'organizations', o.id), sanitized);
+                        } catch (error) {
+                            handleFirestoreError(error, 'write', `organizations/${o.id}`);
+                        }
+                    }
+                }}
+                onDeleteOrganization={async (id) => {
+                    if (!window.confirm("Nuclear Warning: Deleting this organization will permanently destroy all associated data (features, employees, financial records, etc.). This cannot be undone. Proceed?")) return;
+                    
+                    setOrganizations(organizations.filter(o => o.id !== id));
+                    if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                        try {
+                            const batch = writeBatch(db);
+                            
+                            // Collections that strictly use organizationId
+                            const collectionsToClear = [
+                                'memberships', 'plantationFeatures', 'layers', 
+                                'inventoryItems', 'harvestEvents', 'accounts', 'transactions', 
+                                'workAssignments', 'employees', 'machinery', 'projects', 
+                                'harvestEntries', 'pallets', 'harvestLogs', 'inventoryTransactions', 
+                                'employeeGroups', 'dailyLogs', 'nutritionPlans', 'planExecutions', 
+                                'forumPosts', 'listings', 'bids', 'reviews', 'alerts', 
+                                'purchaseOrders', 'suppliers', 'operationalLogs', 'notes', 
+                                'checkpoints', 'systemLogs', 'crops'
+                            ];
+
+                            for (const coll of collectionsToClear) {
+                                const q = query(collection(db, coll), where('organizationId', '==', id));
+                                const snap = await getDocs(q);
+                                
+                                // Delete in chunks
+                                const docs = snap.docs;
+                                const BATCH_LIMIT = 450;
+                                for (let i = 0; i < docs.length; i += BATCH_LIMIT) {
+                                    const chunkBatch = writeBatch(db);
+                                    docs.slice(i, i + BATCH_LIMIT).forEach(d => chunkBatch.delete(d.ref));
+                                    await chunkBatch.commit();
+                                }
+                            }
+
+                            // Finally delete the organization itself
+                            batch.delete(doc(db, 'organizations', id));
+
+                            await batch.commit();
+                            toast.success("Organization and all associated data deleted successfully.");
+                        } catch (error) {
+                            handleFirestoreError(error, 'delete', `organizations/${id}`);
+                        }
+                    }
+                }}
+                memberships={memberships}
+                onUpdateUser={async (u) => {
+                    handleUpdateUser(u);
+                    // Also update global users list for Root Admin
+                    setUsers(prev => prev.map(user => user.id === u.id ? u : user));
+                    if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                        try {
+                            await setDoc(doc(db, 'users', u.id), sanitizeObject(u));
+                        } catch (error) {
+                            handleFirestoreError(error, 'write', `users/${u.id}`);
+                        }
+                    }
+                }}
+                onDeleteFeature={handleDeleteItems}
+            />
+        ) : (
+            <AdminView 
+                users={users} 
+                onUpdateUser={async (u) => {
+                    setUsers(users.map(user => user.id === u.id ? u : user));
+                    if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                        try {
+                            await setDoc(doc(db, 'users', u.id), sanitizeObject(u));
+                            logActivity("User Updated", 'admin', 'success', `Updated user ${u.name}`);
+                        } catch (error) {
+                            handleFirestoreError(error, 'write', `users/${u.id}`);
+                        }
+                    }
+                }}
+                onDeleteUser={async (id) => {
+                    setUsers(users.filter(u => u.id !== id));
+                    if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                        try {
+                            await deleteDoc(doc(db, 'users', id));
+                            logActivity("User Deleted", 'admin', 'alert', `Deleted user ID: ${id}`);
+                        } catch (error) {
+                            handleFirestoreError(error, 'delete', `users/${id}`);
+                        }
+                    }
+                }}
+                organizations={organizations}
+                onUpdateOrganization={async (o) => {
+                    setOrganizations(organizations.map(org => org.id === o.id ? o : org));
+                    if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                        try {
+                            const sanitized = sanitizeOrganizationForFirestore(o);
+                            await setDoc(doc(db, 'organizations', o.id), sanitized);
+                            logActivity("Org Updated", 'admin', 'success', `Updated org ${o.name}`);
+                        } catch (error) {
+                            handleFirestoreError(error, 'write', `organizations/${o.id}`);
+                        }
+                    }
+                }}
+                onDeleteOrganization={async (id) => {
+                    if (!window.confirm("Nuclear Warning: Deleting this organization will permanently destroy all associated data (features, employees, financial records, etc.). This cannot be undone. Proceed?")) return;
+                    setOrganizations(organizations.filter(o => o.id !== id));
+                    if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                        try {
+                            const collectionsToClear = [
+                                'memberships', 'plantationFeatures', 'layers', 
+                                'inventoryItems', 'harvestEvents', 'accounts', 'transactions', 
+                                'workAssignments', 'employees', 'machinery', 'projects', 
+                                'harvestEntries', 'pallets', 'harvestLogs', 'inventoryTransactions', 
+                                'employeeGroups', 'dailyLogs', 'nutritionPlans', 'planExecutions', 
+                                'forumPosts', 'listings', 'bids', 'reviews', 'alerts', 
+                                'purchaseOrders', 'suppliers', 'operationalLogs', 'notes', 
+                                'checkpoints', 'systemLogs', 'crops'
+                            ];
+
+                            for (const coll of collectionsToClear) {
+                                const q = query(collection(db, coll), where('organizationId', '==', id));
+                                const snap = await getDocs(q);
+                                
+                                // Delete in chunks
+                                const docs = snap.docs;
+                                const BATCH_LIMIT = 450;
+                                for (let i = 0; i < docs.length; i += BATCH_LIMIT) {
+                                    const batch = writeBatch(db);
+                                    docs.slice(i, i + BATCH_LIMIT).forEach(d => batch.delete(d.ref));
+                                    await batch.commit();
+                                }
+                            }
+
+                            // Finally delete the organization itself
+                            await deleteDoc(doc(db, 'organizations', id));
+                            logActivity("Org Deleted", 'admin', 'alert', `Deleted org ID: ${id}`);
+                            toast.success("Organization and all associated data deleted from cloud.");
+                        } catch (error) {
+                            handleFirestoreError(error, 'delete', `organizations/${id}`);
+                        }
+                    }
+                }}
+                memberships={memberships}
+                onResetPassword={handleResetPassword}
+            />
+        );
+
+        const buildSharedToolsProps = (forcedTab?: ToolsTab | null): ToolsViewProps => ({
+            roles: roles || [],
+            onSetRoles: handleSetRoles,
+            employees: employees || [],
+            onSetEmployees: handleSetEmployees,
+            currentUserPermissions,
+            employeeGroups: employeeGroups || [],
+            onSetEmployeeGroups: handleSetEmployeeGroups,
+            users,
+            onSetUsers: handleSetUsers,
+            activeOrgId,
+            memberships,
+            onSetMemberships: handleSetMemberships,
+            isRoot,
+            isSystemAdmin,
+            organizations,
+            onSetOrganizations: handleSetOrganizations,
+            onDeleteOrganization: handleDeleteOrganization,
+            onExportBackup: handleExportCurrentState,
+            onImportBackup: handleImportState,
+            onClearMap: handleClearAllFeatures,
+            onResetSystem: handleResetSystem,
+            uploadedDocuments,
+            onSetUploadedDocuments: setUploadedDocuments,
+            onDocumentAnalysis: handleCompareDocuments,
+            isDocAnalysisLoading: isAiLoading,
+            docAnalysisError: aiError,
+            documentAnalysisResult,
+            uploadedPlantImage,
+            onSetUploadedPlantImage: setUploadedPlantImage,
+            onPlantDiseaseAnalysis: handlePlantDiseaseAnalysis,
+            isDiseaseAnalysisLoading: isAiLoading,
+            diseaseAnalysisError: aiError,
+            plantDiseaseAnalysis,
+            uploadedAgriImage,
+            onSetUploadedAgriImage: setUploadedAgriImage,
+            onAgriImageAnalysis: handleAgriImageAnalysis,
+            isAgriImageAnalysisLoading: isAiLoading,
+            agriImageAnalysisError: aiError,
+            agriImageAnalysis,
+            currentUser,
+            forumPosts: forumPosts || [],
+            onAddPost: handleAddPost,
+            onAddReply: handleAddReply,
+            onUpdatePost: handleUpdatePost,
+            plantationFeatures: currentOrgFeatures,
+            mapProps,
+            allUsers: users,
+            subscriptionRequests,
+            autoOpenHRModal,
+            workAssignments: workAssignments || [],
+            harvestEvents: activeHarvestEvents || [],
+            harvestEntries: harvestEntries || [],
+            dailyLogs: dailyLogs || [],
+            onSetDailyLogs: handleSetDailyLogs,
+            alerts: alerts || [],
+            onSetAlerts: setAlerts,
+            initialTab: forcedTab ?? toolsInitialTab,
+            onConsumeInitialTab: () => setToolsInitialTab(null),
+            renderLogsView: renderSystemLogsView,
+            renderSuperAdminView: isSystemAdmin || isRoot ? renderSuperAdminView : undefined,
+        });
+
         switch (appMode) {
             case 'guide': 
                 return (
@@ -6372,163 +6623,7 @@ const App: React.FC = () => {
                     onPushToFirestore={handlePushToFirestore}
                 />
             );
-            case 'admin': return isSystemAdmin ? (
-                <RootAdminView 
-                    currentUser={currentUser} 
-                    organizations={organizations}
-                    users={allUsers}
-                    plantationFeatures={plantationFeatures}
-                    onUpdateOrganization={async (o) => {
-                        setOrganizations(organizations.map(org => org.id === o.id ? o : org));
-                        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
-                            try {
-                                const sanitized = sanitizeOrganizationForFirestore(o);
-                                await setDoc(doc(db, 'organizations', o.id), sanitized);
-                            } catch (error) {
-                                handleFirestoreError(error, 'write', `organizations/${o.id}`);
-                            }
-                        }
-                    }}
-                    onDeleteOrganization={async (id) => {
-                        if (!window.confirm("Nuclear Warning: Deleting this organization will permanently destroy all associated data (features, employees, financial records, etc.). This cannot be undone. Proceed?")) return;
-                        
-                        setOrganizations(organizations.filter(o => o.id !== id));
-                        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
-                            try {
-                                const batch = writeBatch(db);
-                                
-                                // Collections that strictly use organizationId
-                                const collectionsToClear = [
-                                    'memberships', 'plantationFeatures', 'layers', 
-                                    'inventoryItems', 'harvestEvents', 'accounts', 'transactions', 
-                                    'workAssignments', 'employees', 'machinery', 'projects', 
-                                    'harvestEntries', 'pallets', 'harvestLogs', 'inventoryTransactions', 
-                                    'employeeGroups', 'dailyLogs', 'nutritionPlans', 'planExecutions', 
-                                    'forumPosts', 'listings', 'bids', 'reviews', 'alerts', 
-                                    'purchaseOrders', 'suppliers', 'operationalLogs', 'notes', 
-                                    'checkpoints', 'systemLogs', 'crops'
-                                ];
-
-                                for (const coll of collectionsToClear) {
-                                    const q = query(collection(db, coll), where('organizationId', '==', id));
-                                    const snap = await getDocs(q);
-                                    
-                                    // Delete in chunks
-                                    const docs = snap.docs;
-                                    const BATCH_LIMIT = 450;
-                                    for (let i = 0; i < docs.length; i += BATCH_LIMIT) {
-                                        const batch = writeBatch(db);
-                                        docs.slice(i, i + BATCH_LIMIT).forEach(d => batch.delete(d.ref));
-                                        await batch.commit();
-                                    }
-                                }
-
-                                // Finally delete the organization itself
-                                batch.delete(doc(db, 'organizations', id));
-
-                                await batch.commit();
-                                toast.success("Organization and all associated data deleted successfully.");
-                            } catch (error) {
-                                handleFirestoreError(error, 'delete', `organizations/${id}`);
-                            }
-                        }
-                    }}
-                    memberships={memberships}
-                    onUpdateUser={async (u) => {
-                        handleUpdateUser(u);
-                        // Also update global users list for Root Admin
-                        setUsers(prev => prev.map(user => user.id === u.id ? u : user));
-                        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
-                            try {
-                                await setDoc(doc(db, 'users', u.id), sanitizeObject(u));
-                            } catch (error) {
-                                handleFirestoreError(error, 'write', `users/${u.id}`);
-                            }
-                        }
-                    }}
-                    onDeleteFeature={handleDeleteItems}
-                />
-            ) : (
-                <AdminView 
-                    users={users} 
-                    onUpdateUser={async (u) => {
-                        setUsers(users.map(user => user.id === u.id ? u : user));
-                        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
-                            try {
-                                await setDoc(doc(db, 'users', u.id), sanitizeObject(u));
-                                logActivity("User Updated", 'admin', 'success', `Updated user ${u.name}`);
-                            } catch (error) {
-                                handleFirestoreError(error, 'write', `users/${u.id}`);
-                            }
-                        }
-                    }}
-                    onDeleteUser={async (id) => {
-                        setUsers(users.filter(u => u.id !== id));
-                        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
-                            try {
-                                await deleteDoc(doc(db, 'users', id));
-                                logActivity("User Deleted", 'admin', 'alert', `Deleted user ID: ${id}`);
-                            } catch (error) {
-                                handleFirestoreError(error, 'delete', `users/${id}`);
-                            }
-                        }
-                    }}
-                    organizations={organizations}
-                    onUpdateOrganization={async (o) => {
-                        setOrganizations(organizations.map(org => org.id === o.id ? o : org));
-                        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
-                            try {
-                                const sanitized = sanitizeOrganizationForFirestore(o);
-                                await setDoc(doc(db, 'organizations', o.id), sanitized);
-                                logActivity("Org Updated", 'admin', 'success', `Updated org ${o.name}`);
-                            } catch (error) {
-                                handleFirestoreError(error, 'write', `organizations/${o.id}`);
-                            }
-                        }
-                    }}
-                    onDeleteOrganization={async (id) => {
-                        if (!window.confirm("Nuclear Warning: Deleting this organization will permanently destroy all associated data (features, employees, financial records, etc.). This cannot be undone. Proceed?")) return;
-                        setOrganizations(organizations.filter(o => o.id !== id));
-                        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
-                            try {
-                                const collectionsToClear = [
-                                    'memberships', 'plantationFeatures', 'layers', 
-                                    'inventoryItems', 'harvestEvents', 'accounts', 'transactions', 
-                                    'workAssignments', 'employees', 'machinery', 'projects', 
-                                    'harvestEntries', 'pallets', 'harvestLogs', 'inventoryTransactions', 
-                                    'employeeGroups', 'dailyLogs', 'nutritionPlans', 'planExecutions', 
-                                    'forumPosts', 'listings', 'bids', 'reviews', 'alerts', 
-                                    'purchaseOrders', 'suppliers', 'operationalLogs', 'notes', 
-                                    'checkpoints', 'systemLogs', 'crops'
-                                ];
-
-                                for (const coll of collectionsToClear) {
-                                    const q = query(collection(db, coll), where('organizationId', '==', id));
-                                    const snap = await getDocs(q);
-                                    
-                                    // Delete in chunks
-                                    const docs = snap.docs;
-                                    const BATCH_LIMIT = 450;
-                                    for (let i = 0; i < docs.length; i += BATCH_LIMIT) {
-                                        const batch = writeBatch(db);
-                                        docs.slice(i, i + BATCH_LIMIT).forEach(d => batch.delete(d.ref));
-                                        await batch.commit();
-                                    }
-                                }
-
-                                // Finally delete the organization itself
-                                await deleteDoc(doc(db, 'organizations', id));
-                                logActivity("Org Deleted", 'admin', 'alert', `Deleted org ID: ${id}`);
-                                toast.success("Organization and all associated data deleted from cloud.");
-                            } catch (error) {
-                                handleFirestoreError(error, 'delete', `organizations/${id}`);
-                            }
-                        }
-                    }}
-                    memberships={memberships}
-                    onResetPassword={handleResetPassword}
-                />
-            );
+            case 'admin': return <ToolsView {...buildSharedToolsProps(isSystemAdmin || isRoot ? 'super_admin' : 'ai_tools')} />;
             case 'my_work': return (
                 <MyWorkView
                     currentUser={currentUser}
@@ -6547,6 +6642,7 @@ const App: React.FC = () => {
                 />
             );
             case 'ai': return (
+                <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8 text-sm font-semibold text-slate-500">Loading AI Analyst...</div>}>
                 <AiAnalystView 
                     onSearch={handleMarketAnalysis} 
                     loading={isAiLoading} 
@@ -6586,6 +6682,7 @@ const App: React.FC = () => {
                     currentUser={currentUser}
                     onAddTask={canManageActiveOrg ? handleAddTask : undefined}
                 />
+                </React.Suspense>
             );
             case 'marketplace': return <MarketplaceView currentUser={currentUser} listings={listings || []} bids={bids || []} reviews={reviews || []} onSetReviews={setReviews} onSaveListing={handleSaveListing} onAddBid={handleAddBid} mapProps={mapProps} onSetRoute={() => {}} onSetFlyToBounds={setFlyToBounds} plantationFeatures={plantationFeatures || []} crops={crops || []} harvestEvents={activeHarvestEvents || harvestEvents || []} organizations={organizations || []} />;
             case 'harvesting': 
@@ -6738,140 +6835,138 @@ const App: React.FC = () => {
             case 'stock': 
                 if (!activeOrgId && !isSystemAdmin) return <EnterpriseLock onSwitchToFounders={() => setAppMode('founders')} />;
                 return <StockView currentUser={currentUser} inventoryItems={inventoryItems || []} onSetInventoryItems={handleSetInventoryItems} inventoryTransactions={inventoryTransactions || []} onSetInventoryTransactions={handleSetInventoryTransactions} suppliers={suppliers || []} onSetSuppliers={handleSetSuppliers} purchaseOrders={purchaseOrders || []} onSetPurchaseOrders={handleSetPurchaseOrders} currentUserPermissions={currentUserPermissions} stockTransactions={stockTransactions || []} onSetStockTransactions={handleSetStockTransactions} harvestedProduce={harvestedProduce || []} accounts={accounts || []} onSetAccounts={handleSetAccounts} transactions={transactions || []} onSetTransactions={handleSetTransactions} harvestEvents={activeHarvestEvents} onSetHarvestEvents={handleSetHarvestEvents} plantationFeatures={plantationFeatures || []} employees={employees || []} onSetEmployees={handleSetEmployees} roles={roles || []} employeeGroups={employeeGroups || []} machinery={machinery || []} onSetMachinery={handleSetMachinery} harvestEntries={harvestEntries || []} crops={crops} cropVarieties={cropVarieties} />;
-            case 'tools': return (
-                <ToolsView 
-                    roles={roles || []} 
-                    onSetRoles={handleSetRoles} 
-                    employees={employees || []} 
-                    onSetEmployees={handleSetEmployees} 
-                    currentUserPermissions={currentUserPermissions} 
-                    employeeGroups={employeeGroups || []} 
-                    onSetEmployeeGroups={handleSetEmployeeGroups} 
-                    users={users} 
-                    onSetUsers={handleSetUsers} 
-                    activeOrgId={activeOrgId}
-                    memberships={memberships}
-                    onSetMemberships={handleSetMemberships}
-                    isRoot={isRoot}
-                    organizations={organizations}
-                    onSetOrganizations={handleSetOrganizations}
-                    onDeleteOrganization={handleDeleteOrganization}
-                    onExportBackup={handleExportCurrentState} 
-                    onImportBackup={handleImportState} 
-                    onClearMap={handleClearAllFeatures}
-                    onResetSystem={handleResetSystem}
-                    // AI Tools
-                    uploadedDocuments={uploadedDocuments}
-                    onSetUploadedDocuments={setUploadedDocuments}
-                    onDocumentAnalysis={handleCompareDocuments}
-                    isDocAnalysisLoading={isAiLoading}
-                    docAnalysisError={aiError}
-                    documentAnalysisResult={documentAnalysisResult}
-                    uploadedPlantImage={uploadedPlantImage}
-                    onSetUploadedPlantImage={setUploadedPlantImage}
-                    onPlantDiseaseAnalysis={handlePlantDiseaseAnalysis}
-                    isDiseaseAnalysisLoading={isAiLoading}
-                    diseaseAnalysisError={aiError}
-                    plantDiseaseAnalysis={plantDiseaseAnalysis}
-                    uploadedAgriImage={uploadedAgriImage}
-                    onSetUploadedAgriImage={setUploadedAgriImage}
-                    onAgriImageAnalysis={handleAgriImageAnalysis}
-                    isAgriImageAnalysisLoading={isAiLoading}
-                    agriImageAnalysisError={aiError}
-                    agriImageAnalysis={agriImageAnalysis}
-                    // Team Hub
-                    currentUser={currentUser}
-                    forumPosts={forumPosts || []}
-                    onAddPost={handleAddPost}
-                    onAddReply={handleAddReply}
-                    onUpdatePost={handleUpdatePost}
-                    plantationFeatures={currentOrgFeatures}
-                    mapProps={mapProps}
-                    allUsers={users}
-                    subscriptionRequests={subscriptionRequests}
-                    autoOpenHRModal={autoOpenHRModal}
-                    workAssignments={workAssignments || []}
-                    harvestEvents={activeHarvestEvents || []}
-                    harvestEntries={harvestEntries || []}
-                    dailyLogs={dailyLogs || []}
-                    onSetDailyLogs={handleSetDailyLogs}
-                    alerts={alerts || []}
-                    onSetAlerts={setAlerts}
-                />
-            );
+            case 'tools': return <ToolsView {...buildSharedToolsProps()} />;
             case 'personalization': return <PersonalizationView onSetThemeSettings={() => {}} />;
-            case 'logs': return (
-                <LogsView 
-                    logs={systemLogs} 
-                    isManualOffline={isManualOffline}
-                    onToggleOffline={handleToggleOffline}
-                    onPushToCloud={handlePushToCloud}
-                    onExportBackup={handleExportCurrentState}
-                    onImportBackup={handleImportState}
-                    onResetSystem={handleFullReset}
-                    onOpenDataAuditor={() => setIsDataStateAuditorOpen(true)}
-                    isSystemAdmin={isSystemAdmin}
-                    onDeleteLog={handleDeleteLog}
-                />
-            );
-            case 'founders': return <FoundersView 
-                inventoryItems={inventoryItems || []} 
-                onSetInventoryItems={setInventoryItems} 
-                harvestEvents={activeHarvestEvents} 
-                accounts={accounts || []} 
-                onSetAccounts={setAccounts} 
-                employees={employees || []} 
-                machinery={machinery || []} 
-                transactions={transactions || []} 
-                onSetTransactions={setTransactions} 
-                organizations={organizations}
-                discoverableOrganizations={discoverableOrganizations}
-                memberships={memberships}
-                onAddOrg={handleAddOrg}
-                onUpdateOrg={(updatedOrg) => {
-                    setOrganizations(prev => prev.map(o => o.id === updatedOrg.id ? updatedOrg : o));
-                    if (USE_FIREBASE && auth.currentUser) {
-                        setDoc(doc(db, 'organizations', updatedOrg.id), updatedOrg, { merge: true }).catch(console.error);
-                    }
-                }}
-                onDeleteOrganization={handleDeleteOrganization}
-                onDeleteAccount={handleDeleteAccount}
-                onPauseOrg={(orgId, isPaused) => {
-                    const newStatus = isPaused ? 'paused' : 'active';
-                    setOrganizations(prev => prev.map(o => {
-                        if (o.id !== orgId) return o;
-                        return { ...o, status: newStatus as any, isPaused };
-                    }));
-                    if (USE_FIREBASE && auth.currentUser) {
-                        setDoc(doc(db, 'organizations', orgId), { status: newStatus, isPaused }, { merge: true }).catch(console.error);
-                    }
-                }}
-                onResetPlantation={(orgId) => {
-                    setPlantationFeatures(prev => prev.filter(f => f.organizationId !== orgId));
-                    setHarvestEntries(prev => prev.filter(h => h.organizationId !== orgId));
-                    if (USE_FIREBASE && auth.currentUser) {
-                        plantationFeatures.filter(f => f.organizationId === orgId).forEach(f => {
-                            deleteDoc(doc(db, 'plantationFeatures', f.id)).catch(console.error);
-                        });
-                    }
-                    toast.success(language === 'ka' ? "პლანტაციის მონაცემები წარმატებით განულდა" : "Plantation data reset successfully");
-                }}
-                onUpdateMemberships={(newMems) => {
-                    setMemberships(newMems);
-                }}
-                onSwitchOrg={handleSwitchOrg}
-                onAddPost={handleAddPost}
-                onStartMapRegistration={(regData) => {
-                    setPendingOrgData(regData);
-                    setAppMode('design');
-                    setActiveDrawingTool({ tool: 'boundary', color: '#16a34a' });
-                    setIsRegisteringOnMap(true);
-                }}
-                activeOrgId={activeOrgId}
-                currentUser={currentUser!}
-                allUsers={users}
-                crops={crops}
-            />;
+            case 'logs': return <ToolsView {...buildSharedToolsProps('logs')} />;
+            case 'founders': {
+                const sharedVaultToolsProps: ToolsViewProps = {
+                    roles: roles || [],
+                    onSetRoles: handleSetRoles,
+                    employees: employees || [],
+                    onSetEmployees: handleSetEmployees,
+                    currentUserPermissions,
+                    employeeGroups: employeeGroups || [],
+                    onSetEmployeeGroups: handleSetEmployeeGroups,
+                    users,
+                    onSetUsers: handleSetUsers,
+                    activeOrgId,
+                    memberships,
+                    onSetMemberships: handleSetMemberships,
+                    isRoot,
+                    organizations,
+                    onSetOrganizations: handleSetOrganizations,
+                    onDeleteOrganization: handleDeleteOrganization,
+                    onExportBackup: handleExportCurrentState,
+                    onImportBackup: handleImportState,
+                    onClearMap: handleClearAllFeatures,
+                    onResetSystem: handleResetSystem,
+                    uploadedDocuments,
+                    onSetUploadedDocuments: setUploadedDocuments,
+                    onDocumentAnalysis: handleCompareDocuments,
+                    isDocAnalysisLoading: isAiLoading,
+                    docAnalysisError: aiError,
+                    documentAnalysisResult,
+                    uploadedPlantImage,
+                    onSetUploadedPlantImage: setUploadedPlantImage,
+                    onPlantDiseaseAnalysis: handlePlantDiseaseAnalysis,
+                    isDiseaseAnalysisLoading: isAiLoading,
+                    diseaseAnalysisError: aiError,
+                    plantDiseaseAnalysis,
+                    uploadedAgriImage,
+                    onSetUploadedAgriImage: setUploadedAgriImage,
+                    onAgriImageAnalysis: handleAgriImageAnalysis,
+                    isAgriImageAnalysisLoading: isAiLoading,
+                    agriImageAnalysisError: aiError,
+                    agriImageAnalysis,
+                    currentUser,
+                    forumPosts: forumPosts || [],
+                    onAddPost: handleAddPost,
+                    onAddReply: handleAddReply,
+                    onUpdatePost: handleUpdatePost,
+                    plantationFeatures: currentOrgFeatures,
+                    mapProps,
+                    allUsers: users,
+                    subscriptionRequests,
+                    autoOpenHRModal,
+                    workAssignments: workAssignments || [],
+                    harvestEvents: activeHarvestEvents || [],
+                    harvestEntries: harvestEntries || [],
+                    dailyLogs: dailyLogs || [],
+                    onSetDailyLogs: handleSetDailyLogs,
+                    alerts: alerts || [],
+                    onSetAlerts: setAlerts,
+                };
+                return <FoundersView 
+                    inventoryItems={inventoryItems || []} 
+                    onSetInventoryItems={setInventoryItems} 
+                    harvestEvents={activeHarvestEvents} 
+                    harvestEntries={harvestEntries || []}
+                    harvestedProduce={harvestedProduce || []}
+                    workAssignments={workAssignments || []}
+                    dailyLogs={dailyLogs || []}
+                    nutritionPlans={nutritionPlans || []}
+                    planExecutions={currentPlanExecutions.length > 0 ? currentPlanExecutions : (planExecutions || [])}
+                    purchaseOrders={purchaseOrders || []}
+                    stockTransactions={stockTransactions || []}
+                    inventoryTransactions={inventoryTransactions || []}
+                    accounts={accounts || []} 
+                    onSetAccounts={setAccounts} 
+                    employees={employees || []} 
+                    machinery={machinery || []} 
+                    transactions={transactions || []} 
+                    onSetTransactions={handleSetTransactions} 
+                    organizations={organizations}
+                    discoverableOrganizations={discoverableOrganizations}
+                    memberships={memberships}
+                    onAddOrg={handleAddOrg}
+                    onUpdateOrg={(updatedOrg) => {
+                        setOrganizations(prev => prev.map(o => o.id === updatedOrg.id ? updatedOrg : o));
+                        if (USE_FIREBASE && auth.currentUser) {
+                            setDoc(doc(db, 'organizations', updatedOrg.id), updatedOrg, { merge: true }).catch(console.error);
+                        }
+                    }}
+                    onDeleteOrganization={handleDeleteOrganization}
+                    onDeleteAccount={handleDeleteAccount}
+                    onPauseOrg={(orgId, isPaused) => {
+                        const newStatus = isPaused ? 'paused' : 'active';
+                        setOrganizations(prev => prev.map(o => {
+                            if (o.id !== orgId) return o;
+                            return { ...o, status: newStatus as any, isPaused };
+                        }));
+                        if (USE_FIREBASE && auth.currentUser) {
+                            setDoc(doc(db, 'organizations', orgId), { status: newStatus, isPaused }, { merge: true }).catch(console.error);
+                        }
+                    }}
+                    onResetPlantation={(orgId) => {
+                        setPlantationFeatures(prev => prev.filter(f => f.organizationId !== orgId));
+                        setHarvestEntries(prev => prev.filter(h => h.organizationId !== orgId));
+                        if (USE_FIREBASE && auth.currentUser) {
+                            plantationFeatures.filter(f => f.organizationId === orgId).forEach(f => {
+                                deleteDoc(doc(db, 'plantationFeatures', f.id)).catch(console.error);
+                            });
+                        }
+                        toast.success(language === 'ka' ? "პლანტაციის მონაცემები წარმატებით განულდა" : "Plantation data reset successfully");
+                    }}
+                    onUpdateMemberships={(newMems) => {
+                        setMemberships(newMems);
+                    }}
+                    onSwitchOrg={handleSwitchOrg}
+                    onAddPost={handleAddPost}
+                    onStartMapRegistration={(regData) => {
+                        setPendingOrgData(regData);
+                        setAppMode('design');
+                        setActiveDrawingTool({ tool: 'boundary', color: '#16a34a' });
+                        setIsRegisteringOnMap(true);
+                    }}
+                    activeOrgId={activeOrgId}
+                    currentUser={currentUser!}
+                    allUsers={users}
+                    crops={crops}
+                    toolsProps={sharedVaultToolsProps}
+                    initialTab={foundersInitialTab}
+                    onConsumeInitialTab={() => setFoundersInitialTab(null)}
+                />;
+            }
             case 'onboarding':
             case 'design':
                 if (isDraftPlannerMode && !isRegisteringOnMap && appMode === 'design') {
@@ -7141,6 +7236,7 @@ const App: React.FC = () => {
                             </div>
                             
                             {labTab === 'hardware' && (
+                                <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">Loading Hardware &amp; Sandbox Labs...</div>}>
                                 <HardwareLabs 
                                     employees={employees || []} 
                                     organizationId={activeOrgId || undefined}
@@ -7163,6 +7259,7 @@ const App: React.FC = () => {
                                     })}
                                     onSelectLabTab={(tab: string) => setLabTab(tab as any)}
                                 />
+                                </React.Suspense>
                             )}
 
                             {labTab === 'theme' && (
@@ -7175,6 +7272,7 @@ const App: React.FC = () => {
 
                             {labTab === 'analytics' && (
                                 <div className="pt-2">
+                                    <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">Loading AI Intelligence Analytics...</div>}>
                                     <AdvancedAnalytics 
                                         currentUser={currentUser}
                                         onUpdateUser={handleUpdateUser}
@@ -7182,6 +7280,7 @@ const App: React.FC = () => {
                                         onUpdateNote={handleUpdateNote}
                                         activeOrgId={activeOrgId}
                                     />
+                                    </React.Suspense>
                                 </div>
                             )}
                         </div>
@@ -7326,6 +7425,179 @@ const App: React.FC = () => {
         setAgronomistDiagnoses
     };
 
+    useEffect(() => {
+        if (isAuthReady && appMode === 'admin' && !isSystemAdmin) {
+            _setAppMode('dashboard');
+            syncBrowserPath('dashboard', true);
+        }
+    }, [isAuthReady, appMode, isSystemAdmin, syncBrowserPath]);
+
+    const hasOpenOverlayWindow = Boolean(
+        bridgeSettingsModal.isOpen ||
+        activeExternalSession ||
+        isAiDiagnosticsModalOpen ||
+        isAiTopUpModalOpen ||
+        isAiConsoleOpen ||
+        isProjectManagerOpen ||
+        isSpotlightOpen ||
+        showReSyncPrompt ||
+        showSmartDisconnectModal ||
+        isLocalServerModalOpen ||
+        isSaveModalOpen ||
+        showPostRegChoice ||
+        isTicketManagerOpen ||
+        isDraftCreateOrgModalOpen ||
+        isRegisterModalOpen ||
+        isLoginModalOpen ||
+        isSyncConflictModalOpen ||
+        isDataStateAuditorOpen ||
+        isNotificationHubOpen ||
+        isDrawingMapShowcase ||
+        isCommunicationHubOpen ||
+        isExternalOverlayOpen
+    );
+
+    const handleGoBack = useCallback(() => {
+        if (bridgeSettingsModal.isOpen) {
+            setBridgeSettingsModal({ isOpen: false });
+            return;
+        }
+        if (activeExternalSession) {
+            setActiveExternalSession(null);
+            return;
+        }
+        if (isAiDiagnosticsModalOpen) {
+            setIsAiDiagnosticsModalOpen(false);
+            return;
+        }
+        if (isAiTopUpModalOpen) {
+            setIsAiTopUpModalOpen(false);
+            return;
+        }
+        if (isAiConsoleOpen) {
+            setIsAiConsoleOpen(false);
+            setIsAiDiagnosticsModalOpen(false);
+            setIsAiTopUpModalOpen(false);
+            return;
+        }
+        if (isProjectManagerOpen) {
+            setIsProjectManagerOpen(false);
+            return;
+        }
+        if (isSpotlightOpen) {
+            setIsSpotlightOpen(false);
+            return;
+        }
+        if (showReSyncPrompt) {
+            setShowReSyncPrompt(false);
+            return;
+        }
+        if (showSmartDisconnectModal) {
+            setShowSmartDisconnectModal(false);
+            return;
+        }
+        if (isLocalServerModalOpen) {
+            setIsLocalServerModalOpen(false);
+            return;
+        }
+        if (isSaveModalOpen) {
+            setIsSaveModalOpen(false);
+            return;
+        }
+        if (showPostRegChoice) {
+            setShowPostRegChoice(false);
+            return;
+        }
+        if (isTicketManagerOpen) {
+            setIsTicketManagerOpen(false);
+            return;
+        }
+        if (isDraftCreateOrgModalOpen) {
+            setIsDraftCreateOrgModalOpen(false);
+            return;
+        }
+        if (isRegisterModalOpen) {
+            setIsRegisterModalOpen(false);
+            return;
+        }
+        if (isLoginModalOpen) {
+            setIsLoginModalOpen(false);
+            return;
+        }
+        if (isSyncConflictModalOpen) {
+            setIsSyncConflictModalOpen(false);
+            return;
+        }
+        if (isDataStateAuditorOpen) {
+            setIsDataStateAuditorOpen(false);
+            return;
+        }
+        if (isNotificationHubOpen) {
+            setIsNotificationHubOpen(false);
+            return;
+        }
+        if (isDrawingMapShowcase) {
+            setIsDrawingMapShowcase(false);
+            setInProgressShowcasePoints([]);
+            return;
+        }
+        if (isCommunicationHubOpen) {
+            setIsCommunicationHubOpen(false);
+            return;
+        }
+        if (isExternalOverlayOpen) {
+            window.dispatchEvent(new CustomEvent('agrimap_close_top_overlay'));
+            return;
+        }
+
+        if (navHistory.length > 0) {
+            const previousMode = navHistory[navHistory.length - 1];
+            setNavHistory((hist) => hist.slice(0, -1));
+            _setAppMode(previousMode);
+            syncBrowserPath(previousMode, false);
+            return;
+        }
+
+        if (appMode !== 'dashboard') {
+            _setAppMode('dashboard');
+            syncBrowserPath('dashboard', false);
+        }
+    }, [
+        bridgeSettingsModal.isOpen,
+        activeExternalSession,
+        isAiDiagnosticsModalOpen,
+        isAiTopUpModalOpen,
+        isAiConsoleOpen,
+        isProjectManagerOpen,
+        isSpotlightOpen,
+        showReSyncPrompt,
+        showSmartDisconnectModal,
+        isLocalServerModalOpen,
+        isSaveModalOpen,
+        showPostRegChoice,
+        isTicketManagerOpen,
+        isDraftCreateOrgModalOpen,
+        isRegisterModalOpen,
+        isLoginModalOpen,
+        isSyncConflictModalOpen,
+        isDataStateAuditorOpen,
+        isNotificationHubOpen,
+        isDrawingMapShowcase,
+        isCommunicationHubOpen,
+        isExternalOverlayOpen,
+        navHistory,
+        appMode,
+        syncBrowserPath,
+    ]);
+
+    const canGoBack = hasOpenOverlayWindow || navHistory.length > 0 || appMode !== 'dashboard';
+    const previousScreenLabel = useMemo(() => {
+        const isKa = language === 'ka';
+        if (hasOpenOverlayWindow) return getAppModeLabel(appMode, isKa);
+        if (navHistory.length > 0) return getAppModeLabel(navHistory[navHistory.length - 1], isKa);
+        return getAppModeLabel('dashboard', isKa);
+    }, [hasOpenOverlayWindow, navHistory, appMode, language]);
+
     return (
         <GlobalDataInterceptorProvider>
         <FirebaseDataProvider rawData={rawFirebaseData} isConnectionHealthy={isConnectionHealthy}>
@@ -7379,6 +7651,9 @@ const App: React.FC = () => {
                         setAiConsoleTab('billing');
                         setIsAiConsoleOpen(true);
                     }}
+                    canGoBack={canGoBack}
+                    previousScreenLabel={previousScreenLabel}
+                    onGoBack={handleGoBack}
                 />
                 <div className="flex-1 flex flex-col min-h-0 overflow-auto">
                     <Toaster position="top-right" richColors />
@@ -7784,6 +8059,7 @@ const App: React.FC = () => {
                 onShare={(project) => handleShareProject(project.id)} 
             />
             {isAiConsoleOpen && (
+                <React.Suspense fallback={null}>
                 <AiManagementConsoleModal 
                     isOpen={isAiConsoleOpen}
                     onClose={() => {
@@ -7799,8 +8075,10 @@ const App: React.FC = () => {
                     isKa={language === 'ka'}
                     allUsers={users}
                 />
+                </React.Suspense>
             )}
             {isAiTopUpModalOpen && (
+                <React.Suspense fallback={null}>
                 <AiBalanceTopUpModal 
                     isOpen={isAiTopUpModalOpen}
                     onClose={() => setIsAiTopUpModalOpen(false)}
@@ -7810,25 +8088,44 @@ const App: React.FC = () => {
                     isKa={language === 'ka'}
                     allUsers={users}
                 />
+                </React.Suspense>
             )}
             {isAiDiagnosticsModalOpen && (
+                <React.Suspense fallback={null}>
                 <AiKeyDiagnosticsModal
                     isOpen={isAiDiagnosticsModalOpen}
                     onClose={() => setIsAiDiagnosticsModalOpen(false)}
                     isKa={language === 'ka'}
                     initialNotice={aiDiagnosticsNotice}
                 />
+                </React.Suspense>
             )}
-            <ExternalModuleModal
-                session={activeExternalSession}
-                onClose={() => setActiveExternalSession(null)}
-                onUpdateSession={setActiveExternalSession}
-            />
+            {activeExternalSession && (
+                <React.Suspense fallback={null}>
+                <ExternalModuleModal
+                    session={activeExternalSession}
+                    onClose={() => setActiveExternalSession(null)}
+                    onUpdateSession={setActiveExternalSession}
+                />
+                </React.Suspense>
+            )}
             <ExternalBridgeSettingsModal
                 isOpen={bridgeSettingsModal.isOpen}
                 focusModuleId={bridgeSettingsModal.moduleId}
                 onClose={() => setBridgeSettingsModal({ isOpen: false })}
             />
+            {hasOpenOverlayWindow && (
+                <button
+                    type="button"
+                    onClick={handleGoBack}
+                    className="fixed top-3 left-3 z-[100001] flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-white border border-white/15 shadow-xl backdrop-blur-md text-xs font-bold transition-all active:scale-95 cursor-pointer"
+                    title={language === 'ka' ? `უკან: ${previousScreenLabel}` : `Back to ${previousScreenLabel}`}
+                    aria-label={language === 'ka' ? 'უკან' : 'Back'}
+                >
+                    <ArrowLeft className="w-4 h-4 shrink-0" />
+                    <span>{language === 'ka' ? 'უკან' : 'Back'}</span>
+                </button>
+            )}
         </div>
         </FirebaseDataProvider>
         </GlobalDataInterceptorProvider>

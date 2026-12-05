@@ -124,11 +124,11 @@ const Sidebar: React.FC<SidebarProps> = ({
         { mode: 'marketplace', icon: <BuildingStorefrontIcon className="h-5 w-5" />, label: t('nav.market') },
         { mode: 'ai', icon: <AcademicCapIcon className="h-5 w-5" />, label: t('nav.ai_analyst') },
         { mode: 'community', icon: <ChatBubbleLeftRightIcon className="h-5 w-5" />, label: t('nav.communicator') },
-        ...(currentUser ? [{ mode: 'my_work' as AppMode, icon: <Wallet className="h-5 w-5" />, label: isKa ? 'ჩემი სამუშაო და შემოსავალი' : 'My Work & Earnings' }] : []),
+        ...(currentUser ? [{ mode: 'my_work' as AppMode, icon: <Wallet className="h-5 w-5" />, label: isKa ? 'ჩემი პროფილი და შემოსავალი' : 'My Profile & Earnings' }] : []),
       ]
     : [
         { mode: 'dashboard', icon: <HomeIcon className="h-5 w-5" />, label: t('nav.dashboard') },
-        ...(currentUser ? [{ mode: 'my_work' as AppMode, icon: <Wallet className="h-5 w-5" />, label: isKa ? 'ჩემი სამუშაო და შემოსავალი' : 'My Work & Earnings' }] : []),
+        ...(currentUser ? [{ mode: 'my_work' as AppMode, icon: <Wallet className="h-5 w-5" />, label: isKa ? 'ჩემი პროფილი და შემოსავალი' : 'My Profile & Earnings' }] : []),
         { mode: 'community', icon: <ChatBubbleLeftRightIcon className="h-5 w-5" />, label: isKa ? 'პარტნიორების და სამუშაოს ძიება' : 'Find Partner & Work' },
         { mode: 'ai', icon: <AcademicCapIcon className="h-5 w-5" />, label: t('nav.ai_analyst') },
         ...(isDraftPlannerUser ? [{ mode: 'design' as AppMode, icon: <PencilIcon className="h-5 w-5" />, label: isKa ? 'რუკის პრევიუ' : 'Map Planner Preview' }] : []),
@@ -148,8 +148,6 @@ const Sidebar: React.FC<SidebarProps> = ({
     { mode: 'design', icon: <PencilIcon className="h-5 w-5" />, label: t('nav.map_planner') },
     { mode: 'system', icon: <BriefcaseIcon className="h-5 w-5" />, label: t('nav.field_manager') },
     { mode: 'founders', icon: <ShieldCheckIcon className="h-5 w-5" />, label: t('nav.founders') },
-    { mode: 'logs', icon: <DocumentTextIcon className="h-5 w-5" />, label: t('nav.logs') },
-    { mode: 'admin', icon: <ShieldCheckIcon className="h-5 w-5" />, label: t('nav.admin'), rootOnly: true },
   ];
 
   const renderSection = (title: string, items: typeof companyEnterprise) => {
@@ -165,11 +163,16 @@ const Sidebar: React.FC<SidebarProps> = ({
         <div className="space-y-1">
           {visibleItems.map((item) => {
             const hasAccess = checkPermission(item.mode);
+            const isItemActive = item.mode === 'my_work'
+              ? (appMode === 'my_work' || appMode === 'profile')
+              : item.mode === 'tools'
+              ? (appMode === 'tools' || appMode === 'logs' || appMode === 'admin')
+              : appMode === item.mode;
             return (
               <NavItem 
                 key={item.mode} 
                 {...item}
-                active={appMode === item.mode}
+                active={isItemActive}
                 locked={!hasAccess}
                 onClick={() => onSetAppMode(item.mode)}
                 currentUser={currentUser}

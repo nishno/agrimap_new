@@ -590,6 +590,13 @@ export const useFirebaseData = (
             }
         });
 
+        // Helper to ignore pure presence-heartbeat jitter (lastActive/lastSeen) so periodic heartbeats never re-render the whole app
+        const computeUsersFingerprint = (list: User[]): string =>
+            list
+                .map(u => `${u.id}|${u.name || ''}|${u.status || ''}|${u.verificationStatus || ''}|${u.activeRole || ''}|${u.currentOrgId || ''}|${(u.roles || []).join(',')}|${u.isProfileDiscoverable ? 1 : 0}|${u.availability || ''}`)
+                .sort()
+                .join(';;');
+
         // 1.1 Discoverable Professional Users (For everyone to see on map)
         const publicUsersQuery = query(
             collection(db, 'users'), 
@@ -597,7 +604,12 @@ export const useFirebaseData = (
         );
         const unsubscribePublicUsers = onSnapshot(publicUsersQuery, (snapshot) => {
             const users = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User));
-            setAllUsers(users);
+            setAllUsers(prev => {
+                if (prev.length === users.length && computeUsersFingerprint(prev) === computeUsersFingerprint(users)) {
+                    return prev;
+                }
+                return users;
+            });
         }, (error) => {
              const msg = String(error instanceof Error ? error.message : error).toLowerCase();
             if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
@@ -659,7 +671,11 @@ export const useFirebaseData = (
                 setAllUsers(prev => {
                     const map = new Map(prev.map(u => [u.id, u]));
                     adminAllUsers.forEach(u => map.set(u.id, u));
-                    return Array.from(map.values());
+                    const merged = Array.from(map.values());
+                    if (prev.length === merged.length && computeUsersFingerprint(prev) === computeUsersFingerprint(merged)) {
+                        return prev;
+                    }
+                    return merged;
                 });
             }, (error) => {
                 const msg = String(error instanceof Error ? error.message : error).toLowerCase();

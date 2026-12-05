@@ -104,8 +104,15 @@ export class GodAIKnowledgeEngine {
     private static instance: GodAIKnowledgeEngine | null = null;
     private heuristics: LearnedHeuristic[] = [];
     private lastMatrix: OmniscientGodAIMatrix | null = null;
+    private isLoaded = false;
 
     private constructor() {
+        // Lazy: do not parse localStorage or initialize heuristics until explicitly requested by an AI action
+    }
+
+    private ensureLoaded(): void {
+        if (this.isLoaded) return;
+        this.isLoaded = true;
         this.loadPersistedState();
     }
 
@@ -158,6 +165,7 @@ export class GodAIKnowledgeEngine {
      * Analyzes work assignments and tasks for a specific organization or globally.
      */
     public analyzeWorksAndTasks(req: WorkTaskAnalysisRequest): WorkTaskAnalysisResult {
+        this.ensureLoaded();
         const { 
             organizationId, 
             isSystemAdmin = false, 
@@ -392,6 +400,7 @@ export class GodAIKnowledgeEngine {
         if (!isSystemAdmin) {
             throw new Error('Unauthorized: Omniscient God AI Mode is exclusively accessible by System Super Administrators.');
         }
+        this.ensureLoaded();
 
         const totalOrganizationsMonitored = Math.max(1, organizations.length);
         const totalTasksAnalyzed = allWorkAssignments.length;
@@ -514,6 +523,7 @@ export class GodAIKnowledgeEngine {
         clinicalLedgerDiagnoses?: any[];
         nutritionPlans?: any[];
     }): { newHeuristicsCount: number; updatedHeuristics: LearnedHeuristic[] } {
+        this.ensureLoaded();
         const {
             workAssignments = [],
             harvestEntries = [],
@@ -700,6 +710,7 @@ export class GodAIKnowledgeEngine {
         recentModuleInsights: any[];
         companyMatrix: OmniscientGodAIMatrix | null;
     } {
+        this.ensureLoaded();
         return {
             version: 'GodAI_Offline_Knowledge_v2.0',
             generatedAt: new Date().toISOString(),
@@ -711,10 +722,12 @@ export class GodAIKnowledgeEngine {
     }
 
     public getHeuristics(): LearnedHeuristic[] {
+        this.ensureLoaded();
         return [...this.heuristics];
     }
 
     public getLastMatrix(): OmniscientGodAIMatrix | null {
+        this.ensureLoaded();
         return this.lastMatrix;
     }
 }

@@ -264,9 +264,54 @@ const setLocalStorageItemDeferred = (key: string, value: string) => {
             });
             pendingWrites.clear();
             writeTimeout = null;
-        }, 50); // 50ms debounce
+        }, 120); // 120ms debounce to coalesce bursts without blocking touchpad/UI
     }
 };
+
+// Debounced sync-queue event emitter to avoid cascading main-thread JSON.parse storms
+let syncEventTimer: any = null;
+const emitSyncQueueUpdated = () => {
+    if (typeof window === 'undefined') return;
+    if (syncEventTimer) return;
+    syncEventTimer = setTimeout(() => {
+        syncEventTimer = null;
+        window.dispatchEvent(new CustomEvent('agrimap-sync-queue-updated'));
+    }, 150);
+};
+
+// Detect lightweight presence heartbeats (lastActive / lastSeen) so they NEVER bloat sync queue or fb_cache_users
+const PRESENCE_ONLY_KEYS = new Set(['lastSeen', 'lastActive', 'lastOnline', 'updatedAt']);
+const isPresenceOnlyUserWrite = (path: string, data: any): boolean => {
+    if (!path || !path.startsWith('users/')) return false;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+    const keys = Object.keys(data);
+    if (keys.length === 0) return false;
+    return keys.every(k => PRESENCE_ONLY_KEYS.has(k));
+};
+
+// One-time startup cleanup of legacy bloated presence entries in agrimap-pending-sync
+if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    try {
+        const rawQueue = localStorage.getItem('agrimap-pending-sync');
+        if (rawQueue && rawQueue.length > 60000) {
+            const parsed: SyncLogEntry[] = JSON.parse(rawQueue);
+            if (Array.isArray(parsed)) {
+                const pendingOrError = parsed.filter(i => i && (i.status === 'pending' || i.status === 'error') && !isPresenceOnlyUserWrite(i.path, i.data));
+                const recentSynced = parsed
+                    .filter(i => i && i.status !== 'pending' && i.status !== 'error' && !isPresenceOnlyUserWrite(i.path, i.data))
+                    .slice(-150);
+                const compacted = [...recentSynced, ...pendingOrError];
+                if (compacted.length < parsed.length) {
+                    const serialized = JSON.stringify(compacted);
+                    localStorage.setItem('agrimap-pending-sync', serialized);
+                    localStorageInMemory['agrimap-pending-sync'] = serialized;
+                }
+            }
+        }
+    } catch {
+        // Ignore malformed legacy queue
+    }
+}
 
 let lastGpsCheckTime = 0;
 let cachedGps: { lat: number; lng: number } | null = null;
@@ -336,8 +381,8 @@ export const trackModification = (path: string, type: 'set' | 'update' | 'add' |
             console.warn('[Local Node Backup Alert] Ignored mirror error:', localNodeErr);
         }
 
-        // SECURITY/STABILITY: Never track guest user profile syncs. Guest is local-only.
-        if (path === 'users/guest' || path.startsWith('users/guest/')) {
+        // SECURITY/STABILITY: Never track guest user profile syncs or ephemeral presence heartbeats.
+        if (path === 'users/guest' || path.startsWith('users/guest/') || isPresenceOnlyUserWrite(path, data)) {
             return;
         }
 
@@ -441,7 +486,11 @@ export const trackModification = (path: string, type: 'set' | 'update' | 'add' |
             // console policy violations and slows down the main thread during high-frequency saves.
         }
         
-        setLocalStorageItemDeferred('agrimap-pending-sync', JSON.stringify(syncQueue.slice(-2000))); // Increased limit for batch generation
+        // Compact queue: keep ALL pending/error items, cap synced audit history to 150 entries to prevent multi-MB localStorage lag
+        const pendingOrError = syncQueue.filter(i => i && (i.status === 'pending' || i.status === 'error'));
+        const syncedHistory = syncQueue.filter(i => i && i.status !== 'pending' && i.status !== 'error').slice(-150);
+        const compactedQueue = [...syncedHistory, ...pendingOrError];
+        setLocalStorageItemDeferred('agrimap-pending-sync', JSON.stringify(compactedQueue));
         
         // Update local fb_cache storage so a page reload while offline keeps the changes
         try {
@@ -467,18 +516,13 @@ export const trackModification = (path: string, type: 'set' | 'update' | 'add' |
                         }
                     }
                     setLocalStorageItemDeferred(cacheKey, JSON.stringify(cachedList));
-                    console.log(`[Offline Cache] Patched offline file cache ${cacheKey} with ${type} on ID: ${docId} (Deferred)`);
                 }
             }
         } catch (cacheErr) {
             console.warn('[Offline Cache] Failed to patch list cache:', cacheErr);
         }
 
-        window.dispatchEvent(new CustomEvent('agrimap-sync-queue-updated'));
-        
-        if (initialStatus === 'pending') {
-            console.log(`[SyncTracker] Queued ${type} on ${path} (${category})`);
-        }
+        emitSyncQueueUpdated();
     } catch (e) {
         console.warn('Sync tracking failed', e);
     }
@@ -646,6 +690,21 @@ export const updateDoc = async (docRef: any, data: any): Promise<any> => {
     }
     console.log(`Mock updateDoc: ${docRef.path}`, data);
     return Promise.resolve();
+};
+
+/**
+ * Lightweight user presence heartbeat that writes directly to Firestore without
+ * polluting agrimap-pending-sync, fb_cache_users, or dispatching sync UI events.
+ */
+export const touchUserPresence = async (uid: string): Promise<void> => {
+    if (!USE_FIREBASE || !uid || uid === 'guest') return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const now = new Date().toISOString();
+    const docRef = firebaseDoc(db, 'users', uid);
+    await runWithOfflineFallback(
+        () => firebaseSetDoc(docRef, { lastSeen: now, lastActive: now }, { merge: true }),
+        `users/${uid}`
+    );
 };
 
 export const deleteDoc = async (docRef: any): Promise<any> => {

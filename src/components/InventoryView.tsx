@@ -320,7 +320,7 @@ const LockedProduceView: React.FC = () => (
             Access is strictly restricted to **Founders** and **Co-Founders**.
         </p>
         <p className="text-xs font-black uppercase text-slate-400 tracking-wider">
-            Manage permissions and roles in the Founders Vault.
+            Manage permissions and roles in HR &amp; Company Vaults.
         </p>
     </div>
 );

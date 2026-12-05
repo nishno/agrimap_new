@@ -3,7 +3,7 @@ import type { User, LocalServerConfig } from '../types';
 import { BellIcon, UserCircleIcon, FolderIcon, SaveIcon, NetworkIcon, CloudIcon } from './Icons';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAppTheme } from '../contexts/ThemeContext';
-import { Ticket, ChevronDown, ChevronLeft, ChevronRight, BookOpen, Search, Sparkles, MoreHorizontal, SlidersHorizontal } from 'lucide-react';
+import { Ticket, ChevronDown, ChevronLeft, ChevronRight, BookOpen, Search, Sparkles, MoreHorizontal, SlidersHorizontal, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { APP_VERSION_NAME, APP_CLASSIC_VERSION_NAME, UiVersionMode, getUiVersionMode, setUiVersionMode } from '../utils/version';
 import { getEffectiveUserAiQuota, triggerAiDiagnosticsModal } from '../services/geminiService';
@@ -40,6 +40,9 @@ interface HeaderProps {
   onOpenThemeStudio?: () => void;
   onOpenGlobalSearch?: () => void;
   onOpenAiTopUp?: () => void;
+  canGoBack?: boolean;
+  previousScreenLabel?: string;
+  onGoBack?: () => void;
 }
 
 const Header: React.FC<HeaderProps> = ({ 
@@ -49,7 +52,8 @@ const Header: React.FC<HeaderProps> = ({
   isCloudQuotaExceeded, onOpenLocalServerConfig, localServerConfig,
   onPushToCloud, pendingSyncCount = 0, onOpenDataAuditor, onOpenHomepage,
   onOpenHelp, onOpenChat, onOpenMeet, onOpenAssistant, onOpenNotes, notesCount = 0,
-  onOpenThemeStudio, onOpenGlobalSearch, onOpenAiTopUp
+  onOpenThemeStudio, onOpenGlobalSearch, onOpenAiTopUp,
+  canGoBack = false, previousScreenLabel, onGoBack
 }) => {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isMoreBarOpen, setIsMoreBarOpen] = useState(false);
@@ -117,7 +121,6 @@ const Header: React.FC<HeaderProps> = ({
     const el = middleScrollRef.current;
     if (!el) return;
     if (el.scrollWidth > el.clientWidth + 4 && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
-      e.preventDefault();
       el.scrollLeft += e.deltaY;
       updateScrollArrows();
     }
@@ -132,24 +135,26 @@ const Header: React.FC<HeaderProps> = ({
       scrollLeft: el.scrollLeft,
       dragged: false,
     };
-  };
 
-  useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
+    const onMouseMove = (moveEvt: MouseEvent) => {
       if (!dragStateRef.current.isDown) return;
-      const el = middleScrollRef.current;
-      if (!el) return;
-      const dx = e.clientX - dragStateRef.current.startX;
-      if (Math.abs(dx) > 5) {
+      const target = middleScrollRef.current;
+      if (!target) return;
+      const dx = moveEvt.clientX - dragStateRef.current.startX;
+      if (Math.abs(dx) > 5 && !dragStateRef.current.dragged) {
         dragStateRef.current.dragged = true;
         setIsDraggingBar(true);
       }
       if (dragStateRef.current.dragged) {
-        el.scrollLeft = dragStateRef.current.scrollLeft - dx;
+        target.scrollLeft = dragStateRef.current.scrollLeft - dx;
         updateScrollArrows();
       }
     };
-    const onMouseUp = () => {
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', cleanup);
+      window.removeEventListener('blur', cleanup);
       if (!dragStateRef.current.isDown) return;
       dragStateRef.current.isDown = false;
       setIsDraggingBar(false);
@@ -157,13 +162,11 @@ const Header: React.FC<HeaderProps> = ({
         dragStateRef.current.dragged = false;
       }, 0);
     };
+
     window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-  }, []);
+    window.addEventListener('mouseup', cleanup);
+    window.addEventListener('blur', cleanup);
+  };
 
   const handleBarClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
     if (dragStateRef.current.dragged) {
@@ -266,8 +269,30 @@ const Header: React.FC<HeaderProps> = ({
         color: currentTheme.menubarLetterColor || currentTheme.universalLetterColor || undefined
       }}
     >
-        {/* Left Side: Auto-resizing Brand Logo, Active Workspace, Cache & Search */}
+        {/* Left Side: Back Button, Auto-resizing Brand Logo, Active Workspace, Cache & Search */}
         <div className="flex items-center gap-1.5 sm:gap-2 xl:gap-2.5 min-w-0 flex-shrink">
+            {canGoBack && onGoBack && (
+                <button
+                    type="button"
+                    onClick={onGoBack}
+                    className={`flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[38px] py-1.5 rounded-xl border font-bold text-xs transition-all shrink-0 cursor-pointer active:scale-95 ${
+                        isDark
+                            ? 'bg-slate-800/90 hover:bg-slate-700 border-slate-700 text-slate-100'
+                            : 'bg-slate-100 hover:bg-slate-200/80 border-slate-200 text-slate-800'
+                    }`}
+                    title={
+                        previousScreenLabel
+                            ? (language === 'ka' ? `უკან: ${previousScreenLabel}` : `Back to ${previousScreenLabel}`)
+                            : (language === 'ka' ? 'უკან დაბრუნება' : 'Go Back')
+                    }
+                    aria-label={language === 'ka' ? 'უკან' : 'Back'}
+                >
+                    <ArrowLeft className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline whitespace-nowrap">
+                        {language === 'ka' ? 'უკან' : 'Back'}
+                    </span>
+                </button>
+            )}
             <div className="flex flex-col lg:hidden justify-center text-left shrink-0 py-0.5">
                 <button 
                     type="button" 

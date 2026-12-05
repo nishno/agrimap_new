@@ -1305,7 +1305,13 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
-      appType: 'mpa'
+      appType: 'spa'
+    });
+    app.use((req, _res, next) => {
+      if (req.url === '/vision') req.url = '/vision.html';
+      else if (req.url === '/drone') req.url = '/drone.html';
+      else if (req.url === '/gps') req.url = '/gps.html';
+      next();
     });
     app.use(vite.middlewares);
   } else {
