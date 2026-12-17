@@ -5,6 +5,7 @@ import { PURCHASE_DOCUMENT_TYPES } from '../types';
 import { XCircleIcon, PlusIcon, TrashIcon, SparklesIcon, ArrowUpTrayIcon, DocumentTextIcon, ChevronRightIcon } from './Icons';
 import { ScanLine, Barcode } from 'lucide-react';
 import { analyzePurchaseDocument, openAiManagementConsole } from '../services/geminiService';
+import { godAIKnowledgeEngine } from '../new_engine/ai/GodAIKnowledgeEngine';
 import { useLanguage } from '../contexts/LanguageContext';
 import QrScannerModal from './QrScannerModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
@@ -109,24 +110,49 @@ const PurchaseOrderModal: React.FC<PurchaseOrderModalProps> = ({ isOpen, onClose
             const analysis = await analyzePurchaseDocument(base64Data, uploadedFile?.type || 'image/jpeg', shouldTranslate, language);
             
             setFormState(prev => {
-                const existingSupplier = suppliers.find(s => analysis.supplierName && s.name.toLowerCase().includes(analysis.supplierName.toLowerCase()));
+                const existingSupplier = suppliers.find(s =>
+                    analysis.supplierName && (
+                        s.name.toLowerCase().includes(analysis.supplierName.toLowerCase()) ||
+                        analysis.supplierName.toLowerCase().includes(s.name.toLowerCase())
+                    )
+                );
                 
                 const newItems: PurchaseOrderItem[] = (analysis.lineItems || []).map((item: any) => {
-                    const desc = item.description || item.itemName || item.name || (isKa ? 'აგრო პროდუქტი' : 'Agro Item');
-                    const existingItem = inventoryItems.find(inv => desc && inv.name.toLowerCase().includes(desc.toLowerCase()));
+                    const desc = String(item.description || item.itemName || item.name || (isKa ? 'აგრო პროდუქტი' : 'Agro Item')).trim();
+                    const descLower = desc.toLowerCase();
+                    const existingItem = inventoryItems.find(inv => {
+                        const invLower = (inv.name || '').toLowerCase();
+                        return invLower && descLower && (invLower === descLower || invLower.includes(descLower) || descLower.includes(invLower));
+                    });
                     return {
                         inventoryItemId: existingItem?.id || 'new-item',
-                        itemName: desc,
+                        itemName: existingItem ? existingItem.name : desc,
                         description: existingItem ? existingItem.description : '',
+                        category: existingItem?.category || item.category || 'Other',
+                        unit: existingItem?.unitOfMeasure || item.unit || 'pcs',
                         quantity: Number(item.quantity) || 1,
                         unitCost: Number(item.unitPrice ?? item.unitCost) || 0,
                         vat: Number(item.vat) || 0,
                         addToStock: true,
-                    };
+                    } as PurchaseOrderItem;
                 });
 
                 if (newItems.length > 0) {
-                    toast.success(isKa ? `AI-მ ინვოისიდან ზუსტად ამოიცნო ${newItems.length} ნივთი` : `AI extracted ${newItems.length} real items from your invoice`);
+                    toast.success(
+                        isKa
+                            ? `AI-მ ინვოისიდან ამოიცნო ${newItems.length} ნივთი — შენახვისას ავტომატურად შევა საწყობში`
+                            : `AI extracted ${newItems.length} real items — saving will receive them into Warehouse Stock`
+                    );
+                    godAIKnowledgeEngine.recordModuleAiEvent({
+                        module: 'purchase_invoice',
+                        summary: `Invoice scanned (${analysis.supplierName || 'Supplier'}): ${newItems.length} item(s), total ${Number(analysis.totalAmount || 0).toFixed(2)}`,
+                        metrics: {
+                            itemsCount: newItems.length,
+                            totalAmount: Number(analysis.totalAmount || 0),
+                            supplier: analysis.supplierName || ''
+                        },
+                        recommendation: `Tracked unit prices for ${newItems.map((i: any) => i.itemName).slice(0, 4).join(', ')}`
+                    });
                 }
 
                 return {

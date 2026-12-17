@@ -671,6 +671,12 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   const [isMapMoveMenuOpen, setIsMapMoveMenuOpen] = useState(false);
   const [isCreateOrgModalOpen, setIsCreateOrgModalOpen] = useState(false);
 
+  useEffect(() => {
+    const handleOpenCompanyReg = () => setIsCreateOrgModalOpen(true);
+    window.addEventListener('agrimap_open_company_registration', handleOpenCompanyReg);
+    return () => window.removeEventListener('agrimap_open_company_registration', handleOpenCompanyReg);
+  }, []);
+
   const activeOrg = useMemo(() => {
     return props.organizations?.find(o => o.id === activeOrgId) || null;
   }, [props.organizations, activeOrgId]);
@@ -1767,6 +1773,21 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             plantationFeatures={props.plantationFeatures}
             organizations={props.organizations || []}
             mapProps={props}
+        />
+
+        <CreateOrganizationModal
+            isOpen={isCreateOrgModalOpen}
+            onClose={() => setIsCreateOrgModalOpen(false)}
+            user={props.currentUser}
+            organizations={props.organizations}
+            memberships={props.memberships}
+            onAddOrg={props.onAddOrg}
+            onSwitchOrg={props.onSwitchOrg}
+            onUpdateUser={props.onUpdateUser}
+            onStartMapRegistration={(regData) => {
+                setIsCreateOrgModalOpen(false);
+                window.dispatchEvent(new CustomEvent('agrimap_start_map_registration', { detail: regData }));
+            }}
         />
         
         <style>{`

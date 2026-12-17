@@ -6,6 +6,7 @@ import type {
     UploadedDocument, PlantDiseaseAnalysis, DashboardWidget, 
     AgroCultureAnalysis, SuitabilityItem, NutritionPlan, User, 
     Organization, PlantationFeature, Crop, InventoryItem,
+    StockTransaction, PlanExecution, WorkAssignment, DailyLogEntry, HarvestEvent, Account,
     AnalysisModuleScope, AnalysisTriggerMode, AnalysisIntervalCadence, 
     AiAnomalyAlert, AiAnalysisReport, AiAnalysisScheduleConfig
 } from '../types';
@@ -25,6 +26,8 @@ import type { MapComponentProps } from './MapComponent';
 import WidgetActionToolbar from './WidgetActionToolbar';
 import { useLanguage } from '../contexts/LanguageContext';
 import { generateAgroCultureAnalysis } from '../services/geminiService';
+import { recordLearnedAiKnowledge } from '../services/smartLocalAiEngine';
+import { godAIKnowledgeEngine } from '../new_engine/ai/GodAIKnowledgeEngine';
 import { 
     detectCrossModuleAnomalies, runMultiModuleAiAnalysis, 
     getSavedAnalysisConfig, saveAnalysisConfig 
@@ -58,7 +61,14 @@ interface AiAnalystViewProps {
   initialTab?: 'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics';
   onTabChange?: (tab: 'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics') => void;
   inventoryItems?: InventoryItem[];
-  activeOrgId?: string;
+  stockTransactions?: StockTransaction[];
+  nutritionPlans?: NutritionPlan[];
+  planExecutions?: PlanExecution[];
+  workAssignments?: WorkAssignment[];
+  dailyLogs?: DailyLogEntry[];
+  harvestEvents?: HarvestEvent[];
+  accounts?: Account[];
+  activeOrgId?: string | null;
   currentUser?: User | null;
   onAddTask?: (task: any) => void;
 }
@@ -153,10 +163,13 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                 dateRange: mode === 'interval' ? { startDate: crossStartDate, endDate: crossEndDate } : undefined,
                 targetFilter: mode === 'on_demand' ? crossTarget : undefined,
                 inventoryItems: props.inventoryItems || [],
-                nutritionPlans: [],
-                planExecutions: [],
-                workAssignments: [],
-                dailyLogs: [],
+                stockTransactions: props.stockTransactions || [],
+                nutritionPlans: props.nutritionPlans || [],
+                planExecutions: props.planExecutions || [],
+                workAssignments: props.workAssignments || [],
+                dailyLogs: props.dailyLogs || [],
+                harvests: props.harvestEvents || [],
+                accounts: props.accounts || [],
                 language: isKa ? 'ka' : 'en'
             });
             setCrossReport(report);
@@ -291,7 +304,7 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
         };
         
         onSetNutritionPlans(prev => [...prev, newPlan]);
-        alert(`Created nutrition plan for ${crop}! You can find it in the Nutrition section.`);
+        toast.success(isKa ? `კვების გეგმა შეიქმნა კულტურისთვის: ${crop}` : `Created nutrition plan for ${crop}! You can find it in the Nutrition section.`);
     };
 
     useEffect(() => {
@@ -348,7 +361,7 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
             setAgroInput(prev => ({ ...prev, locationGeo: { lat, lng } }));
             props.mapProps.onSetMapCenter([lat, lng]);
         } else {
-            alert("Invalid coordinates entered.");
+            toast.error(isKa ? 'არასწორი GPS კოორდინატები.' : 'Invalid coordinates entered.');
         }
     };
 
@@ -369,9 +382,26 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                 aiReport: report,
                 timestamp: new Date().toISOString()
             }));
-        } catch (e) {
-            console.error(e);
-            alert("Analysis failed.");
+            const topCrop = report?.suitabilityRanking?.[0]?.crop || uniqueCultures[0] || 'Crop';
+            const recSummary = report?.agroCultureRecommendation || report?.soilAnalysis || 'Agro-culture report completed';
+            recordLearnedAiKnowledge({
+                module: 'agro_analysis',
+                topic: `Agro Suitability (pH ${agroInput.pHLevel ?? 'N/A'}) — ${topCrop}`,
+                answer: `${recSummary}${report?.climateAnalysis ? ` | Climate: ${report.climateAnalysis}` : ''}`,
+                tags: ['agronomy', 'soil', 'suitability', topCrop, ...uniqueCultures],
+                source: 'agro_analysis'
+            });
+            godAIKnowledgeEngine.recordModuleAiEvent({
+                module: 'agro_analysis',
+                summary: `Agro-Culture Analysis: Top suitable crop "${topCrop}" (pH ${agroInput.pHLevel ?? 'N/A'})`,
+                metrics: { pH: agroInput.pHLevel, nearbyCultures: uniqueCultures.length },
+                recommendation: String(recSummary).slice(0, 240),
+                orgId: props.activeOrgId || undefined
+            });
+            toast.success(isKa ? 'აგრო-კულტურული AI ანალიზი დასრულდა' : 'Agro-Culture AI Analysis Complete');
+        } catch (err: any) {
+            console.error(err);
+            toast.error(err?.message || (isKa ? 'ანალიზი ვერ შესრულდა.' : 'Analysis failed.'));
         } finally {
             setIsAgroAnalyzing(false);
         }
@@ -453,7 +483,7 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                         mode="full"
                         activeOrgId={props.personalOnly ? '' : (props.activeOrgId || '')}
                         currentUser={props.currentUser}
-                        sectorOptions={props.personalOnly ? [] : (Array.from(new Set((props.plantationFeatures || []).map((f: any) => f?.name).filter(Boolean))) as string[])}
+                        sectorOptions={props.personalOnly ? [] : (Array.from(new Set((props.mapProps?.plantationFeatures || []).map((f: any) => f?.name).filter(Boolean))) as string[])}
                         onAddTask={props.personalOnly ? undefined : props.onAddTask}
                         onAddNutritionPlan={
                             props.personalOnly

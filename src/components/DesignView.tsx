@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
-import type { PlantationFeature, ActiveDrawingTool, DrawingTool, Layer, AreaPlantationFeature, FeatureType, LinePlantationFeature, SeedlingPlantationFeature, SeedlingCondition, VarietyRule, Template, AppMode, Crop, Organization, User, Membership } from '../types';
+import type { PlantationFeature, ActiveDrawingTool, DrawingTool, Layer, AreaPlantationFeature, FeatureType, LinePlantationFeature, SeedlingPlantationFeature, SeedlingCondition, VarietyRule, Template, AppMode, Crop, Organization, User, Membership, SoilAnalysisResult, NutritionPlan, PlanExecution, WorkAssignment, DailyLogEntry, HarvestEvent, HarvestEntry } from '../types';
 import { MapComponent, type MapComponentProps, FloatingSearch } from './MapComponent';
 import { Polygon, Polyline, Marker } from 'react-leaflet';
 import { WalkTrackingPanel, type WalkPath } from './WalkTrackingPanel';
@@ -19,7 +19,7 @@ import {
     AlertTriangleIcon, PencilSquareIcon, MapIcon, PlayIcon, StopIcon, PauseIcon, FastForwardIcon, CompassIcon,
     CrosshairIcon, ActivityIcon, RotateCwIcon, SparklesIcon, CloudUploadIcon, MicrophoneIcon, BuildingStorefrontIcon
 } from './Icons';
-import { PenTool, Plane, GripHorizontal, Video, MessageSquare, Building2, Briefcase, LayoutGrid, Navigation, Camera, Server, Wifi, Mountain } from 'lucide-react';
+import { PenTool, Plane, GripHorizontal, Video, MessageSquare, Building2, Briefcase, LayoutGrid, Navigation, Camera, Server, Wifi, Mountain, Leaf } from 'lucide-react';
 import { offsetFeatures, calculateLineLength, generateTrenches, generateSeedlingCoordinates } from '../services/geospatialService';
 import { toGeoJSON, toKML } from '../services/fileService';
 import { safeStorage } from '../services/storageService';
@@ -32,7 +32,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import type { PlantationCamera, DroneFlightMission } from '../types/hardwareContract';
 import { launchExternalModule } from '../services/ExternalModuleBridge';
 import { MapElementPropertiesPanel } from './MapElementPropertiesPanel';
-import { TerrainSlopeSculptorModal } from './TerrainSlopeSculptorModal';
+import { AiPlantTissueAnalysisPanel } from './AiPlantTissueAnalysisPanel';
 import { FloatingOnlineWeatherBadge } from './SystemManagement/HardwareLabs/FloatingOnlineWeatherBadge';
 import { type CustomTerrainSlope, setActiveSlopesCache } from '../utils/demTerrainViewshed';
 
@@ -86,10 +86,20 @@ interface DesignViewProps {
   organizations?: Organization[];
   onUpdateOrganization?: (org: Organization) => void;
   onAddOrg?: (org: Organization, mem: Membership, selectedCrops?: any[]) => void;
+  onDeleteOrganization?: (id: string, name: string, skipConfirm?: boolean) => Promise<void> | void;
+  onToggleCancelOrg?: (orgId: string, isCancelled: boolean) => void;
   onSwitchOrg?: (orgId: string) => void;
   onUpdateUser?: (user: User) => void;
   onStartMapRegistration?: (data: { name: string; crops?: string[]; area?: number }) => void;
   draftOnly?: boolean;
+  soilAnalysisResult?: SoilAnalysisResult | null;
+  nutritionPlans?: NutritionPlan[];
+  planExecutions?: PlanExecution[];
+  workAssignments?: WorkAssignment[];
+  dailyLogs?: DailyLogEntry[];
+  harvestEvents?: HarvestEvent[];
+  harvestEntries?: HarvestEntry[];
+  installedDevices?: any[];
 }
 
 interface MapComponentsProps extends Pick<DesignViewProps, 'layers' | 'plantationFeatures' | 'selectedFeatureIds' | 'onSelectFeature' | 'onAddLayer' | 'onDeleteItems' | 'onUpdateLayer' | 'onUpdateFeature' | 'onReparentFeature' | 'onSetActiveDrawingTool' | 'activeDrawingTool' | 'onSendToBack' | 'onBringToFront' | 'onGenerateTrenches' | 'onGenerateIrrigation' | 'onGenerateSeedlings' | 'harvestLogs'> {
@@ -108,6 +118,11 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
     const [contextMenu, setContextMenu] = useState<{ x: number, y: number, item: TreeItem } | null>(null);
     const [editingItem, setEditingItem] = useState<{ id: string, name: string, type: 'layer' | 'feature' } | null>(null);
     const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
+    const [isAllExpanded, setIsAllExpanded] = useState(true);
+    const [isSearchOpen, setIsSearchOpen] = useState(true);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [assetFilterType, setAssetFilterType] = useState<'all' | 'seedling' | 'sector' | 'trench'>('all');
+    const searchInputRef = useRef<HTMLInputElement>(null);
     const menuRef = useRef<HTMLDivElement>(null);
 
     const handleSaveRename = (e: React.FormEvent) => {
@@ -215,6 +230,98 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
         return roots;
     }, [layers, plantationFeatures]);
 
+    const { filteredTreeData, directMatchCount } = useMemo(() => {
+        const rawQuery = searchQuery.trim().toLowerCase();
+        const isFilterActive = rawQuery.length > 0 || assetFilterType !== 'all';
+        if (!isFilterActive) {
+            return { filteredTreeData: treeData, directMatchCount: 0 };
+        }
+
+        const geoToEngMap: Record<string, string> = {
+            'ა': 'a', 'ბ': 'b', 'გ': 'g', 'დ': 'd', 'ე': 'e', 'ვ': 'v', 'ზ': 'z', 'თ': 't',
+            'ი': 'i', 'კ': 'k', 'ლ': 'l', 'მ': 'm', 'ნ': 'n', 'ო': 'o', 'პ': 'p', 'ჟ': 'zh',
+            'რ': 'r', 'ს': 's', 'ტ': 't', 'უ': 'u', 'ფ': 'p', 'ქ': 'k', 'ღ': 'gh', 'ყ': 'q',
+            'შ': 'sh', 'ჩ': 'ch', 'ც': 'ts', 'ძ': 'dz', 'წ': 'ts', 'ჭ': 'ch', 'ხ': 'kh', 'ჯ': 'j', 'ჰ': 'h'
+        };
+        const toLat = (s: string) => s.split('').map(ch => geoToEngMap[ch] || ch).join('');
+        const queryLat = toLat(rawQuery);
+
+        const matchesCategory = (node: TreeItem): boolean => {
+            if (assetFilterType === 'all') return true;
+            if (assetFilterType === 'seedling') return node.type === 'seedling';
+            if (assetFilterType === 'sector') return node.type === 'sector' || node.type === 'area';
+            if (assetFilterType === 'trench') return node.type === 'trench' || node.type === 'line' || node.type === 'irrigation_line';
+            return true;
+        };
+
+        const matchesText = (node: TreeItem): boolean => {
+            if (!rawQuery) return true;
+            const orig: any = node.original || {};
+            let typeAliases = '';
+            if (node.type === 'seedling') typeAliases = 'seedling plant ნერგი ნერგები მცენარე';
+            else if (node.type === 'sector' || node.type === 'area') typeAliases = 'sector area სექტორი სექტორები ფართობი ნაკვეთი';
+            else if (node.type === 'trench' || node.type === 'line') typeAliases = 'trench line row bazo ბაზო ბაზოები თხრილი რიგი კვალი';
+            else if (node.type === 'irrigation_line') typeAliases = 'irrigation water მორწყვა წვეთოვანი';
+            else if (node.type === 'note' || node.type === 'checkpoint') typeAliases = 'note checkpoint შენიშვნა წერტილი';
+
+            const haystack = [
+                node.name,
+                node.id,
+                node.type,
+                typeAliases,
+                orig.variety,
+                orig.crop,
+                orig.barcode,
+                orig.plantNumber,
+                orig.condition,
+                orig.lineType,
+                orig.notes
+            ]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase();
+
+            if (haystack.includes(rawQuery)) return true;
+            const haystackLat = toLat(haystack);
+            return queryLat.length > 0 && haystackLat.includes(queryLat);
+        };
+
+        let count = 0;
+
+        const filterRecursive = (node: TreeItem): TreeItem | null => {
+            const matchedChildren = node.children
+                .map(filterRecursive)
+                .filter((c): c is TreeItem => c !== null);
+
+            const isDirectMatch = matchesCategory(node) && matchesText(node);
+            if (isDirectMatch) count += 1;
+
+            if (isDirectMatch) {
+                return {
+                    ...node,
+                    children: matchedChildren.length > 0
+                        ? matchedChildren
+                        : (assetFilterType === 'all' ? node.children : [])
+                };
+            }
+
+            if (matchedChildren.length > 0) {
+                return {
+                    ...node,
+                    children: matchedChildren
+                };
+            }
+
+            return null;
+        };
+
+        const result = treeData
+            .map(filterRecursive)
+            .filter((n): n is TreeItem => n !== null);
+
+        return { filteredTreeData: result, directMatchCount: count };
+    }, [treeData, searchQuery, assetFilterType]);
+
     const [isPanelMinimized, setIsPanelMinimized] = useState(false);
 
     const onDropToRoot = (e: React.DragEvent) => {
@@ -240,138 +347,187 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
                 <ChevronDownIcon size={12} className={`text-white/50 transition-transform ${isPanelMinimized ? 'rotate-90' : '-rotate-90'}`} />
             </button>
 
-            <div className={`p-6 md:p-8 pb-4 flex justify-between items-start transition-opacity ${isPanelMinimized ? 'opacity-0' : 'opacity-100'}`}>
+            <div className={`px-5 pt-5 pb-3 flex justify-between items-center transition-opacity ${isPanelMinimized ? 'opacity-0' : 'opacity-100'}`}>
                 <div>
                     <h2 className="text-lg md:text-xl font-black italic tracking-tighter uppercase leading-none">{isKa ? 'რუკის' : 'MAP'} <span className="text-blue-500">{isKa ? 'აქტივები' : 'ASSETS'}</span></h2>
-                    <p className="text-[7px] md:text-[8px] font-black text-slate-500 uppercase tracking-[0.25em] mt-2">{isKa ? 'კომპონენტები' : 'Map Assets'}</p>
+                    <p className="text-[7px] md:text-[8px] font-black text-slate-500 uppercase tracking-[0.25em] mt-1.5">{isKa ? 'კომპონენტები' : 'Map Assets'}</p>
                 </div>
-                    <div className="flex items-center gap-2">
-                        <button 
-                            onClick={() => {
-                                window.dispatchEvent(new CustomEvent('collapse-all-assets'));
-                                toast.info(isKa ? "ხე ჩაიკეცა" : "Tree Collapsed", { icon: '📂' });
-                            }}
-                            className="p-2 md:p-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl shadow-lg border border-white/5 active:scale-90 transition-all cursor-pointer"
-                            title={isKa ? "ყველას ჩაკეცვა" : "Collapse All"}
-                        >
-                            <ArrowsPointingInIcon size={18} />
-                        </button>
-                        <button 
-                            onClick={() => {
-                                window.dispatchEvent(new CustomEvent('expand-all-assets'));
-                                toast.info(isKa ? "ხე გაიშალა" : "Tree Expanded", { icon: '📖' });
-                            }}
-                            className="p-2 md:p-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl shadow-lg border border-white/5 active:scale-90 transition-all cursor-pointer"
-                            title={isKa ? "ყველას გაშლა" : "Expand All"}
-                        >
-                            <ArrowsPointingOutIcon size={18} />
-                        </button>
-                        <button 
-                            onClick={() => setIsAddMenuOpen(!isAddMenuOpen)}
-                            className="p-2 md:p-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl shadow-lg shadow-blue-900/20 active:scale-90 transition-all cursor-pointer"
-                            title={isKa ? "ფენის / საქაღალდის დამატება" : "Add Layer / Folder"}
-                        >
-                            <PlusIcon size={18} />
-                        </button>
-                        <button onClick={() => onSelectFeature(null)} className="md:hidden p-2 bg-white/10 rounded-xl text-white">
-                            <XIcon size={18} />
-                        </button>
-                    </div>
-            </div>
-
-            {/* Active Company & Plantation Crops Section */}
-            <div className="mx-4 mb-3 p-3 bg-gradient-to-r from-emerald-950/70 via-[#102035]/80 to-[#0c1828] border border-emerald-500/25 rounded-2xl transition-all shadow-md">
-                <div className="flex items-center justify-between gap-1 mb-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                        <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
-                        <span className="text-[10px] font-black text-slate-200 uppercase tracking-tight truncate">
-                            {activeOrg?.name || (isKa ? 'აქტიური კომპანია' : 'Company')}
-                        </span>
-                    </div>
+                <div className="flex items-center gap-1.5">
                     <button 
-                        onClick={() => onOpenCropModal?.('plantation')}
-                        className="px-2 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-transform active:scale-95 flex-shrink-0"
-                        title={isKa ? "პლანტაციის კულტურების არჩევა / შეცვლა" : "Choose / Change Plantation Crops"}
+                        onClick={() => {
+                            const nextExpanded = !isAllExpanded;
+                            setIsAllExpanded(nextExpanded);
+                            window.dispatchEvent(new CustomEvent(nextExpanded ? 'expand-all-assets' : 'collapse-all-assets'));
+                            toast.info(
+                                nextExpanded
+                                    ? (isKa ? 'ხე გაიშალა' : 'Tree Expanded')
+                                    : (isKa ? 'ხე ჩაიკეცა' : 'Tree Collapsed'),
+                                { icon: nextExpanded ? '📖' : '📂' }
+                            );
+                        }}
+                        className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl shadow-lg border border-white/5 active:scale-90 transition-all cursor-pointer"
+                        title={isAllExpanded ? (isKa ? 'ყველას ჩაკეცვა (დააჭირეთ გასაშლელად/ჩასაკეცად)' : 'Collapse All (click to toggle)') : (isKa ? 'ყველას გაშლა (დააჭირეთ გასაშლელად/ჩასაკეცად)' : 'Expand All (click to toggle)')}
                     >
-                        <LeafIcon className="w-2.5 h-2.5 text-emerald-400" />
-                        <span>{isKa ? 'არჩევა' : 'Choose'}</span>
+                        {isAllExpanded ? <ArrowsPointingInIcon size={17} /> : <ArrowsPointingOutIcon size={17} />}
+                    </button>
+                    <button
+                        onClick={() => {
+                            if (!isSearchOpen) {
+                                setIsSearchOpen(true);
+                                setTimeout(() => searchInputRef.current?.focus(), 40);
+                            } else if (searchQuery) {
+                                searchInputRef.current?.focus();
+                            } else {
+                                setIsSearchOpen(false);
+                            }
+                        }}
+                        className={`p-2 rounded-xl shadow-lg border active:scale-90 transition-all cursor-pointer ${
+                            isSearchOpen || searchQuery || assetFilterType !== 'all'
+                                ? 'bg-blue-600/30 text-blue-300 border-blue-400/40 hover:bg-blue-600/40'
+                                : 'bg-slate-800 hover:bg-slate-700 text-white border-white/5'
+                        }`}
+                        title={isKa ? 'ძებნა (ნერგები, სექტორები, ბაზოები)' : 'Search Assets (Plants, Sectors, Rows)'}
+                    >
+                        <SearchIcon size={17} />
+                    </button>
+                    <button 
+                        onClick={() => setIsAddMenuOpen(!isAddMenuOpen)}
+                        className="p-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl shadow-lg shadow-blue-900/20 active:scale-90 transition-all cursor-pointer"
+                        title={isKa ? "ფენის / საქაღალდის დამატება" : "Add Layer / Folder"}
+                    >
+                        <PlusIcon size={17} />
+                    </button>
+                    <button onClick={() => onSelectFeature(null)} className="md:hidden p-2 bg-white/10 rounded-xl text-white">
+                        <XIcon size={17} />
                     </button>
                 </div>
-                <div 
+            </div>
+
+            {/* Instant Search Bar for Seedlings, Sectors & Rows/Trenches */}
+            {isSearchOpen && (
+                <div className="mx-3 mb-2 space-y-1.5">
+                    <div className="relative flex items-center">
+                        <SearchIcon size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                        <input
+                            ref={searchInputRef}
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder={isKa ? 'ძებნა: ნერგი, სექტორი, ბაზო, №...' : 'Search plants, sectors, rows, #...'}
+                            className="w-full pl-8 pr-14 py-1.5 bg-white/5 hover:bg-white/10 focus:bg-white/10 border border-white/10 focus:border-blue-400/60 rounded-xl text-[11px] font-semibold text-white placeholder:text-slate-400 outline-none transition-all"
+                        />
+                        <div className="absolute right-1.5 flex items-center gap-1">
+                            {(searchQuery.trim().length > 0 || assetFilterType !== 'all') && (
+                                <span className="px-1.5 py-0.5 bg-blue-500/25 text-blue-200 rounded-md text-[9px] font-black">
+                                    {directMatchCount}
+                                </span>
+                            )}
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSearchQuery('');
+                                        searchInputRef.current?.focus();
+                                    }}
+                                    className="p-0.5 text-slate-400 hover:text-white rounded-md cursor-pointer"
+                                    title={isKa ? 'გასუფთავება' : 'Clear'}
+                                >
+                                    <XIcon size={12} />
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                        {([
+                            { id: 'all', label: isKa ? 'ყველა' : 'All' },
+                            { id: 'seedling', label: isKa ? 'ნერგი' : 'Plants' },
+                            { id: 'sector', label: isKa ? 'სექტორი' : 'Sectors' },
+                            { id: 'trench', label: isKa ? 'ბაზო' : 'Rows' }
+                        ] as const).map(tab => (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setAssetFilterType(tab.id)}
+                                className={`py-1 rounded-lg text-[9px] font-black uppercase tracking-tight transition-all cursor-pointer border ${
+                                    assetFilterType === tab.id
+                                        ? 'bg-blue-600 text-white border-blue-400/50 shadow-sm'
+                                        : 'bg-white/5 text-slate-400 border-white/5 hover:text-white hover:bg-white/10'
+                                }`}
+                            >
+                                {tab.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* Minimized Crops / Plantation Bar */}
+            <div className="mx-3 mb-1.5 px-2.5 py-1.5 bg-gradient-to-r from-emerald-950/75 via-[#102035]/80 to-[#0c1828] border border-emerald-500/25 rounded-xl transition-all shadow-sm flex items-center justify-between gap-1.5">
+                <div
                     onClick={() => onOpenCropModal?.('plantation')}
-                    className="flex items-center gap-1.5 text-[9px] font-bold text-emerald-300 bg-black/30 hover:bg-black/45 px-2.5 py-1.5 rounded-xl border border-emerald-500/15 cursor-pointer transition-colors group"
-                    title={isKa ? "დააჭირეთ კულტურების ასარჩევად ან სამართავად" : "Click to select or manage plantation crops"}
+                    className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer group"
+                    title={`${activeOrg?.name || (isKa ? 'აქტიური კომპანია' : 'Company')} — ${formatPlantationCrops(activeOrg?.plantationCrops || activeOrg?.crops, isKa)}`}
                 >
-                    <span className="truncate flex-1">
+                    <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="text-[10px] font-bold text-emerald-300 group-hover:text-emerald-200 truncate">
                         {formatPlantationCrops(activeOrg?.plantationCrops || activeOrg?.crops, isKa)}
                     </span>
-                    <PencilSquareIcon className="w-3 h-3 text-emerald-400 opacity-60 group-hover:opacity-100 flex-shrink-0" />
                 </div>
+                <button
+                    onClick={() => onOpenCropModal?.('plantation')}
+                    className="px-1.5 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-500/30 rounded-md text-[8px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer shrink-0 transition-all"
+                    title={isKa ? 'პლანტაციის კულტურების არჩევა / შეცვლა' : 'Choose / Change Plantation Crops'}
+                >
+                    <LeafIcon className="w-2.5 h-2.5 text-emerald-400" />
+                    <span>{isKa ? 'არჩევა' : 'Choose'}</span>
+                </button>
             </div>
 
-            {/* Company Registration Tools Section (Below Crop Management) */}
-            <div className="mx-4 mb-3 p-3 bg-gradient-to-r from-blue-950/70 via-[#102035]/80 to-[#0c1828] border border-blue-500/25 rounded-2xl transition-all shadow-md">
-                <div className="flex items-center justify-between gap-1 mb-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                        <div className="w-2 h-2 rounded-full bg-blue-400 animate-pulse flex-shrink-0" />
-                        <span className="text-[10px] font-black text-slate-200 uppercase tracking-tight truncate">
-                            {isKa ? 'კომპანიის რეგისტრაცია' : 'Company Registration'}
-                        </span>
-                    </div>
-                    <button 
-                        onClick={() => onOpenCompanyRegistration?.()}
-                        className="px-2 py-1 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-transform active:scale-95 flex-shrink-0"
-                        title={isKa ? "კომპანიის რეგისტრაცია / პროფილი" : "Register / Manage Enterprise"}
-                    >
-                        <BuildingStorefrontIcon className="w-2.5 h-2.5 text-blue-400" />
-                        <span>{isKa ? 'რეგისტრაცია' : 'Register'}</span>
-                    </button>
-                </div>
+            {/* Minimized Company Registration Bar */}
+            <div className="mx-3 mb-2 px-2.5 py-1.5 bg-gradient-to-r from-blue-950/75 via-[#102035]/80 to-[#0c1828] border border-blue-500/25 rounded-xl transition-all shadow-sm flex items-center justify-between gap-1.5">
                 {activeOrg ? (
-                    <div className="space-y-1.5">
-                        <div 
+                    <>
+                        <div
                             onClick={() => onOpenCompanyRegistration?.()}
-                            className="flex items-center justify-between gap-1.5 text-[9px] font-bold text-blue-200 bg-black/30 hover:bg-black/45 px-2.5 py-1.5 rounded-xl border border-blue-500/15 cursor-pointer transition-colors group"
-                            title={isKa ? "დააჭირეთ კომპანიის სამართავად ან ახლის დასარეგისტრირებლად" : "Click to manage or register companies"}
+                            className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer group"
+                            title={isKa ? 'კომპანიის რეგისტრაცია / მართვა' : 'Register / Manage Company'}
                         >
-                            <div className="flex items-center gap-1.5 min-w-0 flex-1 truncate">
-                                <span className="font-black text-white truncate">{activeOrg.name}</span>
-                                {activeOrg.type && (
-                                    <span className="px-1 py-0.2 bg-blue-500/20 text-blue-300 text-[7.5px] rounded border border-blue-500/30">
-                                        {activeOrg.type}
-                                    </span>
-                                )}
-                            </div>
-                            <span className="text-[8px] text-blue-400 font-normal shrink-0">
-                                {activeOrg.region || (activeOrg.areaHa ? `${activeOrg.areaHa} ha` : '')}
+                            <div className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />
+                            <span className="text-[10px] font-black text-white group-hover:text-blue-200 truncate">
+                                {activeOrg.name}
                             </span>
+                            {activeOrg.type && (
+                                <span className="px-1 py-0.2 bg-blue-500/20 text-blue-300 text-[7px] font-bold rounded border border-blue-500/30 shrink-0">
+                                    {activeOrg.type}
+                                </span>
+                            )}
                         </div>
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 shrink-0">
                             <button
                                 type="button"
                                 onClick={() => onOpenCompanyRegistration?.()}
-                                className="flex-1 px-2 py-1 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/30 text-blue-300 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer"
+                                className="px-1.5 py-0.5 bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/30 text-blue-300 rounded-md text-[8px] font-black uppercase tracking-wider flex items-center gap-0.5 transition-all cursor-pointer"
+                                title={isKa ? 'ახალი კომპანიის რეგისტრაცია' : 'Register New Enterprise'}
                             >
                                 <BuildingStorefrontIcon className="w-2.5 h-2.5 text-blue-400" />
-                                <span>{isKa ? '+ ახალი კომპანია' : '+ New Enterprise'}</span>
+                                <span>{isKa ? '+ ახალი' : '+ New'}</span>
                             </button>
                             {onStartMapRegistration && (
                                 <button
                                     type="button"
                                     onClick={() => onStartMapRegistration({ name: activeOrg.name })}
-                                    className="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer"
-                                    title={isKa ? "კომპანიის საზღვრის მოხაზვა რუკაზე" : "Draw Company Boundary on Map"}
+                                    className="p-1 bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/30 text-emerald-300 rounded-md transition-all cursor-pointer"
+                                    title={isKa ? 'კომპანიის საზღვრის მოხაზვა რუკაზე' : 'Draw Company Boundary on Map'}
                                 >
                                     <CompassIcon className="w-2.5 h-2.5 text-emerald-400" />
-                                    <span>{isKa ? 'საზღვარი' : 'Boundary'}</span>
                                 </button>
                             )}
                         </div>
-                    </div>
+                    </>
                 ) : (
                     <button
                         onClick={() => onOpenCompanyRegistration?.()}
-                        className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-[9px] font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 cursor-pointer"
+                        className="w-full flex items-center justify-center gap-1.5 py-0.5 px-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[9px] font-black uppercase tracking-wider transition-all active:scale-95 cursor-pointer"
                     >
                         <BuildingStorefrontIcon className="w-3 h-3" />
                         <span>{isKa ? '+ კომპანიის რეგისტრაცია' : '+ Register Company'}</span>
@@ -379,25 +535,47 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
                 )}
             </div>
 
-            <div className="flex-1 overflow-y-auto px-4 custom-scrollbar mb-4">
+            <div className="flex-1 overflow-y-auto px-3 custom-scrollbar mb-3">
                 <div className="space-y-1">
-                    {treeData.map(node => (
-                        <TreeNode 
-                            key={node.id} 
-                            item={node} 
-                            level={0} 
-                            selectedIds={selectedFeatureIds} 
-                            onSelect={onSelectFeature as any}
-                            onUpdateFeature={onUpdateFeature}
-                            onUpdateLayer={onUpdateLayer}
-                            onReparentFeature={onReparentFeature}
-                            activeLayerId={activeDrawingTool.activeLayerId}
-                            onSetActiveLayer={(id) => onSetActiveDrawingTool({ ...activeDrawingTool, activeLayerId: id })}
-                            onContextMenu={(e, item) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, item }); }}
-                            onSendToBack={onSendToBack}
-                            onBringToFront={onBringToFront}
-                        />
-                    ))}
+                    {filteredTreeData.length > 0 ? (
+                        filteredTreeData.map(node => (
+                            <TreeNode 
+                                key={node.id} 
+                                item={node} 
+                                level={0} 
+                                selectedIds={selectedFeatureIds} 
+                                onSelect={onSelectFeature as any}
+                                onUpdateFeature={onUpdateFeature}
+                                onUpdateLayer={onUpdateLayer}
+                                onReparentFeature={onReparentFeature}
+                                activeLayerId={activeDrawingTool.activeLayerId}
+                                onSetActiveLayer={(id) => onSetActiveDrawingTool({ ...activeDrawingTool, activeLayerId: id })}
+                                onContextMenu={(e, item) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, item }); }}
+                                onSendToBack={onSendToBack}
+                                onBringToFront={onBringToFront}
+                                forceExpand={Boolean(searchQuery.trim()) || assetFilterType !== 'all'}
+                                highlightQuery={searchQuery.trim()}
+                            />
+                        ))
+                    ) : (
+                        <div className="py-8 px-3 text-center text-slate-400">
+                            <p className="text-[11px] font-bold">
+                                {isKa ? 'შესაბამისი ობიექტი ვერ მოიძებნა' : 'No matching assets found'}
+                            </p>
+                            {(searchQuery || assetFilterType !== 'all') && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSearchQuery('');
+                                        setAssetFilterType('all');
+                                    }}
+                                    className="mt-2 px-3 py-1 bg-white/10 hover:bg-white/15 text-blue-300 rounded-lg text-[10px] font-bold cursor-pointer"
+                                >
+                                    {isKa ? 'ფილტრის გასუფთავება' : 'Clear filters'}
+                                </button>
+                            )}
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -632,13 +810,17 @@ const TreeNode: React.FC<{
     onSetActiveLayer: (id: string) => void;
     onSendToBack?: (id: string) => void;
     onBringToFront?: (id: string) => void;
-}> = ({ item, level, selectedIds, onSelect, onContextMenu, onUpdateFeature, onUpdateLayer, onReparentFeature, activeLayerId, onSetActiveLayer, onSendToBack, onBringToFront }) => {
+    forceExpand?: boolean;
+    highlightQuery?: string;
+}> = ({ item, level, selectedIds, onSelect, onContextMenu, onUpdateFeature, onUpdateLayer, onReparentFeature, activeLayerId, onSetActiveLayer, onSendToBack, onBringToFront, forceExpand, highlightQuery }) => {
     const { language } = useLanguage();
     const isKa = language === 'ka';
     const [isExpanded, setIsExpanded] = useState(() => {
         const stored = safeStorage.getItem(`expanded-node-${item.id}`);
         return stored === null ? true : stored === 'true';
     });
+
+    const effectiveExpanded = forceExpand ? true : isExpanded;
 
     useEffect(() => {
         safeStorage.setItem(`expanded-node-${item.id}`, isExpanded.toString());
@@ -779,11 +961,25 @@ const TreeNode: React.FC<{
                 <div className="flex items-center gap-1.5 flex-1 min-w-0">
                     {item.children.length > 0 ? (
                         <button onClick={(e) => { e.stopPropagation(); setIsExpanded(!isExpanded); }} className="transition-transform active:scale-75">
-                            {isExpanded ? <ChevronDownIcon size={12}/> : <ChevronRightIcon size={12}/>}
+                            {effectiveExpanded ? <ChevronDownIcon size={12}/> : <ChevronRightIcon size={12}/>}
                         </button>
                     ) : <div className="w-3" />}
                     <div className="flex-shrink-0">{getIcon()}</div>
-                    <span className={`text-[10px] font-black uppercase tracking-tight truncate flex-1 ${activeLayerId === item.id ? 'text-blue-400' : ''}`}>{item.name}</span>
+                    <span className={`text-[10px] font-black uppercase tracking-tight truncate flex-1 ${activeLayerId === item.id ? 'text-blue-400' : ''}`}>
+                        {highlightQuery && item.name.toLowerCase().includes(highlightQuery.toLowerCase()) ? (() => {
+                            const idx = item.name.toLowerCase().indexOf(highlightQuery.toLowerCase());
+                            const before = item.name.slice(0, idx);
+                            const match = item.name.slice(idx, idx + highlightQuery.length);
+                            const after = item.name.slice(idx + highlightQuery.length);
+                            return (
+                                <>
+                                    {before}
+                                    <mark className="bg-amber-400/90 text-slate-950 px-0.5 rounded">{match}</mark>
+                                    {after}
+                                </>
+                            );
+                        })() : item.name}
+                    </span>
                     {activeLayerId === item.id && (
                         <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
                     )}
@@ -796,7 +992,7 @@ const TreeNode: React.FC<{
                     {item.isVisible ? <EyeIcon size={14} /> : <EyeSlashIcon size={14} />}
                 </button>
             </div>
-            {isExpanded && item.children.map(child => (
+            {effectiveExpanded && item.children.map(child => (
                 <TreeNode 
                     key={child.id} 
                     item={child} 
@@ -811,6 +1007,8 @@ const TreeNode: React.FC<{
                     onSetActiveLayer={onSetActiveLayer}
                     onSendToBack={onSendToBack}
                     onBringToFront={onBringToFront}
+                    forceExpand={forceExpand}
+                    highlightQuery={highlightQuery}
                 />
             ))}
         </div>
@@ -1021,7 +1219,6 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
 
     // Map & GPS Tools Dropdown State (Collapsed option)
     const [isMapToolsMenuOpen, setIsMapToolsMenuOpen] = useState<boolean>(false);
-    const [isTopBadgesCollapsed, setIsTopBadgesCollapsed] = useState<boolean>(false);
     const mapToolsMenuRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
@@ -1268,100 +1465,55 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
         });
     };
 
-    // Surveillance Cameras & Hardware State
-    const [cameras, setCameras] = useState<PlantationCamera[]>(() => {
+    // Surveillance Cameras & Hardware State (REAL ONLY — never fabricate mock LAN cameras)
+    const isLegacyFakeCamera = (c: any): boolean => {
+        if (!c) return true;
+        const id = String(c.id || '');
+        const ip = String(c.ipAddress || '');
+        const name = String(c.name || '');
+        if (['cam-01', 'cam-02', 'cam-03', 'cam-04', 'sand-cam-01', 'sand-cam-02'].includes(id)) return true;
+        if (
+            ['192.168.1.121', '192.168.1.122', '192.168.1.123', '192.168.1.124'].includes(ip) &&
+            /Main Plantation Gate|North Blueberry Field Block A|Cold Storage & Packing Facility|Irrigation Pump House/i.test(name)
+        ) {
+            return true;
+        }
+        return false;
+    };
+
+    const loadRealPlantationCameras = (): PlantationCamera[] => {
         const saved = safeStorage.getItem('agrimap_plantation_cameras');
         if (saved) {
-            try { return JSON.parse(saved); } catch (e) {}
-        }
-        const baseLat = mapProps.center?.[0] || 41.9023;
-        const baseLng = mapProps.center?.[1] || 44.5;
-        return [
-            {
-                id: 'cam-01',
-                name: 'Main Plantation Gate & Weigh Scale',
-                channel: 1,
-                model: 'Hikvision DS-2CD2087G2-LU (4K ColorVu)',
-                ipAddress: '192.168.1.121',
-                rtspPort: 554,
-                locationName: 'Front Security Gate & Weighing Terminal',
-                lat: baseLat - 0.0018,
-                lng: baseLng - 0.0005,
-                mountHeightM: 6,
-                azimuthDeg: 45,
-                fovAngleDeg: 102,
-                rangeM: 65,
-                tiltAngleDeg: 4, // 4 degrees down-tilt as requested
-                isPtz: false,
-                isNightVision: true,
-                status: 'RECORDING'
-            },
-            {
-                id: 'cam-02',
-                name: 'North Blueberry Field Block A',
-                channel: 2,
-                model: 'Hikvision DS-2CD2386G2-ISU (AcuSense 4K)',
-                ipAddress: '192.168.1.122',
-                rtspPort: 554,
-                locationName: 'North Orchard Pole #4',
-                lat: baseLat + 0.0012,
-                lng: baseLng + 0.0008,
-                mountHeightM: 8,
-                azimuthDeg: 135,
-                fovAngleDeg: 89,
-                rangeM: 90,
-                tiltAngleDeg: 4,
-                isPtz: false,
-                isNightVision: true,
-                status: 'RECORDING'
-            },
-            {
-                id: 'cam-03',
-                name: 'Cold Storage & Packing Facility',
-                channel: 3,
-                model: 'Hikvision DarkFighter Ultra-LowLight',
-                ipAddress: '192.168.1.123',
-                rtspPort: 554,
-                locationName: 'Post-Harvest Logistics Shed',
-                lat: baseLat - 0.0010,
-                lng: baseLng + 0.0018,
-                mountHeightM: 5,
-                azimuthDeg: 270,
-                fovAngleDeg: 110,
-                rangeM: 45,
-                tiltAngleDeg: 4,
-                isPtz: false,
-                isNightVision: true,
-                status: 'RECORDING'
-            },
-            {
-                id: 'cam-04',
-                name: 'Irrigation Pump House & Deep Well',
-                channel: 4,
-                model: 'Hikvision DS-2DE4425IW-DE (25x PTZ)',
-                ipAddress: '192.168.1.124',
-                rtspPort: 554,
-                locationName: 'Central Fertigation Station',
-                lat: baseLat + 0.0002,
-                lng: baseLng - 0.0014,
-                mountHeightM: 10,
-                azimuthDeg: 180,
-                fovAngleDeg: 60,
-                rangeM: 160,
-                tiltAngleDeg: 4,
-                isPtz: true,
-                isNightVision: true,
-                status: 'ONLINE'
+            try {
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed)) {
+                    const realOnly = parsed.filter((c) => !isLegacyFakeCamera(c));
+                    if (realOnly.length !== parsed.length) {
+                        safeStorage.setItem('agrimap_plantation_cameras', JSON.stringify(realOnly));
+                    }
+                    return realOnly;
+                }
+            } catch {
+                // ignore parse errors
             }
-        ];
-    });
+        }
+        return [];
+    };
+
+    const [cameras, setCameras] = useState<PlantationCamera[]>(loadRealPlantationCameras);
+
+    useEffect(() => {
+        const syncCameras = () => setCameras(loadRealPlantationCameras());
+        window.addEventListener('agrimap:cameras_updated', syncCameras);
+        return () => window.removeEventListener('agrimap:cameras_updated', syncCameras);
+    }, []);
 
     // Selected camera or drone mission for floating properties panel
     const [selectedCameraForProperties, setSelectedCameraForProperties] = useState<PlantationCamera | null>(null);
     const [selectedDroneMissionForProperties, setSelectedDroneMissionForProperties] = useState<DroneFlightMission | null>(null);
 
-    // 3D Area and Terrain Slope Sculptor State
-    const [isTerrainSculptorOpen, setIsTerrainSculptorOpen] = useState(false);
+    // AI Plant Tissue Analysis Modal State (Map Tools)
+    const [isTissueAnalysisOpen, setIsTissueAnalysisOpen] = useState(false);
     const [customSlopes, setCustomSlopes] = useState<CustomTerrainSlope[]>(() => {
         try {
             const raw = safeStorage.getItem('agrimap_custom_terrain_slopes');
@@ -2938,77 +3090,6 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                     </button>
                 </div>
 
-                {/* Top Plantation Crops & Enterprise Registration Badges */}
-                <div className={`absolute top-4 z-[2120] pointer-events-auto transition-all duration-300 hidden sm:flex flex-col gap-2 ${
-                    isHubOpen ? 'left-4 sm:left-[380px]' : 'left-4 sm:left-6'
-                }`}>
-                    {isTopBadgesCollapsed ? (
-                        <button
-                            onClick={() => setIsTopBadgesCollapsed(false)}
-                            className="p-2 bg-slate-900/90 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl border border-slate-700/80 shadow-lg backdrop-blur-md transition-all cursor-pointer flex items-center gap-1.5 text-[10px] font-bold"
-                            title={isKa ? "პლანტაციისა და კომპანიის ბეიჯების გახსნა" : "Expand Plantation & Company Badges"}
-                        >
-                            <LeafIcon className="w-3.5 h-3.5 text-emerald-400" />
-                            <BuildingStorefrontIcon className="w-3.5 h-3.5 text-blue-400" />
-                            <ChevronDownIcon size={12} className="text-slate-400" />
-                        </button>
-                    ) : (
-                        <div className="flex flex-col gap-2 relative group/badges">
-                            {/* Plantation Crops Badge */}
-                            <div className="flex items-center gap-1">
-                                <button
-                                    onClick={() => {
-                                        setCropModalTab('plantation');
-                                        setIsCropModalOpen(true);
-                                    }}
-                                    className="flex items-center gap-2 px-3 py-2 bg-slate-900/90 hover:bg-slate-900 backdrop-blur-xl border border-emerald-500/30 text-white rounded-2xl shadow-xl hover:border-emerald-500/60 transition-all hover:scale-105 active:scale-95 cursor-pointer group"
-                                    title={isKa ? "პლანტაციის კულტურების არჩევა / შეცვლა" : "Choose / Change Plantation Crops"}
-                                >
-                                    <div className="w-5 h-5 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/30 group-hover:scale-110 transition-transform">
-                                        <LeafIcon className="w-3 h-3" />
-                                    </div>
-                                    <div className="flex flex-col items-start text-left">
-                                        <span className="text-[7.5px] font-black text-emerald-400 uppercase tracking-widest leading-none">
-                                            {isKa ? 'კულტურების მართვა' : 'Crops Management'}
-                                        </span>
-                                        <span className="text-[9.5px] font-black text-slate-100 uppercase tracking-tight truncate max-w-[200px] sm:max-w-[280px]">
-                                            {formatPlantationCrops(props.activeOrg?.plantationCrops || props.activeOrg?.crops, isKa)}
-                                        </span>
-                                    </div>
-                                    <PencilSquareIcon className="w-3 h-3 text-emerald-400 opacity-60 group-hover:opacity-100 ml-0.5" />
-                                </button>
-                                <button
-                                    onClick={() => setIsTopBadgesCollapsed(true)}
-                                    className="p-1 rounded-lg text-slate-500 hover:text-white hover:bg-slate-800 transition-colors opacity-0 group-hover/badges:opacity-100 cursor-pointer"
-                                    title={isKa ? "ჩაკეცვა" : "Collapse"}
-                                >
-                                    <ChevronUpIcon size={12} />
-                                </button>
-                            </div>
-
-                            {/* Company Registration Badge */}
-                            <button
-                                onClick={() => setIsCreateOrgModalOpen(true)}
-                                className="flex items-center gap-2 px-3 py-2 bg-slate-900/90 hover:bg-slate-900 backdrop-blur-xl border border-blue-500/30 text-white rounded-2xl shadow-xl hover:border-blue-500/60 transition-all hover:scale-105 active:scale-95 cursor-pointer group"
-                                title={isKa ? "კომპანიის რეგისტრაცია / პროფილი" : "Company Registration / Profile"}
-                            >
-                                <div className="w-5 h-5 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center border border-blue-500/30 group-hover:scale-110 transition-transform">
-                                    <BuildingStorefrontIcon className="w-3 h-3" />
-                                </div>
-                                <div className="flex flex-col items-start text-left">
-                                    <span className="text-[7.5px] font-black text-blue-400 uppercase tracking-widest leading-none">
-                                        {isKa ? 'კომპანიის რეგისტრაცია' : 'Company Registration'}
-                                    </span>
-                                    <span className="text-[9.5px] font-black text-slate-100 uppercase tracking-tight truncate max-w-[200px] sm:max-w-[280px]">
-                                        {props.activeOrg?.name || (isKa ? '+ კომპანიის რეგისტრაცია' : '+ Register Company')}
-                                    </span>
-                                </div>
-                                <PlusIcon size={12} className="text-blue-400 opacity-60 group-hover:opacity-100 ml-0.5" />
-                            </button>
-                        </div>
-                    )}
-                </div>
-
                 {/* Top-Right Unified Tools & Layers Visibility Control Dropdown */}
                 <div className={`absolute top-4 z-[2150] pointer-events-auto transition-all duration-300 ${
                     isInfoOpen ? 'right-4 sm:right-[380px]' : 'right-4 sm:right-6'
@@ -3674,24 +3755,26 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
 
                                 <div className="w-full h-[1px] bg-slate-800/80 my-0.5" />
 
-                                {/* Camera Adding Tool on Map */}
+                                {/* AI Plant Tissue Analysis (Multi-Camera Leaf Diagnostics & Yield Prediction) */}
                                 <button
                                     onClick={() => {
-                                        openVisionExternal();
+                                        setIsTissueAnalysisOpen(true);
                                         setIsMapToolsMenuOpen(false);
                                     }}
-                                    className="flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs font-bold hover:bg-slate-800/80 text-slate-200 transition-all text-left group cursor-pointer border border-blue-500/20 bg-blue-950/20"
+                                    className="flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs font-bold hover:bg-slate-800/80 text-slate-200 transition-all text-left group cursor-pointer border border-emerald-500/25 bg-emerald-950/25"
                                 >
                                     <div className="flex items-center gap-2">
-                                        <Camera size={15} className="text-blue-400 group-hover:scale-110 transition-transform shrink-0" />
+                                        <Leaf size={15} className="text-emerald-400 group-hover:scale-110 transition-transform shrink-0" />
                                         <div className="flex flex-col min-w-0">
-                                            <span className="leading-tight text-[11px] font-bold text-slate-100">{isKa ? 'კამერის დაგეგმვა & ხედვა' : 'Vision & Camera Planner'}</span>
-                                            <span className="text-[9px] text-blue-400 font-semibold truncate max-w-[140px]">
-                                                {cameras.length} {isKa ? 'აქტიური კამერა' : 'Active Cameras'}
+                                            <span className="leading-tight text-[11px] font-bold text-slate-100">
+                                                {isKa ? 'AI ქსოვილის და ფოთლის ანალიზი' : 'AI Tissue Analysis'}
+                                            </span>
+                                            <span className="text-[9px] text-emerald-400 font-semibold truncate max-w-[155px]">
+                                                {isKa ? 'კამერები · პროგნოზი · 0 KB ფოტო' : 'Multi-Cam · Yield · Auto-Purge'}
                                             </span>
                                         </div>
                                     </div>
-                                    <PlusIcon size={13} className="text-blue-400 opacity-60 group-hover:opacity-100 shrink-0" />
+                                    <span className="text-[8px] font-mono px-1.5 py-0.5 bg-emerald-950/80 text-emerald-300 border border-emerald-700/50 rounded-md">TISSUE</span>
                                 </button>
 
                                 {/* All Cameras Wide Window Matrix Link */}
@@ -3706,7 +3789,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                                         <LayoutGrid size={15} className="text-emerald-400 group-hover:scale-110 transition-transform" />
                                         <span>{isKa ? 'ყველა კამერა (მატრიცა)' : 'All Cameras (Wide View)'}</span>
                                     </div>
-                                    <span className="text-[8px] font-mono px-1.5 py-0.5 bg-emerald-950/80 text-emerald-300 border border-emerald-700/50 rounded-md">NVR</span>
+                                    <span className="text-[8px] font-mono px-1.5 py-0.5 bg-emerald-950/80 text-emerald-300 border border-emerald-700/50 rounded-md">LIVE</span>
                                 </button>
 
                                 {/* Clear All Cameras from Map Button */}
@@ -3730,46 +3813,6 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                                         <span className="text-[9px] font-mono px-1.5 py-0.5 bg-red-950 text-red-400 border border-red-800/60 rounded-md">{cameras.length}</span>
                                     </button>
                                 )}
-
-                                {/* Local Network Scanner & Online NVR / DVR Hub */}
-                                <button
-                                    onClick={() => {
-                                        openVisionExternal();
-                                        setIsMapToolsMenuOpen(false);
-                                    }}
-                                    className="flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs font-bold hover:bg-slate-800/80 text-slate-200 transition-all text-left group cursor-pointer border border-cyan-500/20 bg-cyan-950/20"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <Server size={15} className="text-cyan-400 group-hover:scale-110 transition-transform" />
-                                        <div className="flex flex-col min-w-0">
-                                            <span className="leading-tight text-[11px] font-bold text-slate-100">{isKa ? 'ქსელის სკანერი & NVR / DVR' : 'Network Scanner & NVR / DVR'}</span>
-                                            <span className="text-[9px] text-cyan-400 font-semibold truncate max-w-[140px]">
-                                                {isKa ? 'სკანირება, იმპორტი & LIVE' : 'Scan, Import & Live View'}
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <span className="text-[8px] font-mono px-1.5 py-0.5 bg-cyan-950/80 text-cyan-300 border border-cyan-700/50 rounded-md">SCAN</span>
-                                </button>
-
-                                {/* 3D Area & Slope Sculptor (Falloff Engine) */}
-                                <button
-                                    onClick={() => {
-                                        setIsTerrainSculptorOpen(true);
-                                        setIsMapToolsMenuOpen(false);
-                                    }}
-                                    className="flex items-center justify-between w-full px-3 py-2 rounded-xl text-xs font-bold hover:bg-slate-800/80 text-slate-200 transition-all text-left group cursor-pointer border border-emerald-500/20 bg-emerald-950/20"
-                                >
-                                    <div className="flex items-center gap-2">
-                                        <Mountain size={15} className="text-emerald-400 group-hover:scale-110 transition-transform" />
-                                        <div className="flex flex-col min-w-0">
-                                            <span className="leading-tight text-[11px] font-bold text-slate-100">{isKa ? '3D რელიეფი & ფერდობის მოდელირება' : '3D Terrain & Slope Sculptor'}</span>
-                                            <span className="text-[9px] text-emerald-400 font-semibold truncate max-w-[140px]">
-                                                {isKa ? 'სიმაღლე (H), რადიუსი (R) & Falloff' : 'Height (H), Radius (R) & Falloff'}
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <span className="text-[8px] font-mono px-1.5 py-0.5 bg-emerald-950/80 text-emerald-300 border border-emerald-700/50 rounded-md">3D DEM</span>
-                                </button>
 
                                 {/* AI Spatial Analyzer */}
                                 <button
@@ -4299,24 +4342,34 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                 isOpen={isCreateOrgModalOpen}
                 onClose={() => setIsCreateOrgModalOpen(false)}
                 user={props.currentUser || (props.mapProps as any)?.currentUser}
+                organizations={props.organizations}
                 onAddOrg={props.onAddOrg}
+                onDeleteOrganization={props.onDeleteOrganization}
+                onToggleCancelOrg={props.onToggleCancelOrg}
                 onSwitchOrg={props.onSwitchOrg}
                 onUpdateUser={props.onUpdateUser}
                 onStartMapRegistration={props.onStartMapRegistration}
             />
 
-            {/* 3D Terrain & Slope Sculptor Modal (Falloff Engine) */}
-            {isTerrainSculptorOpen && (
-                <TerrainSlopeSculptorModal
-                    isOpen={isTerrainSculptorOpen}
-                    onClose={() => setIsTerrainSculptorOpen(false)}
-                    mapCenter={mapProps.center || [41.9023, 44.5]}
-                    plantationFeatures={allFeatures}
-                    activeDroneMission={droneMission}
-                    onUpdateDroneMission={handleUpdateDroneMission}
+            {/* AI Plant Tissue Analysis Modal (Multi-Camera Daily Leaf Diagnostics & Yield Forecast) */}
+            {isTissueAnalysisOpen && (
+                <AiPlantTissueAnalysisPanel
+                    orgId={props.activeOrg?.id || (allFeatures[0] as any)?.organizationId || 'personal'}
+                    currentUser={props.currentUser || null}
                     cameras={cameras}
-                    onSlopeUpdated={(newSlopes) => setCustomSlopes(newSlopes)}
-                    isKa={isKa}
+                    installedDevices={props.installedDevices || []}
+                    plantationFeatures={allFeatures}
+                    soilAnalysisResult={props.soilAnalysisResult}
+                    nutritionPlans={props.nutritionPlans || []}
+                    planExecutions={props.planExecutions || []}
+                    workAssignments={props.workAssignments || []}
+                    dailyLogs={props.dailyLogs || []}
+                    harvestEvents={props.harvestEvents || []}
+                    harvestEntries={props.harvestEntries || []}
+                    defaultSectorId={selectedFeatureIds[0]}
+                    variant="modal"
+                    theme="light"
+                    onClose={() => setIsTissueAnalysisOpen(false)}
                 />
             )}
 

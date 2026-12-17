@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { toast } from 'sonner';
 import type { User, Organization, Membership, UserGoal, UserRole, AppMode, WorkExperience, Review, Employee, OrganizationType, AgricultureType, ForumPost } from '../types';
-import { UserCircleIcon, PlusCircleIcon, BuildingStorefrontIcon, ShoppingBagIcon, HomeIcon, BriefcaseIcon, TrashIcon, UserGroupIcon, StarIcon, PlusIcon, XIcon, ChevronLeftIcon, ShieldCheckIcon, PencilIcon, BeakerIcon, BanknotesIcon, RectangleGroupIcon, ChevronRightIcon, CheckIcon, SearchIcon, UsersIcon, MapPinIcon, MapIcon, SaveIcon } from './Icons';
+import { UserCircleIcon, PlusCircleIcon, BuildingStorefrontIcon, ShoppingBagIcon, HomeIcon, BriefcaseIcon, TrashIcon, UserGroupIcon, StarIcon, PlusIcon, XIcon, ChevronLeftIcon, ShieldCheckIcon, PencilIcon, BeakerIcon, BanknotesIcon, RectangleGroupIcon, ChevronRightIcon, CheckIcon, SearchIcon, UsersIcon, MapPinIcon, MapIcon, SaveIcon, PauseIcon, PlayIcon } from './Icons';
 import MapComponent from './MapComponent';
 import { auth, bulkUpdateSyncStatus, db, doc, setDoc } from '../firebase';
 import { USE_FIREBASE } from '../config';
@@ -20,7 +20,7 @@ interface ProfileViewProps {
     organizations: Organization[];
     discoverableOrganizations?: Organization[];
     memberships?: Membership[];
-    onAddOrg?: (org: Organization, mem: Membership) => void;
+    onAddOrg?: (org: Organization, mem: Membership, selectedCrops?: any[]) => void;
     onSetAppMode?: (mode: AppMode) => void;
     onOpenHomepage?: () => void;
     allEmployees?: Employee[];
@@ -37,6 +37,8 @@ interface ProfileViewProps {
     plantationFeatures?: any[];
     layers?: any[];
     onUpdateOrg?: (org: Organization) => void;
+    onDeleteOrganization?: (id: string, name: string, skipConfirm?: boolean) => Promise<void> | void;
+    onToggleCancelOrg?: (orgId: string, isCancelled: boolean) => void;
     onDeleteAccount?: () => void;
     isSystemAdmin?: boolean;
     isManualOffline?: boolean;
@@ -47,6 +49,7 @@ interface ProfileViewProps {
 }
 
 import SubscriptionModal from './SubscriptionModal';
+import CreateOrganizationModal from './CreateOrganizationModal';
 
 const transliterateGeoToEng = (str: string): string => {
   const geoToEngMap: { [key: string]: string } = {
@@ -73,7 +76,7 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
         onAddOrg, onSetAppMode, onOpenHomepage, allEmployees = [], reviews = [], 
         onOpenOrganizationModal, currentOrganizationContext, onSetOrganizationContext,
         onExportBackup, onSetMapCenter, onSetMapZoom, onSelectFeature,
-        plantationFeatures = [], layers = [], onUpdateOrg, onDeleteAccount, isSystemAdmin,
+        plantationFeatures = [], layers = [], onUpdateOrg, onDeleteOrganization, onToggleCancelOrg, onDeleteAccount, isSystemAdmin,
         isManualOffline, onToggleOffline, onPushToFirestore,
         autoOpenIdentity, onClearAutoOpenIdentity
     } = props;
@@ -105,7 +108,9 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
     const [editOrgData, setEditOrgData] = useState<Partial<Organization>>({});
     const [isIdentityExpanded, setIsIdentityExpanded] = useState(false);
     const [isItemListModalOpen, setIsItemListModalOpen] = useState(false);
+    const [confirmDeleteOrgId, setConfirmDeleteOrgId] = useState<string | null>(null);
     const { t, language } = useLanguage();
+    const isKa = language === 'ka';
     
     const [isSyncingLocal, setIsSyncingLocal] = useState(false);
 
@@ -702,29 +707,115 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
                                                 {displayedMems.map(m => {
                                                     const org = organizations.find(o => o.id === m.organizationId);
                                                     if (!org) return null;
+                                                    const canManageOrg = m.role === 'Founder' || org.createdBy === user.id || isSystemAdmin;
+                                                    const isCancelled =
+                                                        org.status === 'cancelled' ||
+                                                        org.status === 'paused' ||
+                                                        org.status === 'inactive' ||
+                                                        Boolean((org as any).isPaused);
+                                                    const isConfirmingDelete = confirmDeleteOrgId === org.id;
+
                                                     return (
-                                                        <div key={m.id} className="p-4 bg-white border border-slate-100 rounded-2xl flex justify-between items-center shadow-sm hover:border-indigo-100 transition-all">
-                                                            <div className="flex-1">
-                                                                <p className="text-xs font-black text-slate-800 uppercase">{org.name}</p>
-                                                                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{org.type} • {org.agricultureType}</p>
-                                                            </div>
-                                                            <div className="flex items-center gap-3">
-                                                                {m.role === 'Founder' && (
-                                                                    <button 
-                                                                        onClick={() => {
-                                                                            setEditingOrg(org);
-                                                                            setEditOrgData(org);
-                                                                            setIsEditOrgModalOpen(true);
-                                                                        }}
-                                                                        className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all"
-                                                                    >
-                                                                        <PencilIcon size={14} />
-                                                                    </button>
-                                                                )}
-                                                                <div className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${m.role === 'Founder' ? 'bg-orange-100 text-orange-600' : 'bg-indigo-100 text-indigo-600'}`}>
-                                                                    {m.role === 'Founder' ? '👑 Founder' : m.role}
+                                                        <div key={m.id} className={`p-4 bg-white border rounded-2xl shadow-sm transition-all space-y-2.5 ${isCancelled ? 'border-amber-200 bg-amber-50/25' : 'border-slate-100 hover:border-indigo-100'}`}>
+                                                            <div className="flex justify-between items-center gap-3">
+                                                                <div className="flex-1 min-w-0">
+                                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                                        <p className="text-xs font-black text-slate-800 uppercase truncate">{org.name}</p>
+                                                                        {isCancelled && (
+                                                                            <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-300">
+                                                                                {isKa ? 'გაუქმებულია' : 'Cancelled'}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{org.type} • {org.agricultureType}</p>
+                                                                </div>
+                                                                <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                                                    {canManageOrg && (
+                                                                        <>
+                                                                            <button 
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    setEditingOrg(org);
+                                                                                    setEditOrgData(org);
+                                                                                    setIsEditOrgModalOpen(true);
+                                                                                }}
+                                                                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all cursor-pointer"
+                                                                                title={isKa ? 'რედაქტირება' : 'Edit'}
+                                                                            >
+                                                                                <PencilIcon size={14} />
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    if (onToggleCancelOrg) {
+                                                                                        onToggleCancelOrg(org.id, !isCancelled);
+                                                                                    } else if (onUpdateOrg) {
+                                                                                        onUpdateOrg({
+                                                                                            ...org,
+                                                                                            status: (!isCancelled ? 'cancelled' : 'active') as any,
+                                                                                            isPaused: !isCancelled
+                                                                                        });
+                                                                                    } else {
+                                                                                        window.dispatchEvent(new CustomEvent('agrimap_toggle_cancel_org', { detail: { orgId: org.id, isCancelled: !isCancelled } }));
+                                                                                    }
+                                                                                }}
+                                                                                className={`px-2 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border transition-all flex items-center gap-1 cursor-pointer ${
+                                                                                    isCancelled
+                                                                                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                                                                                        : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                                                                                }`}
+                                                                                title={isCancelled ? (isKa ? 'კომპანიის აღდგენა' : 'Restore Company') : (isKa ? 'კომპანიის გაუქმება' : 'Cancel Company')}
+                                                                            >
+                                                                                {isCancelled ? <PlayIcon className="w-2.5 h-2.5" /> : <PauseIcon className="w-2.5 h-2.5" />}
+                                                                                <span>{isCancelled ? (isKa ? 'აღდგენა' : 'Restore') : (isKa ? 'გაუქმება' : 'Cancel')}</span>
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => setConfirmDeleteOrgId(isConfirmingDelete ? null : org.id)}
+                                                                                className="px-2 py-1 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all flex items-center gap-1 cursor-pointer"
+                                                                                title={isKa ? 'კომპანიის წაშლა' : 'Delete Company'}
+                                                                            >
+                                                                                <TrashIcon className="w-2.5 h-2.5" />
+                                                                                <span>{isKa ? 'წაშლა' : 'Delete'}</span>
+                                                                            </button>
+                                                                        </>
+                                                                    )}
+                                                                    <div className={`px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${m.role === 'Founder' ? 'bg-orange-100 text-orange-600' : 'bg-indigo-100 text-indigo-600'}`}>
+                                                                        {m.role === 'Founder' ? '👑 Founder' : m.role}
+                                                                    </div>
                                                                 </div>
                                                             </div>
+
+                                                            {isConfirmingDelete && (
+                                                                <div className="pt-2 border-t border-red-100 flex flex-wrap items-center justify-between gap-2 bg-red-50/70 px-3 py-2 rounded-xl">
+                                                                    <span className="text-[10px] font-bold text-red-800">
+                                                                        {isKa ? `ნამდვილად წავშალოთ "${org.name}"?` : `Permanently delete "${org.name}"?`}
+                                                                    </span>
+                                                                    <div className="flex items-center gap-1.5">
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => setConfirmDeleteOrgId(null)}
+                                                                            className="px-2.5 py-1 bg-white border border-slate-200 text-slate-600 rounded-lg text-[10px] font-bold hover:bg-slate-50 cursor-pointer"
+                                                                        >
+                                                                            {isKa ? 'არა' : 'No'}
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={async () => {
+                                                                                if (onDeleteOrganization) {
+                                                                                    await onDeleteOrganization(org.id, org.name, true);
+                                                                                } else {
+                                                                                    window.dispatchEvent(new CustomEvent('agrimap_delete_org', { detail: { id: org.id, name: org.name } }));
+                                                                                }
+                                                                                setConfirmDeleteOrgId(null);
+                                                                            }}
+                                                                            className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                                                                        >
+                                                                            {isKa ? 'დიახ, წაშლა' : 'Yes, Delete'}
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            )}
                                                         </div>
                                                     );
                                                 })}
@@ -1812,241 +1903,50 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
                 </div>
             )}
 
-            {isRegistrationOpen && (
-                <div className="fixed inset-0 bg-black/80 z-[6000] flex items-center justify-center p-4 backdrop-blur-md">
-                    <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-2xl overflow-hidden animate-slide-up flex flex-col max-h-[90vh]">
-                        <div className="p-8 border-b border-slate-100 flex justify-between items-center">
-                            <h2 className="text-xl font-black text-slate-800 uppercase tracking-tight">{t('profile.step1_identity_role')}</h2>
-                            <button onClick={() => setIsRegistrationOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
-                                <XIcon className="h-6 w-6 text-slate-400" />
-                            </button>
-                        </div>
-                        
-                        <div className="p-8 space-y-8 overflow-y-auto">
-                            <div className="space-y-6">
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                    <div>
-                                        <label className="label block mb-2">{t('profile.legal_company_name')}</label>
-                                        <input 
-                                            placeholder={t('profile.legal_name_placeholder')} 
-                                            className="reg-input" 
-                                            value={regData.name} 
-                                            onChange={e => setRegData({...regData, name: e.target.value})} 
-                                            autoFocus
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="label block mb-2">{t('profile.tax_id_number')}</label>
-                                        <input 
-                                            placeholder={t('profile.tax_id_placeholder')} 
-                                            className="reg-input" 
-                                            value={regData.taxNumber} 
-                                            onChange={e => setRegData({...regData, taxNumber: e.target.value})} 
-                                        />
-                                    </div>
-                                </div>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                    <div>
-                                        <label className="label block mb-2">{t('profile.legal_structure')}</label>
-                                        <select 
-                                            className="reg-input bg-white" 
-                                            value={regData.type} 
-                                            onChange={e => setRegData({...regData, type: e.target.value as OrganizationType})}
-                                        >
-                                            <option value="LTD">{t('structure.LTD')}</option>
-                                            <option value="Cooperative">{t('structure.Cooperative')}</option>
-                                            <option value="Individual Entrepreneur">{t('structure.Individual_Entrepreneur')}</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="label block mb-2">{t('profile.primary_culture')}</label>
-                                        <select 
-                                            className="reg-input bg-white" 
-                                            value={regData.agricultureType} 
-                                            onChange={e => setRegData({...regData, agricultureType: e.target.value as AgricultureType})}
-                                        >
-                                            <option value="General">{t('culture.General')}</option>
-                                            <option value="Vineyard">{t('culture.Vineyard')}</option>
-                                            <option value="Orchard">{t('culture.Orchard')}</option>
-                                            <option value="Greenhouse">{t('culture.Greenhouse')}</option>
-                                            <option value="Livestock">{t('culture.Livestock')}</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="label block mb-2">{t('profile.region')}</label>
-                                        <input 
-                                            type="text"
-                                            className="reg-input" 
-                                            placeholder={t('profile.region_placeholder')}
-                                            value={regData.region} 
-                                            onChange={e => setRegData({...regData, region: e.target.value})} 
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="label block mb-2">{t('profile.area_ha')}</label>
-                                        <input 
-                                            type="number"
-                                            className="reg-input" 
-                                            placeholder={t('profile.area_placeholder')}
-                                            value={regData.areaHa} 
-                                            onChange={e => setRegData({...regData, areaHa: parseFloat(e.target.value) || 0})} 
-                                        />
-                                    </div>
-                                </div>
-                                
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                    <div>
-                                        <label className="label block mb-2">{t('profile.establishment_date')}</label>
-                                        <input 
-                                            type="date"
-                                            className="reg-input" 
-                                            value={regData.establishmentDate} 
-                                            onChange={e => setRegData({...regData, establishmentDate: e.target.value})} 
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="space-y-3">
-                                    <label className="label block mb-2">{t('profile.select_crops_varieties')}</label>
-                                    <div className="flex flex-wrap gap-2">
-                                        {COMMON_CROPS.map(cropName => {
-                                            const isSelected = regData.selectedCrops.some(c => c.name === cropName);
-                                            return (
-                                                <button
-                                                    key={cropName}
-                                                    type="button"
-                                                    onClick={() => {
-                                                        const newCrops = isSelected 
-                                                            ? regData.selectedCrops.filter(c => c.name !== cropName)
-                                                            : [...regData.selectedCrops, {name: cropName, varieties: []}];
-                                                        setRegData({...regData, selectedCrops: newCrops});
-                                                    }}
-                                                    className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-tight transition-all border ${isSelected ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg' : 'bg-white border-slate-200 text-slate-400 hover:border-slate-300'}`}
-                                                >
-                                                    {t(`crop.${cropName}` as any)}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-
-                                    {regData.selectedCrops.length > 0 && (
-                                        <div className="mt-4 space-y-4">
-                                            {regData.selectedCrops.map(crop => (
-                                                <div key={crop.name} className="p-4 bg-indigo-50/50 rounded-2xl border border-indigo-100">
-                                                    <div className="flex items-center justify-between mb-2">
-                                                        <h4 className="text-xs font-black text-indigo-900 uppercase tracking-tight">{t(`crop.${crop.name}` as any)} {t('profile.varieties_suffix')}</h4>
-                                                    </div>
-                                                    <div className="flex flex-wrap gap-2 mb-3">
-                                                        {crop.varieties.map((v, i) => (
-                                                            <div key={i} className="px-3 py-1 bg-white border border-indigo-200 text-indigo-700 rounded-lg text-xs font-bold flex items-center gap-1">
-                                                                {v}
-                                                                <button type="button" onClick={() => {
-                                                                    setRegData({
-                                                                        ...regData, 
-                                                                        selectedCrops: regData.selectedCrops.map(c => c.name === crop.name ? {...c, varieties: c.varieties.filter((_, idx) => idx !== i)} : c)
-                                                                    });
-                                                                }} className="hover:text-red-500 ml-1">&times;</button>
-                                                            </div>
-                                                        ))}
-                                                        {crop.varieties.length === 0 && <span className="text-xs text-indigo-400">{t('profile.no_varieties_added')}</span>}
-                                                    </div>
-                                                    <div className="flex gap-2">
-                                                        <input 
-                                                            type="text" 
-                                                            placeholder={t('profile.add_variety_placeholder')} 
-                                                            className="flex-1 px-3 py-1.5 text-xs border border-indigo-200 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500"
-                                                            onKeyDown={(e) => {
-                                                                if (e.key === 'Enter') {
-                                                                    e.preventDefault();
-                                                                    const val = e.currentTarget.value.trim();
-                                                                    if (val && !crop.varieties.includes(val)) {
-                                                                        setRegData({
-                                                                            ...regData, 
-                                                                            selectedCrops: regData.selectedCrops.map(c => c.name === crop.name ? {...c, varieties: [...c.varieties, val]} : c)
-                                                                        });
-                                                                        e.currentTarget.value = '';
-                                                                    }
-                                                                }
-                                                            }}
-                                                        />
-                                                        <button 
-                                                            type="button"
-                                                            className="px-3 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700"
-                                                            onClick={(e) => {
-                                                                e.preventDefault();
-                                                                const input = e.currentTarget.previousElementSibling as HTMLInputElement;
-                                                                const val = input.value.trim();
-                                                                if (val && !crop.varieties.includes(val)) {
-                                                                    setRegData({
-                                                                        ...regData, 
-                                                                        selectedCrops: regData.selectedCrops.map(c => c.name === crop.name ? {...c, varieties: [...c.varieties, val]} : c)
-                                                                    });
-                                                                    input.value = '';
-                                                                }
-                                                            }}
-                                                        >
-                                                            {t('profile.add_btn')}
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                            
-                            <div className="space-y-4">
-                                <span className="label block border-b border-slate-100 pb-2">{t('profile.your_role_in_company')}</span>
-                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                                    {companyCreatorRoles.map(item => (
-                                        <button 
-                                            key={item.role}
-                                            onClick={() => setRegData({...regData, role: item.role})}
-                                            className={`p-4 rounded-2xl border-2 text-left transition-all relative group ${regData.role === item.role ? 'bg-indigo-50 border-indigo-600 shadow-lg ring-4 ring-indigo-50/50' : 'bg-white border-slate-100 text-slate-400 hover:border-indigo-200'}`}
-                                        >
-                                            {regData.role === item.role && (
-                                                <div className="absolute top-2 right-2 text-indigo-600">
-                                                    <div className="bg-indigo-600 text-white rounded-full p-0.5"><CheckIcon size={10} strokeWidth={4} /></div>
-                                                </div>
-                                            )}
-                                            <div className={`mb-3 ${regData.role === item.role ? 'text-indigo-600' : 'text-slate-300 group-hover:text-indigo-400'}`}>{item.icon}</div>
-                                            <p className={`text-[10px] font-black uppercase tracking-tight leading-none ${regData.role === item.role ? 'text-indigo-900' : 'text-slate-500'}`}>{t(`role.${item.role}` as any)}</p>
-                                            <p className="text-[8px] font-bold text-slate-400 mt-1 leading-tight">{t(`role.desc.${item.role}` as any)}</p>
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div className="pt-6 border-t border-slate-100 flex items-center justify-between">
-                                <label className="flex items-center gap-4 cursor-pointer group">
-                                    <div onClick={() => setRegData({...regData, isDiscoverable: !regData.isDiscoverable})} className={`w-12 h-7 rounded-full p-1 transition-all duration-300 ${regData.isDiscoverable ? 'bg-slate-800' : 'bg-slate-200'}`}>
-                                        <div className={`bg-white w-5 h-5 rounded-full shadow-md transition-transform duration-300 ${regData.isDiscoverable ? 'translate-x-5' : 'translate-x-0'}`} />
-                                    </div>
-                                    <div>
-                                        <span className="label block text-slate-500 group-hover:text-slate-700 transition-colors">{t('profile.public_discoverability')}</span>
-                                        <p className="text-[9px] font-bold text-slate-400 italic max-w-[250px] mt-0.5">{t('profile.public_discoverability_desc')}</p>
-                                    </div>
-                                </label>
-                            </div>
-                        </div>
-                        
-                        <div className="p-8 bg-white border-t border-slate-100 flex flex-col md:flex-row gap-4 justify-end">
-                            <button 
-                                onClick={() => props.onStartMapRegistration?.(regData)}
-                                className="px-8 py-4 bg-white border-2 border-indigo-600 text-indigo-600 rounded-xl font-black text-xs uppercase tracking-widest hover:bg-indigo-50 transition-all flex items-center justify-center gap-3"
-                            >
-                                <MapIcon size={16} strokeWidth={3} /> {t('profile.draw_on_map')}
-                            </button>
-                            <button 
-                                onClick={handleNextStep} 
-                                className="px-12 py-4 bg-indigo-600 text-white rounded-xl font-black text-xs uppercase tracking-widest shadow-xl shadow-indigo-200 hover:bg-indigo-700 hover:shadow-2xl hover:-translate-y-0.5 transition-all flex items-center justify-center gap-3"
-                            >
-                                {t('profile.next_step')} <ChevronRightIcon size={16} strokeWidth={3} />
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            <CreateOrganizationModal
+                isOpen={isRegistrationOpen}
+                onClose={() => setIsRegistrationOpen(false)}
+                user={user}
+                organizations={organizations}
+                memberships={memberships}
+                onAddOrg={(newOrg, newMem, selectedCrops) => {
+                    if (onAddOrg) onAddOrg(newOrg, newMem, selectedCrops);
+                    const newExperience: WorkExperience = {
+                        id: `exp-${Date.now()}`,
+                        title: newMem.role || 'Founder',
+                        company: newOrg.name,
+                        startDate: new Date().toISOString(),
+                        endDate: '',
+                        isCompanyRole: true,
+                        organizationId: newOrg.id,
+                        isDiscoverable: newOrg.isDiscoverable ?? true,
+                        isPublic: true
+                    };
+                    const updatedCV = {
+                        ...user.cv,
+                        experience: [newExperience, ...(user.cv?.experience || [])]
+                    };
+                    if (onUpdateUser) {
+                        onUpdateUser({
+                            ...user,
+                            cv: updatedCV,
+                            primaryGoal: 'MANAGE_COMPANY',
+                            isGuest: false,
+                            roles: (user.roles || []).includes('Founder') ? user.roles : [...(user.roles || []), 'Founder']
+                        });
+                    }
+                    if (onSetOrganizationContext) {
+                        onSetOrganizationContext(newOrg.id);
+                    }
+                }}
+                onDeleteOrganization={onDeleteOrganization}
+                onToggleCancelOrg={onToggleCancelOrg}
+                onSwitchOrg={(orgId) => onSetOrganizationContext?.(orgId)}
+                onStartMapRegistration={props.onStartMapRegistration ? (regData) => {
+                    setIsRegistrationOpen(false);
+                    props.onStartMapRegistration?.(regData);
+                } : undefined}
+            />
 
             <style>{`
                 .reg-input { width: 100%; padding: 1rem 1.25rem; border: 2px solid #f1f5f9; border-radius: 1rem; font-weight: 700; font-size: 0.875rem; outline: none; background: #f8fafc; transition: all 0.2s; }

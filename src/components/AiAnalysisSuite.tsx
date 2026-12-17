@@ -452,6 +452,7 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
                 name: `${saved.title} (${targetSector.trim()})`,
                 targetFeatureIds: [],
                 crop: targetSector.trim(),
+                purpose: 'Treatment',
                 status: 'Planned',
                 startDate: nowIso.slice(0, 10),
                 endDate: nowIso.slice(0, 10),

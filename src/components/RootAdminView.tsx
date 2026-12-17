@@ -24,6 +24,7 @@ import {
 import { toast } from 'sonner';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { USE_FIREBASE } from '../config';
+import AiRouterAndGodModePanel from './AiRouterAndGodModePanel';
 
 interface RootAdminViewProps {
     currentUser: User | null;
@@ -57,7 +58,7 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
     const [systemLogs, setSystemLogs] = useState<SystemLog[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
-    const [activeTab, setActiveTab] = useState<'users' | 'orgs' | 'handshakes' | 'plantations' | 'subscriptions' | 'logs' | 'roles' | 'stats' | 'registry'>('users');
+    const [activeTab, setActiveTab] = useState<'users' | 'orgs' | 'handshakes' | 'plantations' | 'subscriptions' | 'logs' | 'roles' | 'stats' | 'registry' | 'ai_god_mode'>('users');
     const [editingUserId, setEditingUserId] = useState<string | null>(null);
     const [editingRoles, setEditingRoles] = useState<UserRole[]>([]);
 
@@ -1587,6 +1588,7 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
 
             <div className="flex flex-wrap gap-2 mb-8 bg-slate-100 p-1.5 rounded-2xl w-fit">
                 {[
+                    { id: 'ai_god_mode', label: 'AI Router & God Mode', icon: ShieldCheckIcon },
                     { id: 'users', label: 'Users', icon: UsersIcon },
                     { id: 'orgs', label: 'Organizations', icon: BuildingStorefrontIcon },
                     { id: 'handshakes', label: 'Handshake Links', icon: ShieldCheckIcon },
@@ -1600,7 +1602,7 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
                     <button
                         key={tab.id}
                         onClick={() => setActiveTab(tab.id as any)}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${activeTab === tab.id ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all cursor-pointer ${activeTab === tab.id ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
                     >
                         <tab.icon size={14} />
                         {tab.label}
@@ -1614,6 +1616,14 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
                 </div>
             ) : (
                 <>
+                    {activeTab === 'ai_god_mode' && (
+                        <AiRouterAndGodModePanel
+                            currentUser={currentUser}
+                            organizations={organizations}
+                            variant="root_god_mode"
+                            isKa={typeof window !== 'undefined' && localStorage.getItem('agri-app-lang') === 'ka'}
+                        />
+                    )}
                     {activeTab === 'users' && renderUsersTab()}
                     {activeTab === 'orgs' && renderOrgsTab()}
                     {activeTab === 'handshakes' && renderHandshakesTab()}

@@ -11,6 +11,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { safeStorage } from '../services/storageService';
 import { DEFAULT_COMPANIES } from '../hooks/useFirebaseData';
 import { LanguageSwitch } from '../local/EntryControls';
+import CreateOrganizationModal from './CreateOrganizationModal';
 
 const transliterateGeoToEng = (str: string): string => {
   const geoToEngMap: { [key: string]: string } = {
@@ -439,6 +440,26 @@ const RegistrationModal: React.FC<RegistrationModalProps> = ({
   try {
       if (savedConfig) isLocalModeActive = JSON.parse(savedConfig).isLocalMode;
   } catch (e) {}
+
+  if (currentUser && !currentUser.isGuest && loggedInTab === 'register') {
+    return (
+      <CreateOrganizationModal
+        isOpen={isOpen}
+        onClose={() => {
+          setLoggedInTab('handshake');
+          onClose();
+        }}
+        user={currentUser}
+        organizations={organizations}
+        onAddOrg={onAddOrg}
+        onStartMapRegistration={(regData) => {
+          setLoggedInTab('handshake');
+          onClose();
+          window.dispatchEvent(new CustomEvent('agrimap_start_map_registration', { detail: regData }));
+        }}
+      />
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-black/60 z-[5000] flex items-center justify-center p-4 backdrop-blur-sm">

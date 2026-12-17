@@ -47,16 +47,34 @@ import {
     MapPin,
     ExternalLink,
     Server,
-    Plane
+    Plane,
+    Mountain,
+    Leaf,
+    Camera
 } from 'lucide-react';
-import { Employee, PlantationFeature } from '../../types';
+import type {
+    Employee,
+    PlantationFeature,
+    SoilAnalysisResult,
+    NutritionPlan,
+    PlanExecution,
+    WorkAssignment,
+    DailyLogEntry,
+    HarvestEvent,
+    HarvestEntry,
+    User as AppUser
+} from '../../types';
 import { toast } from 'sonner';
 import { useAppTheme } from '../../contexts/ThemeContext';
+import { useLanguage } from '../../contexts/LanguageContext';
 import { UsbScannerLab } from './HardwareLabs/UsbScannerLab';
+import { UniversalLanDeviceScannerModal } from './HardwareLabs/UniversalLanDeviceScannerModal';
+import { TerrainSlopeSculptorModal } from '../TerrainSlopeSculptorModal';
+import { AiPlantTissueAnalysisPanel } from '../AiPlantTissueAnalysisPanel';
 import { getMainPlantation, resolvePlantationCenter } from '../../utils/plantationHelper';
 import { launchExternalModule, openExternalBridgeSettings } from '../../services/ExternalModuleBridge';
 import { getResolvedModuleConfig } from '../../config/externalModulesConfig';
-import type { ExternalModuleId } from '../../types/hardwareContract';
+import type { ExternalModuleId, PlantationCamera } from '../../types/hardwareContract';
 
 interface HardwareLabsProps {
     employees?: Employee[];
@@ -66,9 +84,17 @@ interface HardwareLabsProps {
     plantationFeatures?: PlantationFeature[];
     mapCenter?: [number, number];
     fullScreenMap?: boolean;
-    initialTab?: 'sandbox_map' | 'bluetooth' | 'gps' | 'cameras' | 'drone' | 'weather' | 'sensors' | 'printer' | 'qr' | 'nfc' | 'scale' | 'ports';
+    initialTab?: 'network_scanner' | 'vision_planner' | 'terrain_sculptor' | 'tissue_analysis' | 'sandbox_map' | 'bluetooth' | 'gps' | 'cameras' | 'drone' | 'weather' | 'sensors' | 'printer' | 'qr' | 'nfc' | 'scale' | 'ports';
     onOpenDevicesMap?: () => void;
     onSelectLabTab?: (tab: string) => void;
+    currentUser?: AppUser | null;
+    soilAnalysisResult?: SoilAnalysisResult | null;
+    nutritionPlans?: NutritionPlan[];
+    planExecutions?: PlanExecution[];
+    workAssignments?: WorkAssignment[];
+    dailyLogs?: DailyLogEntry[];
+    harvestEvents?: HarvestEvent[];
+    harvestEntries?: HarvestEntry[];
 }
 
 const HardwareLabs: React.FC<HardwareLabsProps> = ({ 
@@ -81,9 +107,19 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
     fullScreenMap = false,
     initialTab,
     onOpenDevicesMap,
-    onSelectLabTab
+    onSelectLabTab,
+    currentUser = null,
+    soilAnalysisResult = null,
+    nutritionPlans = [],
+    planExecutions = [],
+    workAssignments = [],
+    dailyLogs = [],
+    harvestEvents = [],
+    harvestEntries = []
 }) => {
     const { resetToDefault } = useAppTheme();
+    const { language } = useLanguage();
+    const isKa = language === 'ka';
 
     // Accurately resolve user's plantation center & metadata for active profile
     const resolvedPlantationCenter = useMemo(() => {
@@ -94,10 +130,43 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
         return getMainPlantation(plantationFeatures, resolvedPlantationCenter, organizationId);
     }, [plantationFeatures, resolvedPlantationCenter, organizationId]);
 
-    const [activeTab, setActiveTab] = useState<'bridges' | 'sandbox_map' | 'bluetooth' | 'gps' | 'cameras' | 'drone' | 'weather' | 'sensors' | 'printer' | 'qr' | 'nfc' | 'scale' | 'ports'>(
-        initialTab ? initialTab : 'bluetooth'
+    const [activeTab, setActiveTab] = useState<'network_scanner' | 'vision_planner' | 'terrain_sculptor' | 'tissue_analysis' | 'bridges' | 'sandbox_map' | 'bluetooth' | 'gps' | 'cameras' | 'drone' | 'weather' | 'sensors' | 'printer' | 'qr' | 'nfc' | 'scale' | 'ports'>(
+        initialTab ? initialTab : 'network_scanner'
     );
     const [isScanning, setIsScanning] = useState(false);
+    const [isNetworkScannerModalOpen, setIsNetworkScannerModalOpen] = useState(false);
+    const [isTerrainSculptorOpen, setIsTerrainSculptorOpen] = useState(false);
+    const [deployedCameras, setDeployedCameras] = useState<PlantationCamera[]>(() => {
+        try {
+            const raw = safeStorage.getItem('agrimap_plantation_cameras');
+            return raw ? JSON.parse(raw) : [];
+        } catch {
+            return [];
+        }
+    });
+
+    const integrateCameraIntoSystem = (cam: PlantationCamera) => {
+        setDeployedCameras((prev) => {
+            const next = prev.some((c) => c.id === cam.id)
+                ? prev.map((c) => (c.id === cam.id ? cam : c))
+                : [...prev, cam];
+            safeStorage.setItem('agrimap_plantation_cameras', JSON.stringify(next));
+            return next;
+        });
+        onAddDevice?.({
+            id: cam.id,
+            name: cam.name,
+            model: cam.model,
+            type: 'CAMERA',
+            connectionType: 'RTSP',
+            ipAddress: cam.ipAddress,
+            rtspPort: cam.rtspPort,
+            streamUrl: cam.streamUrl,
+            status: cam.status || 'ONLINE',
+            organizationId: organizationId || 'personal',
+            coords: { lat: cam.lat, lng: cam.lng }
+        });
+    };
 
     const launchExternalApp = (moduleId: ExternalModuleId, openInNewTab = false) => {
         launchExternalModule({
@@ -1303,6 +1372,10 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
     };
 
     const tabs = [
+        { id: 'network_scanner', label: isKa ? 'ქსელის სკანერი & ინტეგრატორი' : 'Network Scanner & Integrator', icon: Radio },
+        { id: 'vision_planner', label: isKa ? 'კამერები & NVR/DVR' : 'Vision & Camera Planner', icon: Camera },
+        { id: 'terrain_sculptor', label: isKa ? '3D რელიეფი & ფერდობი' : '3D Terrain & Slope Sculptor', icon: Mountain },
+        { id: 'tissue_analysis', label: isKa ? 'AI ქსოვილის ანალიზი' : 'AI Tissue Analysis', icon: Leaf },
         { id: 'bluetooth', label: 'USB & BT Scanners', icon: ScanLine },
         { id: 'printer', label: 'Zebra & Printers', icon: Printer },
         { id: 'scale', label: 'Weigh System', icon: Scale },
@@ -1310,7 +1383,6 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
         { id: 'qr', label: 'QR Generator', icon: QrCode },
         { id: 'nfc', label: 'NFC & RFID', icon: Rss },
         { id: 'bridges', label: 'External Bridges', icon: Server },
-        { id: 'cameras', label: 'Vision & Cameras', icon: Video },
         { id: 'drone', label: 'Drone 3D Control', icon: Plane },
         { id: 'gps', label: 'GPS & IoT Hub', icon: Navigation },
     ];
@@ -1420,6 +1492,213 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.2 }}
                     >
+                        {activeTab === 'network_scanner' && (
+                            <div className="space-y-6">
+                                <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#D8E3D4]">
+                                    <div className="max-w-2xl">
+                                        <h3 className="text-xl font-bold text-[#163022] tracking-tight flex items-center gap-2">
+                                            <Radio size={20} className="text-emerald-700" />
+                                            <span>{isKa ? 'ქსელის სკანერი — ონლაინ მოწყობილობების მპოვნელი და ინტეგრატორი' : 'Standalone Network Scanner — Online Device Finder & System Integrator'}</span>
+                                        </h3>
+                                        <p className="text-xs text-[#4A6753] mt-1 leading-relaxed">
+                                            {isKa
+                                                ? 'მოძებნეთ ლოკალურ ქსელში (LAN / Subnet) ჩართული ყველა ონლაინ მოწყობილობა — NVR/DVR ჩამწერები, IP კამერები, დრონები, GPS ტრეკერები, ნიადაგის სენსორები და მეტეო სადგურები — და 1 კლიკით დააინტეგრირეთ სისტემაში.'
+                                                : 'Discover online LAN & field devices — NVR/DVR recorders, IP cameras, drones, GPS rovers, soil sensors, weather stations, and IoT gateways — and integrate them directly into AgriMap Pro.'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsNetworkScannerModalOpen(true)}
+                                        className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                                    >
+                                        <Search size={14} />
+                                        <span>{isKa ? 'ქსელის სკანირების დაწყება (LAN / NVR / IoT)' : 'Launch Online Device Scanner'}</span>
+                                    </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                    {[
+                                        { title: isKa ? 'NVR / DVR & IP კამერები' : 'NVR / DVR & IP Cameras', count: deployedCameras.length, desc: 'ONVIF · RTSP · Port 2006 / 554' },
+                                        { title: isKa ? 'ინტეგრირებული მოწყობილობები' : 'Integrated System Devices', count: installedDevices.length, desc: 'Hardware Registry · Active Sync' },
+                                        { title: isKa ? 'დრონები & GPS როვერები' : 'Drones & GPS Rovers', count: installedDevices.filter((d: any) => ['DRONE', 'GPS_TRACKER'].includes(String(d?.type || '').toUpperCase())).length, desc: 'MAVLink · Teltonika · OsmAnd' },
+                                        { title: isKa ? 'ნიადაგის და მეტეო სენსორები' : 'Soil & Weather Sensors', count: installedDevices.filter((d: any) => ['SOIL_SENSOR', 'WEATHER_STATION'].includes(String(d?.type || '').toUpperCase())).length, desc: 'LoRaWAN · RS485 · MQTT' }
+                                    ].map((stat, i) => (
+                                        <div key={i} className="p-4 rounded-xl border border-[#D8E3D4] bg-white space-y-1">
+                                            <div className="text-xs font-semibold text-[#4A6753]">{stat.title}</div>
+                                            <div className="text-2xl font-bold font-mono tabular-nums text-[#163022]">{stat.count}</div>
+                                            <div className="text-[11px] font-mono text-[#4A6753]">{stat.desc}</div>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <div className="rounded-2xl border border-[#D8E3D4] bg-white p-5 space-y-3">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <h4 className="text-xs font-bold uppercase tracking-wider text-[#4A6753]">
+                                            {isKa ? `სისტემაში ინტეგრირებული მოწყობილობები (${installedDevices.length + deployedCameras.length})` : `System-Integrated Online Devices (${installedDevices.length + deployedCameras.length})`}
+                                        </h4>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsNetworkScannerModalOpen(true)}
+                                            className="text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                                        >
+                                            {isKa ? '+ ახალი მოწყობილობის სკანირება' : '+ Scan & Integrate New Device'}
+                                        </button>
+                                    </div>
+                                    {installedDevices.length === 0 && deployedCameras.length === 0 ? (
+                                        <p className="text-xs text-[#4A6753]">
+                                            {isKa
+                                                ? 'ჯერ მოწყობილობა არ არის ინტეგრირებული. დააჭირეთ „ქსელის სკანირების დაწყება“ ონლაინ მოწყობილობების მოსაძებნად.'
+                                                : 'No online devices integrated yet. Click Launch Online Device Scanner above to discover and connect hardware.'}
+                                        </p>
+                                    ) : (
+                                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                            {deployedCameras.map((cam) => (
+                                                <div key={cam.id} className="p-3 rounded-xl border border-[#E5ECE2] bg-[#FAFBF8] flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="text-xs font-bold text-[#163022] truncate">{cam.name}</div>
+                                                        <div className="text-[11px] font-mono text-[#4A6753] truncate">CAMERA · {cam.ipAddress}:{cam.rtspPort}</div>
+                                                    </div>
+                                                    <span className="text-[10px] font-mono font-bold text-emerald-700 shrink-0">{cam.status}</span>
+                                                </div>
+                                            ))}
+                                            {installedDevices.map((dev: any) => (
+                                                <div key={dev.id} className="p-3 rounded-xl border border-[#E5ECE2] bg-[#FAFBF8] flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="text-xs font-bold text-[#163022] truncate">{dev.name || dev.id}</div>
+                                                        <div className="text-[11px] font-mono text-[#4A6753] truncate">{dev.type || 'DEVICE'} · {dev.ipAddress || dev.connectionInfo || 'LAN'}</div>
+                                                    </div>
+                                                    <span className="text-[10px] font-mono font-bold text-emerald-700 shrink-0">{dev.status || 'ONLINE'}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        {activeTab === 'vision_planner' && (
+                            <div className="space-y-6">
+                                <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#D8E3D4]">
+                                    <div className="max-w-2xl">
+                                        <h3 className="text-xl font-bold text-[#163022] tracking-tight flex items-center gap-2">
+                                            <Camera size={20} className="text-sky-700" />
+                                            <span>{isKa ? 'კამერების დაგეგმვა, ხედვა & NVR / DVR ჰაბი' : 'Vision & Camera Planner + NVR / DVR Hub'}</span>
+                                        </h3>
+                                        <p className="text-xs text-[#4A6753] mt-1 leading-relaxed">
+                                            {isKa
+                                                ? 'გადმოტანილია Map Tools-იდან Lab-ში: მართეთ კამერების ხედვის კუთხეები (FOV), NVR/DVR არხების სკანირება, ლაივ მატრიცა და გაგზავნეთ კამერები AI ქსოვილის ანალიზში.'
+                                                : 'Moved from Map Tools into Labs: plan camera coverage, discover NVR/DVR channels, launch multi-channel live wall, and link cameras to AI Plant Tissue Analysis.'}
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsNetworkScannerModalOpen(true)}
+                                            className="px-3.5 py-2 rounded-xl border border-[#CFDCCB] bg-white hover:bg-slate-900 hover:text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                            <Radio size={14} />
+                                            <span>{isKa ? 'NVR / კამერების სკანერი' : 'Scan NVR / IP Cameras'}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => launchExternalApp('vision', false)}
+                                            className="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                            <Video size={14} />
+                                            <span>{isKa ? 'Vision & NVR კონსოლის გახსნა' : 'Open Vision & NVR Console'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                                    {deployedCameras.length === 0 ? (
+                                        <div className="col-span-full p-6 rounded-xl border border-dashed border-[#CFDCCB] bg-white text-center space-y-2">
+                                            <p className="text-sm font-bold text-[#163022]">{isKa ? 'კამერები ჯერ არ არის დამატებული' : 'No Cameras Planned or Imported Yet'}</p>
+                                            <p className="text-xs text-[#4A6753]">{isKa ? 'გამოიყენეთ NVR / ქსელის სკანერი ან გახსენით Vision კონსოლი კამერების დასამატებლად.' : 'Use the Network Scanner or Vision Console above to import NVR/IP cameras.'}</p>
+                                        </div>
+                                    ) : (
+                                        deployedCameras.map((cam) => (
+                                            <div key={cam.id} className="p-4 rounded-xl border border-[#D8E3D4] bg-white space-y-2">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-sm font-bold text-[#163022] truncate">{cam.name}</span>
+                                                    <span className="text-[11px] font-mono text-emerald-700 font-bold">{cam.status}</span>
+                                                </div>
+                                                <div className="text-xs text-[#4A6753]">
+                                                    {cam.locationName} · {cam.model}
+                                                </div>
+                                                <div className="text-[11px] font-mono tabular-nums text-[#4A6753] pt-2 border-t border-[#EEF3EA] flex items-center justify-between">
+                                                    <span>{cam.ipAddress}:{cam.rtspPort}</span>
+                                                    <span>FOV {cam.fovAngleDeg}° · {cam.rangeM}m</span>
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        {activeTab === 'terrain_sculptor' && (
+                            <div className="space-y-6">
+                                <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#D8E3D4]">
+                                    <div className="max-w-2xl">
+                                        <h3 className="text-xl font-bold text-[#163022] tracking-tight flex items-center gap-2">
+                                            <Mountain size={20} className="text-emerald-700" />
+                                            <span>{isKa ? '3D რელიეფი და ფერდობის მოდელირება (Falloff Engine)' : '3D Terrain & Slope Sculptor (Falloff Engine)'}</span>
+                                        </h3>
+                                        <p className="text-xs text-[#4A6753] mt-1 leading-relaxed">
+                                            {isKa
+                                                ? 'გადმოტანილია Map Tools-იდან Lab-ში: მართეთ ნაკვეთის სიმაღლის წერტილები (H), რადიუსი (R), ფერდობის დახრა და დრონის AGL ფრენის ადაპტაცია.'
+                                                : 'Moved from Map Tools into Labs: sculpt elevation peaks (H), falloff radii (R), terrain slopes, and AGL drone flight path adjustments.'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsTerrainSculptorOpen(true)}
+                                        className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                                    >
+                                        <Mountain size={15} />
+                                        <span>{isKa ? '3D რელიეფის სკულპტორის გახსნა' : 'Launch 3D Terrain & Slope Sculptor'}</span>
+                                    </button>
+                                </div>
+
+                                <div className="p-6 rounded-2xl border border-[#D8E3D4] bg-white grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                                    <div>
+                                        <div className="font-bold text-[#163022] mb-1">{isKa ? 'მიბმული პლანტაციის ობიექტები' : 'Linked Plantation Features'}</div>
+                                        <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700">{plantationFeatures.length}</div>
+                                    </div>
+                                    <div>
+                                        <div className="font-bold text-[#163022] mb-1">{isKa ? 'რუკის კამერები (Viewshed)' : 'Viewshed Cameras'}</div>
+                                        <div className="text-2xl font-bold font-mono tabular-nums text-sky-700">{deployedCameras.length}</div>
+                                    </div>
+                                    <div>
+                                        <div className="font-bold text-[#163022] mb-1">{isKa ? 'ცენტრალური კოორდინატები' : 'Plantation Center'}</div>
+                                        <div className="text-sm font-mono tabular-nums text-[#4A6753] mt-1">
+                                            {resolvedPlantationCenter[0].toFixed(4)}, {resolvedPlantationCenter[1].toFixed(4)}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {activeTab === 'tissue_analysis' && (
+                            <AiPlantTissueAnalysisPanel
+                                orgId={organizationId || 'personal'}
+                                currentUser={currentUser}
+                                cameras={deployedCameras}
+                                installedDevices={installedDevices}
+                                plantationFeatures={plantationFeatures}
+                                soilAnalysisResult={soilAnalysisResult}
+                                nutritionPlans={nutritionPlans}
+                                planExecutions={planExecutions}
+                                workAssignments={workAssignments}
+                                dailyLogs={dailyLogs}
+                                harvestEvents={harvestEvents}
+                                harvestEntries={harvestEntries}
+                                variant="inline"
+                                theme="light"
+                            />
+                        )}
+
                         {activeTab === 'bluetooth' && (
                             <UsbScannerLab 
                                 employees={employees}
@@ -3703,6 +3982,52 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
                     </motion.div>
                 )}
             </AnimatePresence>
+
+            {/* Standalone Online Network Scanner & Device Integrator Modal (Moved to Labs) */}
+            {isNetworkScannerModalOpen && (
+                <UniversalLanDeviceScannerModal
+                    isOpen={isNetworkScannerModalOpen}
+                    onClose={() => setIsNetworkScannerModalOpen(false)}
+                    mapCenter={resolvedPlantationCenter}
+                    onDeployCamera={(cam) => {
+                        integrateCameraIntoSystem(cam);
+                        toast.success(isKa ? `კამერა „${cam.name}“ ინტეგრირებულია სისტემაში` : `Camera "${cam.name}" integrated into system`);
+                    }}
+                    onDeployAllNvrCameras={(cams) => {
+                        cams.forEach(integrateCameraIntoSystem);
+                        toast.success(isKa ? `${cams.length} NVR კამერა ინტეგრირებულია სისტემაში` : `${cams.length} NVR cameras integrated into system`);
+                    }}
+                    onDeployDrone={(droneData) => {
+                        onAddDevice?.({ ...droneData, type: 'DRONE', status: 'ONLINE', organizationId: organizationId || 'personal' });
+                        toast.success(isKa ? 'დრონი ინტეგრირებულია სისტემაში' : 'Drone integrated into system');
+                    }}
+                    onDeployGps={(gpsData) => {
+                        onAddDevice?.({ ...gpsData, type: 'GPS_TRACKER', status: 'ONLINE', organizationId: organizationId || 'personal' });
+                        toast.success(isKa ? 'GPS როვერი ინტეგრირებულია სისტემაში' : 'GPS rover integrated into system');
+                    }}
+                    onDeploySoilSensor={(soilData) => {
+                        onAddDevice?.({ ...soilData, type: 'SOIL_SENSOR', status: 'ONLINE', organizationId: organizationId || 'personal' });
+                        toast.success(isKa ? 'ნიადაგის სენსორი ინტეგრირებულია' : 'Soil sensor integrated');
+                    }}
+                    onDeployWeatherStation={(weatherData) => {
+                        onAddDevice?.({ ...weatherData, type: 'WEATHER_STATION', status: 'ONLINE', organizationId: organizationId || 'personal' });
+                        toast.success(isKa ? 'მეტეო სადგური ინტეგრირებულია' : 'Weather station integrated');
+                    }}
+                    onOpenLiveStream={() => launchExternalApp('vision', false)}
+                />
+            )}
+
+            {/* 3D Terrain & Slope Sculptor Modal (Moved from Map Tools to Labs) */}
+            {isTerrainSculptorOpen && (
+                <TerrainSlopeSculptorModal
+                    isOpen={isTerrainSculptorOpen}
+                    onClose={() => setIsTerrainSculptorOpen(false)}
+                    mapCenter={resolvedPlantationCenter}
+                    plantationFeatures={plantationFeatures}
+                    cameras={deployedCameras}
+                    isKa={isKa}
+                />
+            )}
         </div>
     );
 };

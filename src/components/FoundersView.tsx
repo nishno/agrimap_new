@@ -23,6 +23,7 @@ import { safeStorage } from '../services/storageService';
 import { HrManager, GroupManager, RoleManager, ToolsTeamHubWrapper, type ToolsViewProps } from './ToolsView';
 import DailyLogManager from './SystemManagement/DailyLogManager';
 import ErpAuditControlView from './ErpAuditControlView';
+import CreateOrganizationModal from './CreateOrganizationModal';
 import {
     getTicketResolutionState,
     isCompanyJoinTicketPost,
@@ -482,20 +483,20 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
     }, [organizations, memberships, isRootOrSuperAdmin, currentUser.id]);
 
     const handleTogglePause = (org: Organization) => {
-        const currentlyPaused = org.isPaused || org.status === 'paused';
+        const currentlyPaused = org.isPaused || org.status === 'paused' || org.status === 'cancelled' || org.status === 'inactive';
         const newPaused = !currentlyPaused;
         if (onPauseOrg) {
             onPauseOrg(org.id, newPaused);
         } else if (onUpdateOrg) {
             onUpdateOrg({
                 ...org,
-                status: newPaused ? 'paused' : 'active',
+                status: (newPaused ? 'cancelled' : 'active') as any,
                 isPaused: newPaused
             });
         }
         toast.success(newPaused 
-            ? (isKa ? `პლანტაცია "${org.name}" შეჩერებულია` : `Plantation "${org.name}" paused`)
-            : (isKa ? `პლანტაცია "${org.name}" გააქტიურდა` : `Plantation "${org.name}" resumed`)
+            ? (isKa ? `კომპანია "${org.name}" გაუქმდა / შეჩერდა` : `Company "${org.name}" cancelled / deactivated`)
+            : (isKa ? `კომპანია "${org.name}" აღდგა და გააქტიურდა` : `Company "${org.name}" restored & active`)
         );
     };
 
@@ -1077,7 +1078,7 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
                                                 ? (orgMem?.role || 'ROOT_SUPER_ADMIN') 
                                                 : (orgMem?.role || (org.createdBy === currentUser.id ? 'Founder' : 'Member'));
                                             
-                                            const isPaused = org.isPaused || org.status === 'paused';
+                                            const isPaused = org.isPaused || org.status === 'paused' || org.status === 'cancelled' || org.status === 'inactive';
                                             const pendingDelReq = deletionRequests.find(r => r.organizationId === org.id && r.status === 'pending');
                                             const foundersList = getOrgFounders(org);
                                             const isFounderOrAdmin = userRole === 'Founder' || userRole === 'Admin' || isRootOrSuperAdmin;
@@ -1119,7 +1120,7 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
                                                                     {isPaused && (
                                                                         <span className="bg-amber-100 text-amber-800 border border-amber-300 text-[8px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest flex items-center gap-1">
                                                                             <PauseIcon className="w-2.5 h-2.5" />
-                                                                            {isKa ? 'შეჩერებულია' : 'Paused'}
+                                                                            {isKa ? 'გაუქმებულია' : 'Cancelled'}
                                                                         </span>
                                                                     )}
                                                                     {pendingDelReq && (
@@ -1203,18 +1204,18 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
                                                                 <span>{isKa ? 'განულება' : 'Reset'}</span>
                                                             </button>
 
-                                                            {/* 3. Pause / Resume Button */}
+                                                            {/* 3. Cancel / Deactivate or Restore Button */}
                                                             <button
                                                                 onClick={() => handleTogglePause(org)}
-                                                                className={`px-2.5 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all flex items-center gap-1 shadow-sm active:scale-95 border ${
+                                                                className={`px-2.5 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all flex items-center gap-1 shadow-sm active:scale-95 border cursor-pointer ${
                                                                     isPaused
                                                                         ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
                                                                         : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
                                                                 }`}
-                                                                title={isPaused ? (isKa ? "გაგრძელება" : "Resume") : (isKa ? "შეჩერება" : "Pause")}
+                                                                title={isPaused ? (isKa ? "კომპანიის აღდგენა" : "Restore Company") : (isKa ? "კომპანიის გაუქმება / შეჩერება" : "Cancel / Deactivate Company")}
                                                             >
                                                                 {isPaused ? <PlayIcon className="w-3 h-3 text-emerald-600" /> : <PauseIcon className="w-3 h-3 text-amber-600" />}
-                                                                <span>{isPaused ? (isKa ? 'გაგრძელება' : 'Resume') : (isKa ? 'შეჩერება' : 'Pause')}</span>
+                                                                <span>{isPaused ? (isKa ? 'აღდგენა' : 'Restore') : (isKa ? 'გაუქმება' : 'Cancel')}</span>
                                                             </button>
 
                                                             {/* 4. Delete Organization Button */}
@@ -1585,232 +1586,21 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
             </div>
 
             {/* Registration Modal */}
-            {isRegistrationOpen && (
-                <div className="fixed inset-0 z-[6000] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md">
-                    <div className="bg-white rounded-[3rem] w-full max-w-lg overflow-hidden shadow-2xl animate-scale-in">
-                        <div className="p-10 space-y-8">
-                            <div className="flex justify-between items-start">
-                                <div>
-                                    <h2 className="text-2xl font-black text-slate-900 uppercase tracking-tight">Register Organization</h2>
-                                    <p className="text-sm text-slate-500 font-medium mt-1">Enter your company details to create a workspace.</p>
-                                </div>
-                                <button onClick={() => setIsRegistrationOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors">
-                                    <XIcon className="w-6 h-6 text-slate-400" />
-                                </button>
-                            </div>
-
-                            <div className="space-y-6">
-                                <div className="space-y-2">
-                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Company Name</label>
-                                    <input 
-                                        type="text"
-                                        placeholder="e.g. Green Valley Farms"
-                                        className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
-                                        value={regData.name}
-                                        onChange={(e) => setRegData({...regData, name: e.target.value})}
-                                    />
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-4">
-                                    <div className="space-y-2">
-                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Tax Number</label>
-                                        <input 
-                                            type="text"
-                                            placeholder="e.g. 204561234"
-                                            className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
-                                            value={regData.taxNumber}
-                                            onChange={(e) => setRegData({...regData, taxNumber: e.target.value})}
-                                        />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Company Phone</label>
-                                        <input 
-                                            type="text"
-                                            placeholder="e.g. +995 555 123 456"
-                                            className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
-                                            value={regData.phone}
-                                            onChange={(e) => setRegData({...regData, phone: e.target.value})}
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-4">
-                                    <div className="space-y-2">
-                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Org Type</label>
-                                        <select 
-                                            className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none transition-all appearance-none"
-                                            value={regData.type}
-                                            onChange={(e) => setRegData({...regData, type: e.target.value as OrganizationType})}
-                                        >
-                                            <option value="LTD">LTD</option>
-                                            <option value="Individual">Individual</option>
-                                            <option value="Cooperative">Cooperative</option>
-                                            <option value="NGO">NGO</option>
-                                        </select>
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Agri Type</label>
-                                        <select 
-                                            className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none transition-all appearance-none"
-                                            value={regData.agricultureType}
-                                            onChange={(e) => setRegData({...regData, agricultureType: e.target.value as AgricultureType})}
-                                        >
-                                            <option value="General">General</option>
-                                            <option value="Vineyard">Vineyard</option>
-                                            <option value="Orchard">Orchard</option>
-                                            <option value="Greenhouse">Greenhouse</option>
-                                            <option value="Livestock">Livestock</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-4">
-                                    <div className="space-y-2">
-                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Region</label>
-                                        <input 
-                                            type="text"
-                                            placeholder="e.g. Kakheti"
-                                            className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
-                                            value={regData.region}
-                                            onChange={(e) => setRegData({...regData, region: e.target.value})}
-                                        />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Area (HA)</label>
-                                        <input 
-                                            type="number"
-                                            placeholder="e.g. 50"
-                                            className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-bold focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
-                                            value={regData.areaHa}
-                                            onChange={(e) => setRegData({...regData, areaHa: parseFloat(e.target.value) || 0})}
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="space-y-3">
-                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Select Crops to Manage</label>
-                                    <div className="flex flex-wrap gap-2">
-                                        {COMMON_CROPS.map(cropName => {
-                                            const isSelected = regData.selectedCrops.some(c => c.name === cropName);
-                                            return (
-                                                <button
-                                                    key={cropName}
-                                                    onClick={() => {
-                                                        const newCrops = isSelected 
-                                                            ? regData.selectedCrops.filter(c => c.name !== cropName)
-                                                            : [...regData.selectedCrops, {name: cropName, varieties: []}];
-                                                        setRegData({...regData, selectedCrops: newCrops});
-                                                    }}
-                                                    className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-tight transition-all border ${isSelected ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg' : 'bg-slate-50 border-slate-200 text-slate-400 hover:border-slate-300 hover:bg-white'}`}
-                                                >
-                                                    {cropName}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                    {regData.selectedCrops.length === 0 && (
-                                        <p className="text-[9px] text-amber-500 font-bold uppercase tracking-widest flex items-center gap-1 mt-1">
-                                            <InfoIcon size={12}/> Please select at least one crop
-                                        </p>
-                                    )}
-
-                                    {/* Edit varieties for selected crops */}
-                                    {regData.selectedCrops.length > 0 && (
-                                        <div className="mt-4 space-y-4 max-h-48 overflow-y-auto no-scrollbar">
-                                            {regData.selectedCrops.map(crop => (
-                                                <div key={crop.name} className="p-4 bg-indigo-50/50 rounded-2xl border border-indigo-100">
-                                                    <div className="flex items-center justify-between mb-2">
-                                                        <h4 className="text-xs font-black text-indigo-900 uppercase tracking-tight">{crop.name} Varieties</h4>
-                                                    </div>
-                                                    <div className="flex flex-wrap gap-2 mb-3">
-                                                        {crop.varieties.map((v, i) => (
-                                                            <div key={i} className="px-3 py-1 bg-white border border-indigo-200 text-indigo-700 rounded-lg text-xs font-bold flex items-center gap-1">
-                                                                {v}
-                                                                <button type="button" onClick={() => {
-                                                                    setRegData({
-                                                                        ...regData, 
-                                                                        selectedCrops: regData.selectedCrops.map(c => c.name === crop.name ? {...c, varieties: c.varieties.filter((_, idx) => idx !== i)} : c)
-                                                                    });
-                                                                }} className="hover:text-red-500 ml-1">&times;</button>
-                                                            </div>
-                                                        ))}
-                                                        {crop.varieties.length === 0 && <span className="text-xs text-indigo-400">No varieties added (optional)</span>}
-                                                    </div>
-                                                    <div className="flex gap-2">
-                                                        <input 
-                                                            type="text" 
-                                                            placeholder="Add variety (e.g. Chandler)" 
-                                                            className="flex-1 px-3 py-1.5 text-xs bg-white border border-indigo-200 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500 transition-all font-medium text-slate-700"
-                                                            onKeyDown={(e) => {
-                                                                if (e.key === 'Enter') {
-                                                                    e.preventDefault();
-                                                                    const val = e.currentTarget.value.trim();
-                                                                    if (val && !crop.varieties.includes(val)) {
-                                                                        setRegData({
-                                                                            ...regData, 
-                                                                            selectedCrops: regData.selectedCrops.map(c => c.name === crop.name ? {...c, varieties: [...c.varieties, val]} : c)
-                                                                        });
-                                                                        e.currentTarget.value = '';
-                                                                    }
-                                                                }
-                                                            }}
-                                                        />
-                                                        <button 
-                                                            type="button"
-                                                            className="px-3 py-1.5 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 transition"
-                                                            onClick={(e) => {
-                                                                e.preventDefault();
-                                                                const input = e.currentTarget.previousElementSibling as HTMLInputElement;
-                                                                const val = input.value.trim();
-                                                                if (val && !crop.varieties.includes(val)) {
-                                                                    setRegData({
-                                                                        ...regData, 
-                                                                        selectedCrops: regData.selectedCrops.map(c => c.name === crop.name ? {...c, varieties: [...c.varieties, val]} : c)
-                                                                    });
-                                                                    input.value = '';
-                                                                }
-                                                            }}
-                                                        >Add</button>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div className="p-6 bg-slate-50 rounded-3xl border border-slate-100 flex items-center justify-between">
-                                    <div>
-                                        <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Discoverable</p>
-                                        <p className="text-[9px] text-slate-400 font-bold uppercase tracking-widest">Allow others to find your org</p>
-                                    </div>
-                                    <button 
-                                        onClick={() => setRegData({...regData, isDiscoverable: !regData.isDiscoverable})}
-                                        className={`w-12 h-6 rounded-full p-1 transition-all ${regData.isDiscoverable ? 'bg-indigo-600' : 'bg-slate-300'}`}
-                                    >
-                                        <div className={`bg-white w-4 h-4 rounded-full shadow-sm transition-transform ${regData.isDiscoverable ? 'translate-x-6' : 'translate-x-0'}`} />
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-4">
-                                <button 
-                                    onClick={() => handleAddOrg(true)}
-                                    className="flex-1 py-5 bg-indigo-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-2xl shadow-indigo-100 hover:bg-indigo-700 transition-all active:scale-95 flex items-center justify-center gap-2"
-                                >
-                                    <MapIcon className="h-4 w-4" />
-                                    Draw on Map
-                                </button>
-                                <button 
-                                    onClick={() => handleAddOrg(false)}
-                                    className="flex-1 py-5 bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-2xl shadow-slate-200 hover:bg-slate-800 transition-all active:scale-95"
-                                >
-                                    Create Workspace
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
+            <CreateOrganizationModal
+                isOpen={isRegistrationOpen}
+                onClose={() => setIsRegistrationOpen(false)}
+                user={currentUser}
+                organizations={organizations}
+                memberships={memberships}
+                onAddOrg={onAddOrg}
+                onDeleteOrganization={onDeleteOrganization}
+                onToggleCancelOrg={onPauseOrg}
+                onSwitchOrg={onSwitchOrg}
+                onStartMapRegistration={onStartMapRegistration ? (regData) => {
+                    setIsRegistrationOpen(false);
+                    onStartMapRegistration(regData);
+                } : undefined}
+            />
 
             {/* Settlement Modal */}
             {selectedHarvestId && (

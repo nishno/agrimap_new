@@ -54,6 +54,17 @@ import AnnouncementsPanel from './communicator/AnnouncementsPanel';
 import MapCheckpointsLayer from './communicator/MapCheckpointsLayer';
 import CheckpointDetailsModal from './communicator/CheckpointDetailsModal';
 import CommunicatorAiAssistant from './communicator/CommunicatorAiAssistant';
+import {
+    SmartDirectoryBar,
+    MessageActionBadges,
+    filterPostsBySmartDirectory,
+    extractHashtags,
+    extractModuleRefs,
+    extractMentions,
+    hasAiBangTrigger,
+    type SmartDirectoryKey
+} from './communicator/SmartDirectoryAndBadges';
+import { enqueueZeroLagKnowledgeIndex } from '../services/zeroLagKnowledgeIndexer';
 
 interface CommunicationHubPanelProps {
     currentUser: User | null;
@@ -344,6 +355,8 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
     const [quickMessageRecipient, setQuickMessageRecipient] = useState<QuickMessageRecipient | null>(null);
     const [ticketRolesByPost, setTicketRolesByPost] = useState<Record<string, string>>({});
     const [processingTicketPostId, setProcessingTicketPostId] = useState<string | null>(null);
+    const [smartDirKey, setSmartDirKey] = useState<SmartDirectoryKey>('ALL');
+    const [smartDirSubFilter, setSmartDirSubFilter] = useState<string | null>(null);
 
     const mergedFeatures = useMemo(() => {
         if (allPlantationFeatures && allPlantationFeatures.length > 0) return allPlantationFeatures;
@@ -456,13 +469,19 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
         });
     };
 
-    // Forum & Hub posts (exclude structured announcements so tabs remain focused)
-    const filteredPosts = useMemo(() => {
+    // Base hub-scoped Forum & Hub posts (enforcing activeOrgId isolation for INTERNAL company threads)
+    const hubScopedPosts = useMemo(() => {
         return forumPosts
             .filter(p => {
                 if (p.isAnnouncement) return false;
                 if (mainTab === 'COMMUNICATOR') {
-                    if (hubType === 'INTERNAL') return p.hubType === 'internal' && !p.isDirectMessage;
+                    if (hubType === 'INTERNAL') {
+                        if (p.hubType !== 'internal' || p.isDirectMessage) return false;
+                        if (activeOrgId && activeOrgId !== 'ALL' && p.organizationId && p.organizationId !== activeOrgId) {
+                            return false;
+                        }
+                        return true;
+                    }
                     if (hubType === 'REGIONAL') return (p.hubType === 'regional' || (!p.hubType && p.channelId === 'general')) && !p.isDirectMessage;
                     if (hubType === 'GLOBAL') return p.hubType === 'global' && !p.isDirectMessage;
                     return !p.isDirectMessage;
@@ -470,7 +489,12 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                 return !p.isDirectMessage;
             })
             .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-    }, [forumPosts, hubType, mainTab]);
+    }, [forumPosts, hubType, mainTab, activeOrgId]);
+
+    // Smart Directory filtered posts (#, !, @, *, /)
+    const filteredPosts = useMemo(() => {
+        return filterPostsBySmartDirectory(hubScopedPosts, smartDirKey, smartDirSubFilter);
+    }, [hubScopedPosts, smartDirKey, smartDirSubFilter]);
 
     const filteredPartners = useMemo(() => {
         const query = searchQuery.toLowerCase();
@@ -570,18 +594,64 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
     const renderContentWithMentions = (content: string) => {
         const parts = content.split(/(\s+)/);
         return parts.map((part, index) => {
-            if (part.startsWith('@')) {
+            if (part.startsWith('@') || /^(?:C|I|W|Comp)-\d{3,8}$/.test(part)) {
                 return (
-                    <span key={index} className="text-blue-600 font-bold cursor-pointer hover:underline">
+                    <button
+                        type="button"
+                        key={index}
+                        onClick={() => {
+                            setSmartDirKey('@');
+                            setSmartDirSubFilter(part);
+                        }}
+                        className="text-blue-600 font-semibold cursor-pointer hover:underline"
+                    >
                         {part}
-                    </span>
+                    </button>
                 );
             }
             if (part.startsWith('#')) {
                 return (
-                    <span key={index} className="text-emerald-600 font-bold cursor-pointer hover:underline">
+                    <button
+                        type="button"
+                        key={index}
+                        onClick={() => {
+                            setSmartDirKey('#');
+                            setSmartDirSubFilter(part);
+                        }}
+                        className="text-emerald-600 font-semibold cursor-pointer hover:underline"
+                    >
                         {part}
-                    </span>
+                    </button>
+                );
+            }
+            if (part.startsWith('/') && part.length > 1) {
+                return (
+                    <button
+                        type="button"
+                        key={index}
+                        onClick={() => {
+                            setSmartDirKey('/');
+                            setSmartDirSubFilter(part);
+                        }}
+                        className="text-cyan-700 font-mono font-semibold cursor-pointer hover:underline"
+                    >
+                        {part}
+                    </button>
+                );
+            }
+            if (part.startsWith('!') && part.length >= 1) {
+                return (
+                    <button
+                        type="button"
+                        key={index}
+                        onClick={() => {
+                            setSmartDirKey('!');
+                            setSmartDirSubFilter(null);
+                        }}
+                        className="text-indigo-600 font-semibold cursor-pointer hover:underline"
+                    >
+                        {part}
+                    </button>
                 );
             }
             return part;
@@ -997,14 +1067,28 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                                     >
                                                         {isKa ? 'პასუხი' : 'Reply'}
                                                     </button>
+                                                    {post.isImportant && (
+                                                        <span className="text-[11px] font-semibold text-amber-700">
+                                                            {isKa ? '⭐ აპინულია' : '⭐ Pinned'}
+                                                        </span>
+                                                    )}
                                                 </div>
+
+                                                {/* 5 Message Action Badges (⭐ ✅ 💡 📌 🧠) */}
+                                                <MessageActionBadges
+                                                    post={post}
+                                                    activeOrgId={activeOrgId}
+                                                    currentUser={currentUser}
+                                                    onUpdatePost={onUpdatePost}
+                                                    isKa={isKa}
+                                                />
                                             </div>
                                         ))
                                     )}
                                 </div>
 
                                 {/* Post Input UI */}
-                                <div className="p-4 border-t border-slate-200 bg-white">
+                                <div className="p-3.5 border-t border-slate-200 bg-white shrink-0">
                                     {replyToPostId && (
                                         <div className="flex items-center justify-between px-3 py-1.5 bg-indigo-50 border border-indigo-100 rounded-t-lg mb-2">
                                             <p className="text-xs font-medium text-indigo-700">{isKa ? 'პასუხი პოსტზე' : 'Replying to post'}</p>
@@ -1013,38 +1097,81 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                             </button>
                                         </div>
                                     )}
-                                    <div className="space-y-2.5">
+                                    <div className="space-y-2">
                                         <input
                                             type="text"
                                             placeholder={isKa ? 'სათაური (არასავალდებულო)...' : 'Post title (Optional)...'}
                                             value={postTitle}
                                             onChange={e => setPostTitle(e.target.value)}
-                                            className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-xs text-slate-800 focus:bg-white focus:border-indigo-500 outline-none"
+                                            className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:bg-white focus:border-indigo-500 outline-none"
                                         />
                                         <textarea
-                                            placeholder={isKa ? 'დაწერეთ შეტყობინება...' : 'Type your message...'}
+                                            placeholder={
+                                                isKa
+                                                    ? 'დაწერეთ შეტყობინება (#თემა, /მოდული, @სახელი, !AI)...'
+                                                    : 'Type message (#topic, /module, @mention, !AI)...'
+                                            }
                                             rows={2}
                                             value={postContent}
                                             onChange={e => setPostContent(e.target.value)}
-                                            className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-xs text-slate-800 focus:bg-white focus:border-indigo-500 outline-none resize-none"
+                                            className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:bg-white focus:border-indigo-500 outline-none resize-none"
                                         />
-                                        <div className="flex items-center justify-end">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="flex items-center gap-1 overflow-x-auto scrollbar-hide">
+                                                {['#მორწყვა', '/სექტორი-4', '!ანალიზი'].map(tok => (
+                                                    <button
+                                                        key={tok}
+                                                        type="button"
+                                                        onClick={() => setPostContent(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${tok} `)}
+                                                        className="px-2 py-0.5 text-[11px] font-medium bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                                                    >
+                                                        {tok}
+                                                    </button>
+                                                ))}
+                                            </div>
                                             <button
                                                 type="button"
                                                 onClick={() => {
                                                     if (!postContent.trim()) return;
+                                                    const combined = `${postTitle} ${postContent}`;
+                                                    const extractedTopics = extractHashtags(combined);
+                                                    const extractedModules = extractModuleRefs(combined);
+                                                    const extractedMentions = extractMentions(combined);
+                                                    const orgScope =
+                                                        activeOrgId && activeOrgId !== 'ALL'
+                                                            ? activeOrgId
+                                                            : currentUser?.currentOrgId || 'personal';
+
                                                     onAddPost({
                                                         title: postTitle,
                                                         content: postContent,
                                                         hubType: hubType.toLowerCase() as any,
                                                         isDirectMessage: false,
-                                                        parentPostId: replyToPostId || undefined
+                                                        parentPostId: replyToPostId || undefined,
+                                                        organizationId: orgScope,
+                                                        extractedTopics,
+                                                        extractedModules,
+                                                        extractedMentions
                                                     });
+
+                                                    // Auto-create Knowledge Base category when #topics or ! trigger are present (Zero-Lag idle index)
+                                                    if (extractedTopics.length > 0 || hasAiBangTrigger(combined)) {
+                                                        enqueueZeroLagKnowledgeIndex({
+                                                            organizationId: orgScope,
+                                                            sourceModule: 'communicator',
+                                                            categoryTag: extractedTopics[0] || (hasAiBangTrigger(combined) ? '!signal' : '#general'),
+                                                            title: postTitle || postContent.slice(0, 64),
+                                                            rawText: postContent,
+                                                            authorId: currentUser?.id || 'system',
+                                                            authorName: currentUser?.name || 'Team Member'
+                                                        });
+                                                    }
+
                                                     setPostTitle('');
                                                     setPostContent('');
                                                     setReplyToPostId(null);
                                                 }}
-                                                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                                                className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
                                             >
                                                 <span>{isKa ? 'გაგზავნა' : 'Post'}</span>
                                                 <PaperAirplaneIcon size={14} />
@@ -1052,6 +1179,19 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                         </div>
                                     </div>
                                 </div>
+
+                                {/* Bottom Smart Directory Bar (#, !, @, *, /) */}
+                                <SmartDirectoryBar
+                                    posts={hubScopedPosts}
+                                    activeKey={smartDirKey}
+                                    subFilter={smartDirSubFilter}
+                                    onSelectKey={setSmartDirKey}
+                                    onSelectSubFilter={setSmartDirSubFilter}
+                                    onQuickInsertToken={(tok) =>
+                                        setPostContent(prev => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${tok}`)
+                                    }
+                                    isKa={isKa}
+                                />
                             </>
                         )}
 

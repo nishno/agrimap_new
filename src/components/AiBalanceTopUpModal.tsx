@@ -80,30 +80,29 @@ export const AiBalanceTopUpModal: React.FC<AiBalanceTopUpModalProps> = ({
         setCheckoutMode('card_payment');
     };
 
-    // Execute card payment authorization
+    // Execute platform quota allocation (Demo/Test Mode — real Stripe/TBC/BOG payment gateway integration required for production billing)
     const handleConfirmPayment = async () => {
         if (!checkoutTarget) return;
         setIsProcessing(true);
 
         try {
-            // Simulate 256-bit encrypted card processing handshake
-            await new Promise(resolve => setTimeout(resolve, 950));
+            await new Promise(resolve => setTimeout(resolve, 600));
 
             if (checkoutTarget.type === 'subscription') {
                 const plan = checkoutTarget.item as AiSubscriptionPlan;
                 subscribeToAiPlan(currentUser, plan, onUpdateUser);
                 toast.success(
                     isKa
-                        ? `🎉 გამოწერა წარმატებით გააქტიურდა: ${plan.name} (${plan.priceGel} GEL/თვე) - შეუზღუდავი AI ტოკენები!`
-                        : `🎉 Subscription Activated: ${plan.name} (${plan.priceGel} GEL/month) - Unlimited AI tokens active!`
+                        ? `✅ პლატფორმის გამოწერა გააქტიურდა (ტესტ-რეჟიმი): ${plan.name}. Google Cloud Gemini 402 ბილინგი იმართება ცალკე ai.studio/projects-დან.`
+                        : `✅ Platform subscription activated (Test Mode): ${plan.name}. External Google Cloud Gemini billing is managed separately at ai.studio/projects.`
                 );
             } else {
                 const pack = checkoutTarget.item as AiCreditPack;
                 purchaseAiCredits(currentUser, pack, onUpdateUser);
                 toast.success(
                     isKa
-                        ? `🎉 ბალანსი შეივსო: +${pack.credits} AI კრედიტი!`
-                        : `🎉 Top-up successful: +${pack.credits} AI credits added!`
+                        ? `✅ პლატფორმის ბალანსი შეივსო (ტესტ-რეჟიმი): +${pack.credits} AI კრედიტი!`
+                        : `✅ Platform quota topped up (Test Mode): +${pack.credits} AI credits added!`
                 );
             }
 
@@ -111,7 +110,7 @@ export const AiBalanceTopUpModal: React.FC<AiBalanceTopUpModalProps> = ({
             setCheckoutMode(null);
             onClose();
         } catch (err: any) {
-            toast.error(err?.message || "Payment authorization failed");
+            toast.error(err?.message || "Quota update failed");
             setIsProcessing(false);
         }
     };

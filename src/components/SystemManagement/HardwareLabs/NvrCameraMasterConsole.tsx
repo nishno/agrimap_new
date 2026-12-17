@@ -110,39 +110,48 @@ export const NvrCameraMasterConsole: React.FC<NvrCameraMasterConsoleProps> = ({
     }, [go2rtcHost]);
 
     // ==========================================
-    // 1. NVR Recorders List & State
+    // 1. NVR Recorders List & State (REAL ONLY — no fabricated ONLINE NVR)
     // ==========================================
-    const defaultNvrs: SavedNvrRecorder[] = [
-        {
-            id: 'nvr-hikvision-244',
-            alias: 'Main Plantation Hikvision 4K NVR',
-            brand: 'Hikvision',
-            model: 'DS-7716NI-I4 / 16P (4K AcuSense)',
-            host: '192.168.10.244',
-            httpPort: 80,
-            rtspPort: 554,
-            serverPort: 8000,
-            username: 'admin',
-            password: 'PlantationAdmin2026!',
-            channelsCount: 16,
-            status: 'ONLINE',
-            pingMs: 3
-        }
-    ];
+    const emptyNvrPlaceholder: SavedNvrRecorder = {
+        id: '',
+        alias: isKa ? 'NVR არ არის დამატებული' : 'No NVR Configured',
+        brand: 'Generic ONVIF',
+        model: 'Not Connected',
+        host: '',
+        httpPort: 80,
+        rtspPort: 554,
+        serverPort: 8000,
+        username: '',
+        password: '',
+        channelsCount: 0,
+        status: 'OFFLINE',
+        pingMs: 0
+    };
 
     const [nvrs, setNvrs] = useState<SavedNvrRecorder[]>(() => {
         const saved = safeStorage.getItem('agrimap_saved_nvrs_v2');
         if (saved) {
             try {
                 const parsed = JSON.parse(saved);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                    // Purge any fake 192.168.1.x devices
-                    const cleansed = parsed.filter((n: SavedNvrRecorder) => !n.host?.startsWith('192.168.1.'));
-                    if (cleansed.length > 0) return cleansed;
+                if (Array.isArray(parsed)) {
+                    // Purge legacy fabricated default NVR entries
+                    const cleansed = parsed.filter(
+                        (n: SavedNvrRecorder) =>
+                            n &&
+                            n.host &&
+                            !n.host.startsWith('192.168.1.') &&
+                            !(n.id === 'nvr-hikvision-244' && n.password === 'PlantationAdmin2026!')
+                    );
+                    if (cleansed.length !== parsed.length) {
+                        safeStorage.setItem('agrimap_saved_nvrs_v2', JSON.stringify(cleansed));
+                    }
+                    return cleansed;
                 }
-            } catch (e) {}
+            } catch {
+                // ignore
+            }
         }
-        return defaultNvrs;
+        return [];
     });
 
     useEffect(() => {
@@ -151,12 +160,12 @@ export const NvrCameraMasterConsole: React.FC<NvrCameraMasterConsoleProps> = ({
 
     // Currently Selected NVR ID
     const [selectedNvrId, setSelectedNvrId] = useState<string>(() => {
-        return nvrs[0]?.id || 'nvr-hikvision-244';
+        return nvrs[0]?.id || '';
     });
 
     const activeNvr = useMemo(() => {
-        return nvrs.find(n => n.id === selectedNvrId) || nvrs[0] || defaultNvrs[0];
-    }, [nvrs, selectedNvrId]);
+        return nvrs.find(n => n.id === selectedNvrId) || nvrs[0] || emptyNvrPlaceholder;
+    }, [nvrs, selectedNvrId, isKa]);
 
     // ==========================================
     // 2. Channels & Cameras State for Active NVR
@@ -192,28 +201,27 @@ export const NvrCameraMasterConsole: React.FC<NvrCameraMasterConsoleProps> = ({
         safeStorage.setItem('agrimap_nvr_channels_v2', JSON.stringify(channelConfigs));
     }, [channelConfigs]);
 
-    // Get channels for current NVR
+    // Get channels for current NVR (REAL ONLY — return [] when no NVR is configured)
     const currentChannels: NvrChannelConfig[] = useMemo(() => {
-        if (!activeNvr) return [];
+        if (!activeNvr || !activeNvr.id || !activeNvr.channelsCount) return [];
         if (channelConfigs[activeNvr.id]) {
             return channelConfigs[activeNvr.id];
         }
 
-        // Generate channels dynamically based on NVR channelsCount
-        const count = activeNvr.channelsCount || 16;
+        // Generate channels dynamically based on user's configured NVR channelsCount
+        const count = activeNvr.channelsCount;
         const generated: NvrChannelConfig[] = [];
         for (let ch = 1; ch <= count; ch++) {
-            const isPtz = ch === 4 || ch === 8;
             generated.push({
                 channel: ch,
-                name: channelNamesPreset[ch - 1] || `Field Camera Channel ${ch}`,
-                model: isPtz ? 'Hikvision 25x Speed Dome PTZ' : 'Hikvision 4K AcuSense ColorVu',
+                name: `Channel ${ch}`,
+                model: activeNvr.model || `NVR Channel ${ch}`,
                 streamPath: `/Streaming/Channels/${ch}01`,
                 go2rtcSrc: `camera_${ch}_main`,
-                resolution: '3840x2160 (4K 25fps)',
-                isPtz,
+                resolution: 'Auto',
+                isPtz: false,
                 isNightVision: true,
-                status: 'ONLINE'
+                status: 'STANDBY'
             });
         }
         return generated;
@@ -700,19 +708,14 @@ export const NvrCameraMasterConsole: React.FC<NvrCameraMasterConsoleProps> = ({
                             );
                         })}
 
-                        {/* Quick Preset: Hikvision 192.168.10.244 */}
-                        {!nvrs.some(n => n.host === '192.168.10.244') && (
+                        {nvrs.length === 0 && (
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setNvrs(prev => [...prev, ...defaultNvrs]);
-                                    setSelectedNvrId('nvr-hikvision-244');
-                                    toast.success('Hikvision NVR (192.168.10.244) attached!');
-                                }}
+                                onClick={() => setIsNvrModalOpen(true)}
                                 className="w-full p-2.5 rounded-xl border border-dashed border-emerald-600/60 bg-emerald-950/20 hover:bg-emerald-950/40 text-emerald-300 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                             >
                                 <Plus size={13} />
-                                <span>+ Add 192.168.10.244 (Hikvision 4K)</span>
+                                <span>{isKa ? '+ რეალური NVR / DVR-ის დამატება' : '+ Add Real NVR / DVR'}</span>
                             </button>
                         )}
                     </div>

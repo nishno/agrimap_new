@@ -574,78 +574,51 @@ export const HardwareTestingSandboxMap: React.FC<HardwareTestingSandboxMapProps>
         });
     };
 
-    // 1. Test Cameras
+    // 1. Registered Cameras (REAL ONLY — no fabricated 192.168.1.x cameras)
     const [testCameras, setTestCameras] = useState<PlantationCamera[]>(() => {
         const saved = safeStorage.getItem('agrimap_sandbox_test_cameras');
         if (saved) {
-            try { return JSON.parse(saved); } catch (e) {}
-        }
-        return [
-            {
-                id: 'sand-cam-01',
-                name: 'Main Gate AcuSense 4K',
-                channel: 1,
-                model: 'Hikvision DS-2CD2087G2-LU (4K ColorVu)',
-                ipAddress: '192.168.1.121',
-                rtspPort: 554,
-                locationName: 'Perimeter Pole A',
-                lat: baseLat - 0.0012,
-                lng: baseLng - 0.0010,
-                mountHeightM: 6,
-                azimuthDeg: 60,
-                fovAngleDeg: 102,
-                rangeM: 70,
-                tiltAngleDeg: 4, // 4 degrees as requested
-                isPtz: false,
-                isNightVision: true,
-                status: 'ONLINE'
-            },
-            {
-                id: 'sand-cam-02',
-                name: 'Field PTZ Surveillance',
-                channel: 2,
-                model: 'Hikvision DS-2DE4425IW-DE (25x PTZ)',
-                ipAddress: '192.168.1.122',
-                rtspPort: 554,
-                locationName: 'Central Tower',
-                lat: baseLat + 0.0010,
-                lng: baseLng + 0.0008,
-                mountHeightM: 9,
-                azimuthDeg: 210,
-                fovAngleDeg: 65,
-                rangeM: 140,
-                tiltAngleDeg: 5,
-                isPtz: true,
-                isNightVision: true,
-                status: 'ONLINE'
+            try {
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed)) {
+                    const realOnly = parsed.filter(
+                        (c: PlantationCamera) =>
+                            !['sand-cam-01', 'sand-cam-02', 'cam-01', 'cam-02', 'cam-03', 'cam-04'].includes(c?.id)
+                    );
+                    if (realOnly.length !== parsed.length) {
+                        safeStorage.setItem('agrimap_sandbox_test_cameras', JSON.stringify(realOnly));
+                    }
+                    return realOnly;
+                }
+            } catch {
+                // ignore
             }
-        ];
+        }
+        return [];
     });
 
     // Active Camera Selection for Left Panel Multi-Camera Hub
-    const [activeCameraId, setActiveCameraId] = useState<string>(() => {
-        return 'sand-cam-01';
-    });
+    const [activeCameraId, setActiveCameraId] = useState<string>('');
 
     const activeCamera = useMemo(() => {
         return testCameras.find(c => c.id === activeCameraId) || testCameras[0] || {
-            id: 'sand-cam-01',
-            name: 'Surveillance Cam #1',
+            id: '',
+            name: 'No Camera Configured',
             channel: 1,
-            model: 'Hikvision DS-2CD2087G2-LU (4K ColorVu)',
-            ipAddress: '192.168.1.121',
+            model: 'Not Connected',
+            ipAddress: '',
             rtspPort: 554,
-            locationName: 'Perimeter Pole A',
-            lat: baseLat - 0.0012,
-            lng: baseLng - 0.0010,
-            mountHeightM: 6,
-            azimuthDeg: 60,
-            fovAngleDeg: 102,
-            rangeM: 70,
+            locationName: 'Unassigned',
+            lat: baseLat,
+            lng: baseLng,
+            mountHeightM: 3,
+            azimuthDeg: 0,
+            fovAngleDeg: 60,
+            rangeM: 30,
             tiltAngleDeg: 4,
             isPtz: false,
-            isNightVision: true,
-            status: 'ONLINE' as const
+            isNightVision: false,
+            status: 'OFFLINE' as const
         };
     }, [testCameras, activeCameraId, baseLat, baseLng]);
 

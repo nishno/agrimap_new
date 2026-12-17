@@ -60,7 +60,7 @@ export interface Organization {
     isDiscoverable: boolean;
     createdBy: string;
     createdAt: string;
-    status: 'active' | 'archived' | 'suspended' | 'blocked' | 'paused';
+    status: 'active' | 'archived' | 'suspended' | 'blocked' | 'paused' | 'cancelled' | 'inactive';
     isPaused?: boolean;
     trial_start_date: string;
     trialExpiry: string;
@@ -524,6 +524,12 @@ export interface LocalServerConfig {
     authPort?: number; // Port for Auth emulator
     dataFolder?: string; // Path for desktop sync
     autoDiscovery: boolean;
+    // Decoupled Network vs AI Engine architecture
+    networkMode?: 'CLOUD' | 'LAN';
+    aiEngine?: 'CLOUD_API' | 'LOCAL_OLLAMA';
+    ollamaEndpoint?: string; // e.g. "http://192.168.1.100:11434"
+    ollamaModel?: 'gemma2:9b' | 'qwen2.5:14b' | 'llama3.2-vision:11b';
+    privateAiEnterpriseUnlocked?: boolean;
 }
 
 export interface AssistantMessage {
@@ -1726,6 +1732,30 @@ export interface ForumPost {
     ticketResolvedAt?: string;
     isAnnouncement?: boolean;
     announcementData?: AnnouncementMetadata;
+    // Smart Directory (#, !, @, /, *) & Message Action Badges
+    isImportant?: boolean;
+    isProblemSolved?: boolean;
+    solvedSummary?: string;
+    isDecisionFound?: boolean;
+    decisionProtocol?: {
+        summary: string;
+        linkedModuleRef?: string;
+        linkedReplyId?: string;
+        recordedBy: string;
+        recordedAt: string;
+    };
+    addedToKnowledgeBase?: boolean;
+    knowledgeBaseId?: string;
+    aiAnalysis?: {
+        summary: string;
+        actionPlan?: string;
+        modelUsed?: string;
+        providerUsed?: string;
+        analyzedAt: string;
+    };
+    extractedTopics?: string[]; // #tags
+    extractedModules?: string[]; // /module-refs
+    extractedMentions?: string[]; // @people or IDs (C-XXXXX, I-XXXXX, W-XXXXX)
     replies: ForumReply[];
 }
 

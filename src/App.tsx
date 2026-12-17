@@ -3,23 +3,25 @@ import L from 'leaflet';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import { Dashboard } from './components/Dashboard';
-import MarketplaceView from './components/MarketplaceView';
-import HarvestingView from './components/HarvestingView';
-import TasksAndWorksView from './components/TasksAndWorksView';
-import PlannerAndRemainderView from './components/PlannerAndRemainderView';
+const MarketplaceView = React.lazy(() => import('./components/MarketplaceView'));
+const HarvestingView = React.lazy(() => import('./components/HarvestingView'));
+const TasksAndWorksView = React.lazy(() => import('./components/TasksAndWorksView'));
+const PlannerAndRemainderView = React.lazy(() => import('./components/PlannerAndRemainderView'));
 const AiAnalystView = React.lazy(() => import('./components/AiAnalystView'));
-import DesignView from './components/DesignView';
-import AgronomyView from './components/AgronomyView';
-import StockView from './components/InventoryView';
-import AccountingView from './components/AccountingView';
-import FoundersView, { type VaultTab } from './components/FoundersView';
-import ToolsView, { type ToolsViewProps, type ToolsTab } from './components/ToolsView';
-import PersonalizationView from './components/PersonalizationView';
-import CommunicationHubPanel from './components/CommunicationHubPanel';
-import AdminView from './components/AdminView';
-import LogsView from './components/LogsView';
-import ProfileView from './components/ProfileView'; 
-import HelpAndGuideView from './components/HelpAndGuideView';
+const DesignView = React.lazy(() => import('./components/DesignView'));
+const AgronomyView = React.lazy(() => import('./components/AgronomyView'));
+const StockView = React.lazy(() => import('./components/InventoryView'));
+const AccountingView = React.lazy(() => import('./components/AccountingView'));
+import type { VaultTab } from './components/FoundersView';
+const FoundersView = React.lazy(() => import('./components/FoundersView'));
+import type { ToolsViewProps, ToolsTab } from './components/ToolsView';
+const ToolsView = React.lazy(() => import('./components/ToolsView'));
+const PersonalizationView = React.lazy(() => import('./components/PersonalizationView'));
+const CommunicationHubPanel = React.lazy(() => import('./components/CommunicationHubPanel'));
+const AdminView = React.lazy(() => import('./components/AdminView'));
+const LogsView = React.lazy(() => import('./components/LogsView'));
+const ProfileView = React.lazy(() => import('./components/ProfileView'));
+const HelpAndGuideView = React.lazy(() => import('./components/HelpAndGuideView'));
 import LoginModal from './components/LoginModal';
 import RegistrationModal from './components/RegistrationModal';
 import PostRegistrationChoiceModal from './components/PostRegistrationChoiceModal';
@@ -27,10 +29,12 @@ import LocalServerModal from './components/LocalServerModal';
 const AiBalanceTopUpModal = React.lazy(() => import('./components/AiBalanceTopUpModal'));
 const AiKeyDiagnosticsModal = React.lazy(() => import('./components/AiKeyDiagnosticsModal').then(m => ({ default: m.AiKeyDiagnosticsModal })));
 const AiManagementConsoleModal = React.lazy(() => import('./components/AiManagementConsoleModal').then(m => ({ default: m.AiManagementConsoleModal })));
+const CustomerFeedbackAgentModal = React.lazy(() => import('./components/CustomerFeedbackAgentModal').then(m => ({ default: m.CustomerFeedbackAgentModal })));
+import { recordClientRuntimeLog } from './services/aiGovernanceService';
 import { SmartOfflineDisconnectModal, ReSyncNotificationPrompt } from './components/SmartOfflineDisconnectModal';
 import TicketManager from './components/TicketManager';
 import { generateAgriBusinessAnalysis, analyzePlantDisease, generateDocumentComparison, generateSoilAnalysis } from './services/geminiService';
-import DataStateAuditor from './components/SystemManagement/DataStateAuditor';
+const DataStateAuditor = React.lazy(() => import('./components/SystemManagement/DataStateAuditor'));
 import { SyncConflictModal } from './components/SystemManagement/SyncConflictModal';
 const HardwareLabs = React.lazy(() => import('./components/SystemManagement/HardwareLabs'));
 const ExternalModuleModal = React.lazy(() => import('./components/ExternalModuleModal').then(m => ({ default: m.ExternalModuleModal })));
@@ -38,16 +42,16 @@ import { ExternalBridgeSettingsModal } from './components/ExternalBridgeSettings
 import { launchExternalModule, openExternalBridgeSettings, type PreparedBridgeSession } from './services/ExternalModuleBridge';
 import type { DeviceRegistryRecord, ExternalModuleId, ExternalTelemetryReturn } from './types/hardwareContract';
 import { FloatingLabsSwitcher } from './components/SystemManagement/FloatingLabsSwitcher';
-import RootAdminView from './components/RootAdminView';
+const RootAdminView = React.lazy(() => import('./components/RootAdminView'));
 import { MapComponentProps } from './components/MapComponent';
 import { safeStorage } from './services/storageService';
 import { initGlobalHardwareScannerListener } from './utils/hardwareScannerBus';
 import { resolveCompanyTicketOrJoin } from './utils/companyTicketActions';
 import { getPathForAppMode, parsePathToAppMode, getAppModeLabel, isReservedStandalonePath } from './utils/appRoutes';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Sun, Moon } from 'lucide-react';
 import { checkModuleAccess, canUseManagementTools, canUseDraftPlanner, JoinRequest, User, Organization, Membership, AppMode, SystemLog, InventoryItem, InventoryTransaction, HarvestEvent, HarvestEntry, Pallet, HarvestLog, Account, Transaction, Role, Employee, DailyLogEntry, WorkAssignment, Machinery, EmployeeGroup, ForumPost, Listing, Bid, Review, Alert, Project, ProjectData, PlantationFeature, Layer, AreaPlantationFeature, NutritionPlan, PlanExecution, DashboardWidget, ActiveDrawingTool, FeatureType, LinePlantationFeature, SeedlingPlantationFeature, VarietyRule, AiReport, SoilAnalysisResult, UploadedDocument, PlantDiseaseAnalysis, SoilData, AnalysisResult, GroundingSource, AssistantMessage, NotePlantationFeature, Permission, ALL_PERMISSIONS, Supplier, PurchaseOrder, OperationalLog, Note, UserRole, OrganizationTicket, WorkExperience, Crop, isValidCoordinate, LocalServerConfig, MaterialUsed, AssignedVehicle, StockTransaction, HarvestedProduce } from './types';
-import MyWorkView from './components/MyWorkView';
-import DraftPlanner from './worker/DraftPlanner';
+const MyWorkView = React.lazy(() => import('./components/MyWorkView'));
+const DraftPlanner = React.lazy(() => import('./worker/DraftPlanner'));
 import { CreateOrganizationModal } from './components/CreateOrganizationModal';
 import { useJoinRequests, approveJoinRequestTransactional, declineJoinRequest } from './worker/joinRequestsService';
 import { useLanguage } from './contexts/LanguageContext';
@@ -74,9 +78,7 @@ import LiveMapShowcaseOverlay from './components/LiveMapShowcaseOverlay';
 import { useProjectManagement } from './hooks/useProjectManagement';
 import { handleFirestoreError, sanitizeFeatureForFirestore, sanitizeOrganizationForFirestore, testFirebaseConnection, sanitizeObject } from './lib/firebaseUtils';
 const AdvancedAnalytics = React.lazy(() => import('./features/AdvancedAnalytics').then(m => ({ default: m.AdvancedAnalytics })));
-import { ThemeProvider } from './contexts/ThemeContext';
-import ThemeColorStudio from './components/ThemeColorStudio';
-import LetterColorStudio from './components/LetterColorStudio';
+import { ThemeProvider, useAppTheme } from './contexts/ThemeContext';
 import GlobalSpotlightSearch from './components/GlobalSpotlightSearch';
 
 import { USE_FIREBASE } from './config';
@@ -257,7 +259,8 @@ const App: React.FC = () => {
     }, [syncBrowserPath, setAppMode]);
     const [foundersInitialTab, setFoundersInitialTab] = useState<VaultTab | null>(null);
     const [toolsInitialTab, setToolsInitialTab] = useState<ToolsTab | null>(null);
-    const [labTab, setLabTab] = useState<'hardware' | 'devices_map' | 'theme' | 'letters' | 'analytics'>('hardware');
+    const { isDark: isAppDark, toggleDarkLight } = useAppTheme();
+    const [labTab, setLabTab] = useState<'hardware' | 'devices_map' | 'analytics'>('hardware');
     const [hardwareSubTab, setHardwareSubTab] = useState<string>(() => {
         return safeStorage.getItem('agrimap_hardware_subtab') || 'bluetooth';
     });
@@ -465,13 +468,23 @@ const App: React.FC = () => {
             setAppMode('labs');
         };
 
+        const handleOpenToolsTab = (e: Event) => {
+            const tab = (e as CustomEvent).detail as ToolsTab | undefined;
+            if (tab) {
+                setToolsInitialTab(tab);
+            }
+            setAppMode('tools');
+        };
+
         window.addEventListener('agrimap-switch-mode', handleSwitchMode);
         window.addEventListener('agrimap_set_mode', handleSetMode);
         window.addEventListener('agrimap_open_hardware_tab', handleOpenHardwareTab);
+        window.addEventListener('agrimap_open_tools_tab', handleOpenToolsTab);
         return () => {
             window.removeEventListener('agrimap-switch-mode', handleSwitchMode);
             window.removeEventListener('agrimap_set_mode', handleSetMode);
             window.removeEventListener('agrimap_open_hardware_tab', handleOpenHardwareTab);
+            window.removeEventListener('agrimap_open_tools_tab', handleOpenToolsTab);
         };
     }, []);
 
@@ -994,9 +1007,29 @@ const App: React.FC = () => {
     const [aiConsoleTab, setAiConsoleTab] = useState<'diagnostics' | 'billing' | 'keys' | 'engine'>('diagnostics');
     const [aiConsoleNotice, setAiConsoleNotice] = useState<any>(null);
     const [aiConsoleReason, setAiConsoleReason] = useState<string | undefined>(undefined);
+    const [isFeedbackAgentOpen, setIsFeedbackAgentOpen] = useState(false);
     const [activeExternalSession, setActiveExternalSession] = useState<PreparedBridgeSession | null>(null);
     const [bridgeSettingsModal, setBridgeSettingsModal] = useState<{ isOpen: boolean; moduleId?: ExternalModuleId }>({ isOpen: false });
     const [readDiagnosisIds, setReadDiagnosisIds] = useState<string[]>(() => safeStorage.safeParse(localStorage.getItem('agrimap_read_diagnoses'), []));
+
+    useEffect(() => {
+        const onOpenFeedback = () => setIsFeedbackAgentOpen(true);
+        const onWinError = (ev: ErrorEvent) => {
+            recordClientRuntimeLog('JS_RUNTIME_ERR', ev.message || 'Unhandled runtime error');
+        };
+        const onUnhandledRejection = (ev: PromiseRejectionEvent) => {
+            const msg = typeof ev.reason === 'string' ? ev.reason : ev.reason?.message || 'Unhandled promise rejection';
+            recordClientRuntimeLog('PROMISE_REJ', msg);
+        };
+        window.addEventListener('agrimap:open_feedback_agent', onOpenFeedback);
+        window.addEventListener('error', onWinError);
+        window.addEventListener('unhandledrejection', onUnhandledRejection);
+        return () => {
+            window.removeEventListener('agrimap:open_feedback_agent', onOpenFeedback);
+            window.removeEventListener('error', onWinError);
+            window.removeEventListener('unhandledrejection', onUnhandledRejection);
+        };
+    }, []);
 
     useEffect(() => {
         const onOpenExternalModule = (e: Event) => {
@@ -1777,17 +1810,23 @@ const App: React.FC = () => {
         const resumeRegistration = async () => {
             if (currentUser && currentUser.id !== 'guest' && pendingOrgData && tempBoundaryGeometry) {
                 console.log("[App] Resuming organization registration for:", pendingOrgData.name);
+                const pendingCropNames = Array.isArray(pendingOrgData.crops)
+                    ? pendingOrgData.crops
+                    : (pendingOrgData.selectedCrops || []).map((c: any) => typeof c === 'string' ? c : c.name);
                 
                 const newOrg: Organization = {
                     id: `org-${Date.now()}`,
                     uniqueId: `Comp-${Math.floor(1000 + Math.random() * 9000)}`,
                     name: pendingOrgData.name,
                     legalName: pendingOrgData.name,
-                    registrationNumber: '',
-                    taxNumber: '',
-                    type: pendingOrgData.type,
-                    agricultureType: pendingOrgData.agricultureType,
-                    isDiscoverable: pendingOrgData.isDiscoverable,
+                    registrationNumber: pendingOrgData.taxNumber || '',
+                    taxNumber: pendingOrgData.taxNumber || '',
+                    phoneNumber: pendingOrgData.phone || currentUser.phone || '',
+                    region: pendingOrgData.region || currentUser.region || '',
+                    areaHa: pendingOrgData.areaHa ?? pendingOrgData.area ?? 0,
+                    type: pendingOrgData.type || 'LTD',
+                    agricultureType: pendingOrgData.agricultureType || 'General',
+                    isDiscoverable: pendingOrgData.isDiscoverable ?? true,
                     status: 'active',
                     createdAt: new Date().toISOString(),
                     createdBy: currentUser.id,
@@ -1797,6 +1836,8 @@ const App: React.FC = () => {
                     isPaid: false,
                     tier: 'Free',
                     country: 'Georgia',
+                    crops: pendingCropNames,
+                    plantationCrops: pendingCropNames,
                     areaGeometry: tempBoundaryGeometry,
                     location: tempBoundaryGeometry[0]
                 };
@@ -1805,13 +1846,13 @@ const App: React.FC = () => {
                     id: `${currentUser.id}_${newOrg.id}`,
                     userId: currentUser.id,
                     organizationId: newOrg.id,
-                    role: pendingOrgData.role,
+                    role: pendingOrgData.role || 'Founder',
                     status: 'active',
                     joinedAt: new Date().toISOString(),
                     permissionLevel: 'admin'
                 };
 
-                await handleAddOrg(newOrg, newMem, pendingOrgData.selectedCrops);
+                await handleAddOrg(newOrg, newMem, pendingOrgData.selectedCrops || pendingOrgData.crops);
                 setPendingOrgData(null);
                 setTempBoundaryGeometry(null);
                 setAppMode('dashboard');
@@ -1820,6 +1861,19 @@ const App: React.FC = () => {
         };
         resumeRegistration();
     }, [currentUser, pendingOrgData, tempBoundaryGeometry]);
+
+    useEffect(() => {
+        const handleStartMapReg = (e: Event) => {
+            const detail = (e as CustomEvent).detail;
+            if (!detail) return;
+            setPendingOrgData(detail);
+            setAppMode('design');
+            setActiveDrawingTool({ tool: 'boundary', color: '#16a34a' });
+            setIsRegisteringOnMap(true);
+        };
+        window.addEventListener('agrimap_start_map_registration', handleStartMapReg);
+        return () => window.removeEventListener('agrimap_start_map_registration', handleStartMapReg);
+    }, []);
 
     const handleDocumentUpload = async (files: FileList) => {
         for (let i = 0; i < files.length; i++) {
@@ -2219,7 +2273,6 @@ const App: React.FC = () => {
                 batch.delete(doc(db, 'organizations', id));
                 
                 await batch.commit();
-                toast.success(`Organization "${name}" and all associated data deleted.`);
             }
 
             // Always update local state
@@ -2229,12 +2282,55 @@ const App: React.FC = () => {
             setMemberships(prev => prev.filter(m => m.organizationId !== id));
             
             if (activeOrgId === id) setActiveOrgId(null);
+            toast.success(
+                language === 'ka'
+                    ? `კომპანია "${name}" და მისი მონაცემები წაიშალა.`
+                    : `Organization "${name}" and all associated data deleted.`
+            );
             logActivity("Delete Organization", 'profile', 'success', `Permanent deletion of ${name}.`);
         } catch (error) {
             handleFirestoreError(error, 'delete', `organizations/${id}`);
-            toast.error("Deletion failed. Check your permissions.");
+            toast.error(language === 'ka' ? "წაშლა ვერ მოხერხდა. შეამოწმეთ უფლებები." : "Deletion failed. Check your permissions.");
         }
     };
+
+    const handleToggleCancelOrg = (orgId: string, isCancelled: boolean) => {
+        const targetOrg = organizations.find(o => o.id === orgId);
+        const newStatus = isCancelled ? 'cancelled' : 'active';
+        setOrganizations(prev => prev.map(o => {
+            if (o.id !== orgId) return o;
+            return { ...o, status: newStatus as any, isPaused: isCancelled };
+        }));
+        if (USE_FIREBASE && auth.currentUser) {
+            setDoc(doc(db, 'organizations', orgId), { status: newStatus, isPaused: isCancelled }, { merge: true }).catch(console.error);
+        }
+        toast.success(
+            isCancelled
+                ? (language === 'ka' ? `კომპანია "${targetOrg?.name || ''}" გაუქმდა / შეჩერდა` : `Company "${targetOrg?.name || ''}" cancelled`)
+                : (language === 'ka' ? `კომპანია "${targetOrg?.name || ''}" აღდგა და გააქტიურდა` : `Company "${targetOrg?.name || ''}" restored`)
+        );
+    };
+
+    useEffect(() => {
+        const onDeleteEvent = (e: Event) => {
+            const detail = (e as CustomEvent).detail;
+            if (detail?.id) {
+                handleDeleteOrganization(detail.id, detail.name || '', true);
+            }
+        };
+        const onCancelEvent = (e: Event) => {
+            const detail = (e as CustomEvent).detail;
+            if (detail?.orgId) {
+                handleToggleCancelOrg(detail.orgId, Boolean(detail.isCancelled));
+            }
+        };
+        window.addEventListener('agrimap_delete_org', onDeleteEvent);
+        window.addEventListener('agrimap_toggle_cancel_org', onCancelEvent);
+        return () => {
+            window.removeEventListener('agrimap_delete_org', onDeleteEvent);
+            window.removeEventListener('agrimap_toggle_cancel_org', onCancelEvent);
+        };
+    }, [organizations, plantationFeatures, layers, employees, crops, memberships, activeOrgId, language]);
 
     const handleResetSystem = async () => {
         if (!isRoot) {
@@ -2963,11 +3059,14 @@ const App: React.FC = () => {
                     uniqueId: `Comp-${Math.floor(1000 + Math.random() * 9000)}`,
                     name: pendingOrgData.name,
                     legalName: pendingOrgData.name,
-                    registrationNumber: '',
-                    taxNumber: '',
-                    type: pendingOrgData.type,
-                    agricultureType: pendingOrgData.agricultureType,
-                    isDiscoverable: pendingOrgData.isDiscoverable,
+                    registrationNumber: pendingOrgData.taxNumber || '',
+                    taxNumber: pendingOrgData.taxNumber || '',
+                    phoneNumber: pendingOrgData.phone || currentUser.phone || '',
+                    region: pendingOrgData.region || currentUser.region || '',
+                    areaHa: pendingOrgData.areaHa ?? pendingOrgData.area ?? 0,
+                    type: pendingOrgData.type || 'LTD',
+                    agricultureType: pendingOrgData.agricultureType || 'General',
+                    isDiscoverable: pendingOrgData.isDiscoverable ?? true,
                     status: 'active',
                     createdAt: new Date().toISOString(),
                     createdBy: currentUser.id,
@@ -2977,6 +3076,12 @@ const App: React.FC = () => {
                     isPaid: false,
                     tier: 'Free',
                     country: 'Georgia',
+                    crops: Array.isArray(pendingOrgData.crops)
+                        ? pendingOrgData.crops
+                        : (pendingOrgData.selectedCrops || []).map((c: any) => typeof c === 'string' ? c : c.name),
+                    plantationCrops: Array.isArray(pendingOrgData.crops)
+                        ? pendingOrgData.crops
+                        : (pendingOrgData.selectedCrops || []).map((c: any) => typeof c === 'string' ? c : c.name),
                     areaGeometry: geometry,
                     location: geometry[0]
                 };
@@ -2985,7 +3090,7 @@ const App: React.FC = () => {
                     id: `${currentUser.id}_${newOrg.id}`,
                     userId: currentUser.id,
                     organizationId: newOrg.id,
-                    role: pendingOrgData.role,
+                    role: pendingOrgData.role || 'Founder',
                     status: 'active',
                     joinedAt: new Date().toISOString(),
                     permissionLevel: 'admin'
@@ -2993,7 +3098,7 @@ const App: React.FC = () => {
 
                 try {
                     console.log("[App] Calling handleAddOrg from map draw...");
-                    await handleAddOrg(newOrg, newMem, pendingOrgData.selectedCrops);
+                    await handleAddOrg(newOrg, newMem, pendingOrgData.selectedCrops || pendingOrgData.crops);
                     setLastRegisteredOrgName(newOrg.name);
                     setPendingOrgData(null);
                     setShowPostRegChoice(true); // Show the choice modal
@@ -6571,6 +6676,12 @@ const App: React.FC = () => {
             onConsumeInitialTab: () => setToolsInitialTab(null),
             renderLogsView: renderSystemLogsView,
             renderSuperAdminView: isSystemAdmin || isRoot ? renderSuperAdminView : undefined,
+            soilAnalysisResult,
+            nutritionPlans: nutritionPlans || [],
+            planExecutions: planExecutions || [],
+            installedDevices: mergedDeviceRegistry,
+            onNavigateMode: (mode) => setAppMode(mode as any),
+            onOpenFeedbackAgent: currentUser ? () => setIsFeedbackAgentOpen(true) : undefined,
         });
 
         switch (appMode) {
@@ -6592,6 +6703,8 @@ const App: React.FC = () => {
                     onSwitchRole={handleSwitchRole}
                     onDeleteAccount={handleDeleteAccount}
                     onUpdateOrg={handleUpdateOrg}
+                    onDeleteOrganization={handleDeleteOrganization}
+                    onToggleCancelOrg={handleToggleCancelOrg}
                     users={users}
                     organizations={organizations} 
                     discoverableOrganizations={discoverableOrganizations}
@@ -6678,6 +6791,13 @@ const App: React.FC = () => {
                     organizations={organizations}
                     crops={crops}
                     forwardedPartnerData={forwardedPartnerData}
+                    inventoryItems={canManageActiveOrg ? (inventoryItems || []) : []}
+                    stockTransactions={canManageActiveOrg ? (stockTransactions || []) : []}
+                    nutritionPlans={canManageActiveOrg ? (nutritionPlans || []) : []}
+                    workAssignments={canManageActiveOrg ? (workAssignments || []) : []}
+                    dailyLogs={canManageActiveOrg ? (dailyLogs || []) : []}
+                    harvestEvents={canManageActiveOrg ? (activeHarvestEvents || []) : []}
+                    accounts={canManageActiveOrg ? (accounts || []) : []}
                     activeOrgId={canManageActiveOrg ? activeOrgId : null}
                     currentUser={currentUser}
                     onAddTask={canManageActiveOrg ? handleAddTask : undefined}
@@ -7029,6 +7149,8 @@ const App: React.FC = () => {
                 organizations={organizations}
                 onUpdateOrganization={(updatedOrg) => setOrganizations(prev => prev.map(o => o.id === updatedOrg.id ? updatedOrg : o))}
                 onAddOrg={handleAddOrg}
+                onDeleteOrganization={handleDeleteOrganization}
+                onToggleCancelOrg={handleToggleCancelOrg}
                 onSwitchOrg={handleSwitchOrg}
                 onUpdateUser={setCurrentUser}
                 onStartMapRegistration={(regData) => {
@@ -7037,6 +7159,14 @@ const App: React.FC = () => {
                     setIsRegisteringOnMap(true);
                     toast.info(language === 'ka' ? "მონიშნეთ კომპანიის მიწის ნაკვეთის საზღვარი რუკაზე" : "Draw company land boundary on the map");
                 }}
+                soilAnalysisResult={soilAnalysisResult}
+                nutritionPlans={nutritionPlans || []}
+                planExecutions={planExecutions || []}
+                workAssignments={workAssignments || []}
+                dailyLogs={dailyLogs || []}
+                harvestEvents={activeHarvestEvents || []}
+                harvestEntries={harvestEntries || []}
+                installedDevices={mergedDeviceRegistry}
             />;
             case 'agronomy': 
                 if (!activeOrgId) return <EnterpriseLock onSwitchToFounders={() => setAppMode('founders')} />;
@@ -7148,6 +7278,40 @@ const App: React.FC = () => {
                                         <div className="text-base font-bold text-[#163022]">3D Flight &amp; Seedling Scan</div>
                                         <p className="text-xs text-[#4A6753]">Open 3D mission planner, waypoint execution, and dried-seedling diagnosis.</p>
                                     </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHardwareSubTab('tissue_analysis');
+                                            setLabTab('hardware');
+                                        }}
+                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-emerald-600 transition-colors cursor-pointer space-y-2"
+                                    >
+                                        <div className="text-xs font-mono uppercase tracking-wider text-emerald-700">AI Tissue Vision</div>
+                                        <div className="text-base font-bold text-[#163022]">{language === 'ka' ? 'AI ფოთლის ქსოვილის ანალიზი' : 'AI Plant Tissue Analysis'}</div>
+                                        <p className="text-xs text-[#4A6753]">
+                                            {language === 'ka'
+                                                ? 'მულტი-კამერა ფოთლის დიაგნოსტიკა, ნიადაგთან/კვებასთან შედარება, მოსავლის პროგნოზი და სურათების ავტო-წაშლა.'
+                                                : 'Daily multi-camera leaf diagnostics correlated with soil, nutrition & treatments, orchard yield forecast, zero image storage.'}
+                                        </p>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHardwareSubTab('network_scanner');
+                                            setLabTab('hardware');
+                                        }}
+                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-cyan-600 transition-colors cursor-pointer space-y-2"
+                                    >
+                                        <div className="text-xs font-mono uppercase tracking-wider text-cyan-700">Network Scanner</div>
+                                        <div className="text-base font-bold text-[#163022]">{language === 'ka' ? 'ონლაინ მოწყობილობების სკანერი' : 'Online Device Finder & Integrator'}</div>
+                                        <p className="text-xs text-[#4A6753]">
+                                            {language === 'ka'
+                                                ? 'ქსელში ჩართული NVR, კამერების, დრონების, GPS და სენსორების აღმოჩენა და სისტემაში ინტეგრაცია.'
+                                                : 'Discover online LAN NVRs, IP cameras, drones, GPS rovers, soil probes, and weather stations and integrate them into the system.'}
+                                        </p>
+                                    </button>
                                 </div>
                             </div>
                         </main>
@@ -7189,6 +7353,28 @@ const App: React.FC = () => {
                                         🗺️ GPS &amp; IoT Fleet
                                     </button>
                                     <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHardwareSubTab('network_scanner');
+                                            setLabTab('hardware');
+                                            window.dispatchEvent(new CustomEvent('agrimap_open_hardware_tab', { detail: 'network_scanner' }));
+                                        }}
+                                        className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer bg-white text-[#244130] border border-[#CFDCCB] hover:bg-cyan-600 hover:text-white hover:border-cyan-700 shadow-2xs"
+                                    >
+                                        📡 {language === 'ka' ? 'ქსელის სკანერი' : 'Network Scanner'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHardwareSubTab('tissue_analysis');
+                                            setLabTab('hardware');
+                                            window.dispatchEvent(new CustomEvent('agrimap_open_hardware_tab', { detail: 'tissue_analysis' }));
+                                        }}
+                                        className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer bg-white text-[#244130] border border-[#CFDCCB] hover:bg-emerald-600 hover:text-white hover:border-emerald-700 shadow-2xs"
+                                    >
+                                        🌿 {language === 'ka' ? 'AI ქსოვილის ანალიზი' : 'AI Tissue Analysis'}
+                                    </button>
+                                    <button
                                         onClick={() => setLabTab('hardware')}
                                         data-active={labTab === 'hardware' ? "true" : "false"}
                                         className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${
@@ -7200,28 +7386,6 @@ const App: React.FC = () => {
                                         🔌 Hardware & Devices
                                     </button>
                                     <button
-                                        onClick={() => setLabTab('theme')}
-                                        data-active={labTab === 'theme' ? "true" : "false"}
-                                        className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${
-                                            labTab === 'theme'
-                                                ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
-                                                : 'bg-white text-[#244130] border-[#CFDCCB] hover:bg-emerald-600 hover:text-white shadow-2xs'
-                                        }`}
-                                    >
-                                        🎨 Theme & Colors Studio
-                                    </button>
-                                    <button
-                                        onClick={() => setLabTab('letters')}
-                                        data-active={labTab === 'letters' ? "true" : "false"}
-                                        className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border ${
-                                            labTab === 'letters'
-                                                ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-xs font-black'
-                                                : 'bg-white text-[#244130] border-[#CFDCCB] hover:bg-amber-500 hover:text-slate-950 shadow-2xs'
-                                        }`}
-                                    >
-                                        🔤 All Letters & Menubars Color
-                                    </button>
-                                    <button
                                         onClick={() => setLabTab('analytics')}
                                         data-active={labTab === 'analytics' ? "true" : "false"}
                                         className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${
@@ -7230,7 +7394,34 @@ const App: React.FC = () => {
                                                 : 'bg-white text-[#244130] border-[#CFDCCB] hover:bg-indigo-600 hover:text-white shadow-2xs'
                                         }`}
                                     >
-                                        🧠 Intelligence
+                                        🧠 {language === 'ka' ? 'ინტელექტი' : 'Intelligence'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            toggleDarkLight();
+                                            toast.success(
+                                                isAppDark
+                                                    ? (language === 'ka' ? 'გადაირთო ნათელ რეჟიმზე (Light Mode)' : 'Switched to Light Mode')
+                                                    : (language === 'ka' ? 'გადაირთო მუქ რეჟიმზე (Dark Mode)' : 'Switched to Dark Mode')
+                                            );
+                                        }}
+                                        aria-label={language === 'ka' ? 'ნათელი და მუქი რეჟიმის გადართვა' : 'Toggle Dark and Light Mode'}
+                                        className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer border shadow-2xs ${
+                                            isAppDark
+                                                ? 'bg-slate-900 text-amber-300 border-slate-700 hover:bg-slate-800'
+                                                : 'bg-white text-slate-800 border-[#CFDCCB] hover:bg-slate-900 hover:text-white hover:border-slate-900'
+                                        }`}
+                                    >
+                                        {isAppDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                                        <span>
+                                            {isAppDark
+                                                ? (language === 'ka' ? 'მუქი რეჟიმი · ჩართულია' : 'Dark Mode · On')
+                                                : (language === 'ka' ? 'ნათელი რეჟიმი · ჩართულია' : 'Light Mode · On')}
+                                        </span>
+                                        <span className={`inline-flex items-center w-9 h-5 rounded-full p-0.5 transition-colors ${isAppDark ? 'bg-amber-400 justify-end' : 'bg-slate-300 justify-start'}`}>
+                                            <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
+                                        </span>
                                     </button>
                                 </div>
                             </div>
@@ -7246,6 +7437,14 @@ const App: React.FC = () => {
                                     mapCenter={mapProps.center || [41.9023, 44.5]}
                                     fullScreenMap={false}
                                     initialTab={hardwareSubTab as any}
+                                    currentUser={currentUser}
+                                    soilAnalysisResult={soilAnalysisResult}
+                                    nutritionPlans={nutritionPlans || []}
+                                    planExecutions={planExecutions || []}
+                                    workAssignments={workAssignments || []}
+                                    dailyLogs={dailyLogs || []}
+                                    harvestEvents={activeHarvestEvents || []}
+                                    harvestEntries={harvestEntries || []}
                                     onOpenDevicesMap={() => launchExternalModule({
                                         moduleId: 'gps_iot',
                                         orgId: activeOrgId || 'personal',
@@ -7260,14 +7459,6 @@ const App: React.FC = () => {
                                     onSelectLabTab={(tab: string) => setLabTab(tab as any)}
                                 />
                                 </React.Suspense>
-                            )}
-
-                            {labTab === 'theme' && (
-                                <ThemeColorStudio />
-                            )}
-
-                            {labTab === 'letters' && (
-                                <LetterColorStudio />
                             )}
 
                             {labTab === 'analytics' && (
@@ -7642,8 +7833,7 @@ const App: React.FC = () => {
                     onOpenNotes={() => window.dispatchEvent(new CustomEvent('agrimap_open_voice_notes'))}
                     notesCount={notes?.length || 0}
                     onOpenThemeStudio={() => {
-                        setAppMode('labs');
-                        setLabTab('theme');
+                        toggleDarkLight();
                     }}
                     onOpenGlobalSearch={() => setIsSpotlightOpen(true)}
                     onOpenAiTopUp={() => {
@@ -7661,7 +7851,16 @@ const App: React.FC = () => {
                         <VerificationBanner email={currentUser.email} onResend={handleSendVerification} onRefresh={handleRefreshUser} />
                     )}
                     <ErrorBoundary key={appMode} fallbackTitle="Module View Error">
-                        {renderContent()}
+                        <React.Suspense
+                            fallback={
+                                <div className="flex-1 flex flex-col items-center justify-center p-12 gap-3 text-slate-500">
+                                    <div className="w-8 h-8 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
+                                    <span className="text-xs font-bold uppercase tracking-widest">Loading workspace module...</span>
+                                </div>
+                            }
+                        >
+                            {renderContent()}
+                        </React.Suspense>
                     </ErrorBoundary>
                 </div>
                 <MobileNav 
@@ -7724,6 +7923,7 @@ const App: React.FC = () => {
                             onNavigateMode={(mode) => setAppMode(mode as any)}
                             onAddTask={canManageActiveOrg ? handleAddTask : undefined}
                             onAddNutritionPlan={canManageActiveOrg ? handleUpsertNutritionPlan : undefined}
+                            onOpenFeedbackAgent={currentUser ? () => setIsFeedbackAgentOpen(true) : undefined}
                         />
                     </div>
                 </div>
@@ -7882,12 +8082,16 @@ const App: React.FC = () => {
                 onApproveJoinRequest={handleApproveJoinRequest}
                 onDeclineJoinRequest={handleDeclineJoinRequest}
             />
-            <DataStateAuditor 
-                isOpen={isDataStateAuditorOpen} 
-                onClose={() => setIsDataStateAuditorOpen(false)} 
-                inventoryItems={inventoryItems}
-                onSetInventoryItems={setInventoryItems}
-            />
+            {isDataStateAuditorOpen && (
+                <React.Suspense fallback={null}>
+                    <DataStateAuditor 
+                        isOpen={isDataStateAuditorOpen} 
+                        onClose={() => setIsDataStateAuditorOpen(false)} 
+                        inventoryItems={inventoryItems}
+                        onSetInventoryItems={setInventoryItems}
+                    />
+                </React.Suspense>
+            )}
             <SyncConflictModal 
                 isOpen={isSyncConflictModalOpen} 
                 onClose={() => setIsSyncConflictModalOpen(false)} 
@@ -7919,10 +8123,14 @@ const App: React.FC = () => {
                 isOpen={isDraftCreateOrgModalOpen}
                 onClose={() => setIsDraftCreateOrgModalOpen(false)}
                 user={currentUser}
+                organizations={organizations}
+                memberships={memberships}
                 onAddOrg={(org, mem, selectedCrops) => {
                     handleAddOrg(org, mem, selectedCrops);
                     setIsDraftCreateOrgModalOpen(false);
                 }}
+                onDeleteOrganization={handleDeleteOrganization}
+                onToggleCancelOrg={handleToggleCancelOrg}
                 onSwitchOrg={handleSwitchOrg}
                 onUpdateUser={handleUpdateUser}
                 onStartMapRegistration={(regData) => {
@@ -7964,9 +8172,12 @@ const App: React.FC = () => {
                 onSave={(newConfig) => {
                     setLocalServerConfig(newConfig);
                     localStorage.setItem('agrimap-local-config', JSON.stringify(newConfig));
-                    toast.success("Local Server Node Initialized");
+                    toast.success("Network & AI Engine settings saved");
                 }}
                 onPushToCloud={handlePushToCloud}
+                currentUser={currentUser}
+                activeOrganization={organizations.find(o => o.id === activeOrgId) || null}
+                isKa={language === 'ka'}
             />
             <SmartOfflineDisconnectModal 
                 isOpen={showSmartDisconnectModal}
@@ -8028,8 +8239,7 @@ const App: React.FC = () => {
                 onOpenMeet={handleOpenMeetHub}
                 onOpenLocalServerConfig={() => setIsLocalServerModalOpen(true)}
                 onOpenThemeStudio={() => {
-                    setAppMode('labs');
-                    setLabTab('theme');
+                    toggleDarkLight();
                 }}
                 onToggleOffline={handleToggleOffline}
                 isManualOffline={isManualOffline}
@@ -8074,6 +8284,26 @@ const App: React.FC = () => {
                     reasonNotice={aiConsoleReason}
                     isKa={language === 'ka'}
                     allUsers={users}
+                    activeOrgId={activeOrgId}
+                    organizations={organizations}
+                    localServerConfig={localServerConfig}
+                    onUpdateLocalServerConfig={(cfg) => {
+                        setLocalServerConfig(cfg);
+                        localStorage.setItem('agrimap-local-config', JSON.stringify(cfg));
+                    }}
+                />
+                </React.Suspense>
+            )}
+            {isFeedbackAgentOpen && (
+                <React.Suspense fallback={null}>
+                <CustomerFeedbackAgentModal
+                    isOpen={isFeedbackAgentOpen}
+                    onClose={() => setIsFeedbackAgentOpen(false)}
+                    currentUser={currentUser}
+                    activeOrgId={activeOrgId}
+                    organizations={organizations}
+                    currentModule={appMode}
+                    isKa={language === 'ka'}
                 />
                 </React.Suspense>
             )}

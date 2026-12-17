@@ -3,16 +3,27 @@ import cors from 'cors';
 import path from 'path';
 import http from 'http';
 import fs from 'fs';
+import os from 'os';
 import crypto from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { generateSmartLocalTextAnswer, extractCleanUserQuery } from './src/services/smartLocalAiEngine.ts';
+import {
+  dispatchMultiProviderAi,
+  getProvidersHealth,
+  getRouterConfig,
+  isAuthorizedRootAdminRequest,
+  runCustomerFeedbackAgent,
+  testSingleProvider,
+  updateRouterConfig
+} from './src/server/aiRouter.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const isProduction = process.env.NODE_ENV === 'production';
+const isCloudRun = Boolean(process.env.K_SERVICE || process.env.CLOUD_RUN_JOB);
 const portFlagIndex = process.argv.indexOf('--port');
 const cliPort =
   portFlagIndex !== -1 && process.argv[portFlagIndex + 1]
@@ -22,33 +33,46 @@ const envPort = process.env.PORT ? parseInt(process.env.PORT, 10) : undefined;
 const PORT =
   cliPort && !Number.isNaN(cliPort)
     ? cliPort
-    : !isProduction || envPort === 8080
-      ? 3000
-      : envPort && !Number.isNaN(envPort)
-        ? envPort
-        : 3000;
+    : isCloudRun && envPort && !Number.isNaN(envPort)
+      ? envPort
+      : !isProduction || envPort === 8080
+        ? 3000
+        : envPort && !Number.isNaN(envPort)
+          ? envPort
+          : 3000;
 
-// Auto-load .env if present on disk
-try {
-  const envPath = path.join(__dirname, '.env');
-  if (fs.existsSync(envPath)) {
-    const raw = fs.readFileSync(envPath, 'utf8');
-    raw.split('\n').forEach(line => {
-      const match = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)?\s*$/);
-      if (match) {
-        const k = match[1];
-        let v = (match[2] || '').trim().replace(/^["']|["']$/g, '');
-        if (!process.env[k]) {
-          process.env[k] = v;
+// Auto-load .env.local and .env if present on disk (for GitHub local runs & self-hosted deployments)
+for (const envFileName of ['.env.local', '.env']) {
+  try {
+    const envPath = path.join(__dirname, envFileName);
+    if (fs.existsSync(envPath)) {
+      const raw = fs.readFileSync(envPath, 'utf8');
+      raw.split('\n').forEach(line => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) return;
+        const match = trimmed.match(/^([A-Za-z0-9_]+)\s*=\s*(.*)?$/);
+        if (match) {
+          const k = match[1];
+          const v = (match[2] || '').trim().replace(/^["']|["']$/g, '');
+          if (v && !process.env[k]) {
+            process.env[k] = v;
+          }
         }
-      }
-    });
-  }
-} catch (e) {}
+      });
+    }
+  } catch (e) {}
+}
 
 export const PRIMARY_GEMINI_MODEL = 'gemini-4-hydrogen';
-export const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
-export const LIVE_GEMINI_MODEL = 'gemini-3.8-live';
+export const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const VERTEX_EXPRESS_DEFAULT_MODEL = 'gemini-4-hydrogen';
+export const VERTEX_EXPRESS_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+export const LIVE_GEMINI_MODEL = 'gemini-4-live';
+
+export function isVertexExpressApiKey(key?: string | null): boolean {
+  if (!key || typeof key !== 'string') return false;
+  return key.trim().startsWith('AQ.');
+}
 
 export function cleanApiKey(input?: string | null): string {
   if (!input || typeof input !== 'string') return '';
@@ -79,7 +103,23 @@ export function isPlaceholderApiKey(key?: string | null): boolean {
   return false;
 }
 
-export function normalizeGeminiModel(requestedModel?: string | null): string {
+export function normalizeGeminiModel(requestedModel?: string | null, isVertexExpress: boolean = false): string {
+  if (isVertexExpress) {
+    if (!requestedModel || typeof requestedModel !== 'string') return VERTEX_EXPRESS_DEFAULT_MODEL;
+    const m = requestedModel.trim().toLowerCase();
+    if (
+      m.startsWith('gemini-4') ||
+      m.startsWith('gemini-3.5') ||
+      m.startsWith('gemini-3.8') ||
+      m === 'gemini-flash-latest' ||
+      m.startsWith('gemini-1.5') ||
+      m.startsWith('gemini-2.0') ||
+      m === 'gemini-pro'
+    ) {
+      return VERTEX_EXPRESS_DEFAULT_MODEL;
+    }
+    return requestedModel.trim();
+  }
   if (!requestedModel || typeof requestedModel !== 'string') return PRIMARY_GEMINI_MODEL;
   const m = requestedModel.trim().toLowerCase();
   // Upgrade invalid/legacy models automatically to active Gemini 4 Hydrogen
@@ -97,9 +137,24 @@ export function normalizeGeminiModel(requestedModel?: string | null): string {
   return requestedModel.trim();
 }
 
+export function getModelsToTryForKey(
+  requestedModel: string | null | undefined,
+  useVertexExpress: boolean = false
+): string[] {
+  const primary = normalizeGeminiModel(requestedModel, useVertexExpress);
+  const candidates = [primary, PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
+  return Array.from(new Set(candidates));
+}
+
+export function getModesToTryForKey(apiKey?: string): Array<'gemini_developer_api' | 'vertex_ai_express'> {
+  if (isVertexExpressApiKey(apiKey)) {
+    return ['gemini_developer_api', 'vertex_ai_express'];
+  }
+  return ['gemini_developer_api'];
+}
+
 export function sanitizeGeminiConfig(model: string, config?: any): any {
-  if (!config || typeof config !== 'object') return config;
-  const sanitized = { ...config };
+  const sanitized = config && typeof config === 'object' ? { ...config } : {};
   // Gemini 4 models reject deprecated sampling parameters (temperature, topP, topK, candidateCount, thinkingBudget)
   if (model.startsWith('gemini-4')) {
     delete sanitized.temperature;
@@ -109,11 +164,15 @@ export function sanitizeGeminiConfig(model: string, config?: any): any {
     if (sanitized.thinkingConfig && typeof sanitized.thinkingConfig === 'object') {
       const tc = { ...sanitized.thinkingConfig };
       delete tc.thinkingBudget;
-      sanitized.thinkingConfig = Object.keys(tc).length > 0 ? tc : undefined;
-      if (!sanitized.thinkingConfig) delete sanitized.thinkingConfig;
+      if (typeof tc.thinkingLevel === 'string' && tc.thinkingLevel.toUpperCase() === 'MINIMAL') {
+        tc.thinkingLevel = 'LOW';
+      }
+      sanitized.thinkingConfig = Object.keys(tc).length > 0 ? tc : { thinkingLevel: 'LOW' };
+    } else if (model === 'gemini-4-hydrogen') {
+      sanitized.thinkingConfig = { thinkingLevel: 'LOW' };
     }
   }
-  return sanitized;
+  return Object.keys(sanitized).length > 0 ? sanitized : undefined;
 }
 
 let serverGenAI: GoogleGenAI | null = null;
@@ -225,31 +284,101 @@ function setCachedAiResponse(key: string | null, entry: Omit<AiResponseCacheEntr
   aiResponseCache.set(key, { ...entry, expiresAt: Date.now() + AI_CACHE_TTL_MS });
 }
 
-function resolveActiveServerKey(customKey?: string): string {
-  const candidates = [
-    cleanApiKey(customKey),
-    cleanApiKey(serverCustomKeyOverride),
-    cleanApiKey(process.env.GEMINI_API_KEY),
-    cleanApiKey(process.env.API_KEY),
-    cleanApiKey(process.env.VITE_GEMINI_API_KEY)
-  ];
-  for (const key of candidates) {
-    if (key && !isPlaceholderApiKey(key)) {
-      return key;
+const EXPLICIT_CUSTOM_GEMINI_ENV_NAMES = [
+  'CUSTOM_GEMINI_API_KEY',
+  'FREEAGRIMAP',
+  'FREE_AGRIMAP',
+  'FREE_GEMINI_API_KEY',
+  'TOOLS_GEMINI_API_KEY',
+  'GEMINI_TOOLS_API_KEY',
+  'GEMINI_API_KEY_TOOLS',
+  'VERTEX_API_KEY',
+  'VERTEX_AI_API_KEY',
+  'GOOGLE_CLOUD_API_KEY',
+  'TOOLS_API_KEY',
+  'TOOLS_KEY',
+  'TOOLS',
+  'USER_GEMINI_API_KEY',
+  'NEW_GEMINI_API_KEY',
+  'MY_GEMINI_API_KEY',
+  'API_KEY'
+];
+
+function listAllConfiguredGeminiKeys(customKey?: string): Array<{ key: string; envVarName: string }> {
+  const results: Array<{ key: string; envVarName: string }> = [];
+  const seenKeys = new Set<string>();
+  const pushIfValid = (raw: string | undefined, envVarName: string) => {
+    const k = cleanApiKey(raw);
+    if (k && !isPlaceholderApiKey(k) && !seenKeys.has(k)) {
+      seenKeys.add(k);
+      results.push({ key: k, envVarName });
+    }
+  };
+
+  pushIfValid(customKey, 'request_header');
+  pushIfValid(serverCustomKeyOverride, 'custom_runtime');
+
+  // Build case-insensitive map of process.env so e.g. "Tools", "TOOLS", "tools" all match
+  const envByLower = new Map<string, Array<{ actualName: string; rawVal: string | undefined }>>();
+  for (const [envName, rawVal] of Object.entries(process.env)) {
+    const lower = envName.toLowerCase();
+    const list = envByLower.get(lower) || [];
+    list.push({ actualName: envName, rawVal });
+    envByLower.set(lower, list);
+  }
+
+  // 1. Explicit custom / "Tools" / Vertex Express secrets first (case-insensitive)
+  for (const name of EXPLICIT_CUSTOM_GEMINI_ENV_NAMES) {
+    const matches = envByLower.get(name.toLowerCase()) || [];
+    for (const match of matches) {
+      pushIfValid(match.rawVal, match.actualName);
     }
   }
-  return '';
+
+  // 2. Any other user-created Gemini / Vertex Express secret starting with AIzaSy or AQ. (excluding Firebase/Maps/OAuth/legacy VITE)
+  for (const [envName, rawVal] of Object.entries(process.env)) {
+    if (envName === 'GEMINI_API_KEY' || envName === 'VITE_GEMINI_API_KEY') continue;
+    if (/FIREBASE|MAPS|OAUTH|CLIENT|URL|MODEL|PROJECT/i.test(envName)) continue;
+    const k = cleanApiKey(rawVal);
+    if (
+      k &&
+      ((k.startsWith('AIzaSy') && k.length >= 30) || (k.startsWith('AQ.') && k.length >= 25)) &&
+      !isPlaceholderApiKey(k)
+    ) {
+      pushIfValid(k, envName);
+    }
+  }
+
+  // 3. Standard GEMINI_API_KEY next
+  pushIfValid(process.env.GEMINI_API_KEY, 'GEMINI_API_KEY');
+
+  // 4. Legacy VITE_GEMINI_API_KEY last
+  pushIfValid(process.env.VITE_GEMINI_API_KEY, 'VITE_GEMINI_API_KEY');
+
+  return results;
 }
 
-function getServerGenAI(customKey?: string): GoogleGenAI {
+function resolveActiveServerKeyWithMeta(customKey?: string): { key: string; envVarName: string } {
+  const all = listAllConfiguredGeminiKeys(customKey);
+  return all[0] || { key: '', envVarName: 'none' };
+}
+
+function resolveActiveServerKey(customKey?: string): string {
+  return resolveActiveServerKeyWithMeta(customKey).key;
+}
+
+function getServerGenAI(customKey?: string, useVertexExpress: boolean = false): GoogleGenAI {
   const activeKey = resolveActiveServerKey(customKey);
 
   if (!activeKey) {
     throw new Error('SERVER_GEMINI_KEY_MISSING');
   }
 
-  if (!serverGenAI || currentServerKeyUsed !== activeKey) {
+  const cacheIdentity = `${useVertexExpress ? 'vertex' : 'gemini'}:${activeKey}`;
+
+  if (!serverGenAI || currentServerKeyUsed !== cacheIdentity) {
     serverGenAI = new GoogleGenAI({
+      ...(useVertexExpress ? { vertexai: true } : {}),
       apiKey: activeKey,
       httpOptions: {
         headers: {
@@ -257,35 +386,72 @@ function getServerGenAI(customKey?: string): GoogleGenAI {
         }
       }
     });
-    currentServerKeyUsed = activeKey;
+    currentServerKeyUsed = cacheIdentity;
   }
 
   return serverGenAI;
 }
 
+function getServerLiveGenAI(customKey?: string, useVertexExpress: boolean = false): GoogleGenAI {
+  const activeKey = resolveActiveServerKey(customKey);
+  if (!activeKey) {
+    throw new Error('SERVER_GEMINI_KEY_MISSING');
+  }
+  return new GoogleGenAI({
+    ...(useVertexExpress ? { vertexai: true } : {}),
+    apiKey: activeKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build'
+      }
+    }
+  });
+}
+
 async function startServer() {
   const app = express();
 
-  app.use(cors());
+  app.use(
+    cors({
+      origin: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'x-gemini-api-key',
+        'x-agrimap-user-email',
+        'x-agrimap-user-roles',
+        'x-disable-local-ai'
+      ],
+      credentials: false
+    })
+  );
   app.use(express.json({ limit: '60mb' }));
   app.use(express.urlencoded({ extended: true, limit: '60mb' }));
 
   // 1. Health & Server Status Endpoint
   app.get('/api/health', (req, res) => {
-    const hasKey = Boolean(resolveActiveServerKey());
+    const activeKey = resolveActiveServerKey();
+    const isVertex = isVertexExpressApiKey(activeKey);
     res.json({
       status: 'healthy',
       time: new Date().toISOString(),
       service: 'AgriMap Pro Full-Stack Core',
-      hasGeminiKey: hasKey,
-      defaultModel: PRIMARY_GEMINI_MODEL
+      hasGeminiKey: Boolean(activeKey),
+      keyMode: activeKey ? (isVertex ? 'vertex_ai_express' : 'gemini_developer_api') : 'none',
+      defaultModel: isVertex ? VERTEX_EXPRESS_DEFAULT_MODEL : PRIMARY_GEMINI_MODEL
     });
   });
 
   // 2. Gemini Status & Verification Endpoint
   app.get('/api/gemini/status', (req, res) => {
     trackHubClient(req);
-    const activeKey = resolveActiveServerKey();
+    const allKeys = listAllConfiguredGeminiKeys();
+    const { key: activeKey, envVarName } = allKeys[0] || { key: '', envVarName: 'none' };
+    const isVertex = isVertexExpressApiKey(activeKey);
+    const effectiveDefaultModel = isVertex ? VERTEX_EXPRESS_DEFAULT_MODEL : PRIMARY_GEMINI_MODEL;
+    const effectiveFallbackModel = isVertex ? VERTEX_EXPRESS_FALLBACK_MODEL : FALLBACK_GEMINI_MODEL;
     res.json({
       ok: true,
       hasServerKey: Boolean(activeKey),
@@ -295,11 +461,18 @@ async function startServer() {
         : activeKey
           ? 'environment'
           : 'none',
+      keySourceEnvVar: envVarName,
+      keyMode: activeKey ? (isVertex ? 'vertex_ai_express' : 'gemini_developer_api') : 'none',
       maskedKey: activeKey && activeKey.length >= 10 ? `${activeKey.slice(0, 6)}...${activeKey.slice(-4)}` : null,
       keyPreview: activeKey && activeKey.length >= 10 ? `${activeKey.slice(0, 6)}...${activeKey.slice(-4)}` : null,
-      defaultModel: PRIMARY_GEMINI_MODEL,
-      model: PRIMARY_GEMINI_MODEL,
-      fallbackModel: FALLBACK_GEMINI_MODEL
+      detectedGeminiEnvVars: allKeys.map((item) => ({
+        envVarName: item.envVarName,
+        keyMode: isVertexExpressApiKey(item.key) ? 'vertex_ai_express' : 'gemini_developer_api',
+        maskedKey: item.key.length >= 10 ? `${item.key.slice(0, 6)}...${item.key.slice(-4)}` : 'short'
+      })),
+      defaultModel: effectiveDefaultModel,
+      model: effectiveDefaultModel,
+      fallbackModel: effectiveFallbackModel
     });
   });
 
@@ -332,87 +505,165 @@ async function startServer() {
     });
   });
 
-  // 2b. Gemini Key Update & Persistence Endpoint
+  // 2b. Master Server Key Policy — API keys are strictly managed via server environment variables
   app.post('/api/gemini/key', (req, res) => {
-    const rawKey = req.body?.apiKey;
-    const cleaned = cleanApiKey(rawKey);
-
-    serverCustomKeyOverride = cleaned;
-    serverGenAI = null;
-    currentServerKeyUsed = '';
-    aiResponseCache.clear();
-
-    // Persist to .env if writable
-    try {
-      const envPath = path.join(__dirname, '.env');
-      if (cleaned) {
-        let envContent = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
-        if (envContent.includes('GEMINI_API_KEY=')) {
-          envContent = envContent.replace(/GEMINI_API_KEY=.*(\r?\n|$)/, `GEMINI_API_KEY=${cleaned}$1`);
-        } else {
-          envContent += `\nGEMINI_API_KEY=${cleaned}\n`;
-        }
-        fs.writeFileSync(envPath, envContent, 'utf8');
-      }
-    } catch (e) {
-      console.warn('[Server] Notice: .env file write skipped in current container layer:', e);
+    const authCheck = isAuthorizedRootAdminRequest(req.headers as any, req.body);
+    if (!authCheck.authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Provider API keys are strictly server-managed via environment variables. Client key overrides are disabled.'
+      });
     }
-
-    res.json({
-      ok: true,
-      hasKey: Boolean(cleaned),
-      masked: cleaned ? `${cleaned.slice(0, 6)}...${cleaned.slice(-4)}` : null,
-      message: cleaned ? 'Gemini API key successfully saved to server runtime.' : 'Server Gemini API key reset.'
+    return res.status(400).json({
+      ok: false,
+      error: 'Configure GEMINI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, and DEEPSEEK_API_KEY in server environment secrets.'
     });
   });
 
-  // 3. Gemini Test Connection Endpoint with Comprehensive Diagnostic & Prepayment Reporting
+  // 3. Gemini Test Connection Endpoint with Comprehensive Diagnostic & Multi-Key Failover Reporting
   app.post('/api/gemini/test', async (req, res) => {
     trackHubClient(req);
     const startTime = Date.now();
     const rawKey = (req.headers['x-gemini-api-key'] as string) || req.body?.customApiKey;
     const customKey = cleanApiKey(rawKey);
+    const candidates = listAllConfiguredGeminiKeys(customKey);
+    const attempts: Array<{ envVarName: string; keyMode: string; maskedKey: string; error: string }> = [];
+
     try {
-      const ai = getServerGenAI(customKey);
-      let modelTested = PRIMARY_GEMINI_MODEL;
-      let result: any;
-      try {
-        result = await ai.models.generateContent({
-          model: PRIMARY_GEMINI_MODEL,
-          contents: "Respond with the word 'OK' to verify connection."
-        });
-      } catch (primaryErr: any) {
-        const msg = primaryErr?.message || String(primaryErr);
-        if (msg.includes('404') || msg.includes('not found') || msg.includes('429')) {
-          modelTested = FALLBACK_GEMINI_MODEL;
-          result = await ai.models.generateContent({
-            model: FALLBACK_GEMINI_MODEL,
-            contents: "Respond with the word 'OK' to verify connection."
+      if (candidates.length === 0) {
+        throw new Error('SERVER_GEMINI_KEY_MISSING');
+      }
+
+      let firstErr: any = null;
+      let firstMeta = candidates[0];
+
+      for (const candidate of candidates) {
+        const modesToTry = getModesToTryForKey(candidate.key);
+        const masked = candidate.key.length >= 10 ? `${candidate.key.slice(0, 6)}...${candidate.key.slice(-4)}` : 'short';
+
+        for (const mode of modesToTry) {
+          const useVertex = mode === 'vertex_ai_express';
+          const ai = getServerGenAI(candidate.key, useVertex);
+          const modelsToTry = getModelsToTryForKey(undefined, useVertex);
+
+          let succeededResult: { result: any; modelTested: string } | null = null;
+          let candidateErr: any = null;
+
+          for (let i = 0; i < modelsToTry.length; i++) {
+            const modelCandidate = modelsToTry[i];
+            const hasFallback = i < modelsToTry.length - 1;
+            try {
+              const sanitized = sanitizeGeminiConfig(modelCandidate, {});
+              const apiPromise = ai.models.generateContent({
+                model: modelCandidate,
+                contents: "Respond with the word 'OK' to verify connection.",
+                ...(sanitized ? { config: sanitized } : {})
+              });
+              if (hasFallback) apiPromise.catch(() => {});
+              const response = hasFallback
+                ? await Promise.race([
+                    apiPromise,
+                    new Promise<never>((_, reject) =>
+                      setTimeout(() => reject(new Error('503 MODEL_SOFT_TIMEOUT_12000ms')), 12000)
+                    )
+                  ])
+                : await apiPromise;
+              succeededResult = { result: response, modelTested: modelCandidate };
+              break;
+            } catch (mErr: any) {
+              candidateErr = mErr;
+              const mMsg = String(mErr?.message || mErr || '').toLowerCase();
+              const retryNextModel =
+                hasFallback &&
+                (mMsg.includes('404') ||
+                  mMsg.includes('not found') ||
+                  mMsg.includes('429') ||
+                  mMsg.includes('503') ||
+                  mMsg.includes('unavailable') ||
+                  mMsg.includes('high demand') ||
+                  mMsg.includes('overloaded') ||
+                  mMsg.includes('model_soft_timeout'));
+              if (!retryNextModel) break;
+            }
+          }
+
+          if (succeededResult) {
+            const elapsed = Date.now() - startTime;
+            aiHubStats.lastCloudStatusCode = 200;
+            aiHubStats.lastCloudError = null;
+            aiHubStats.lastCloudModel = succeededResult.modelTested;
+            return res.json({
+              success: true,
+              ok: true,
+              statusCode: 200,
+              keySourceEnvVar: candidate.envVarName,
+              keyMode: mode,
+              maskedKey: masked,
+              message: `Connection successful! Model ${succeededResult.modelTested} is active (${candidate.envVarName} [${mode}]: ${masked}): "${succeededResult.result.text?.trim() || 'OK'}"`,
+              modelUsed: succeededResult.modelTested,
+              latencyMs: elapsed,
+              attempts
+            });
+          }
+
+          if (!firstErr) {
+            firstErr = candidateErr;
+            firstMeta = candidate;
+          }
+          const errStr = String(candidateErr?.message || candidateErr || '');
+          attempts.push({
+            envVarName: candidate.envVarName,
+            keyMode: mode,
+            maskedKey: masked,
+            error: errStr.slice(0, 260)
           });
-        } else {
-          throw primaryErr;
         }
       }
-      const elapsed = Date.now() - startTime;
-      aiHubStats.lastCloudStatusCode = 200;
-      aiHubStats.lastCloudError = null;
-      aiHubStats.lastCloudModel = modelTested;
-      return res.json({
-        success: true,
-        ok: true,
-        statusCode: 200,
-        message: `Connection successful! Model ${modelTested} is active & responsive: "${result.text?.trim() || 'OK'}"`,
-        modelUsed: modelTested,
-        latencyMs: elapsed
-      });
+
+      if (firstErr) {
+        (firstErr as any).__failedMeta = firstMeta;
+        throw firstErr;
+      }
+      throw new Error('SERVER_GEMINI_KEY_MISSING');
     } catch (err: any) {
       const errMsg = err?.message || String(err);
-      const isPrepayment = errMsg.includes('402') || errMsg.includes('prepayment credits') || errMsg.includes('prepayment');
+      let cleanErrMsg = errMsg;
+      try {
+        const parsedJson = JSON.parse(errMsg);
+        if (parsedJson?.error?.message) cleanErrMsg = String(parsedJson.error.message);
+      } catch {}
+      const lowerErr = errMsg.toLowerCase();
+      const keyMeta = (err as any)?.__failedMeta || resolveActiveServerKeyWithMeta(customKey);
+      const masked = keyMeta.key && keyMeta.key.length >= 10 ? `${keyMeta.key.slice(0, 6)}...${keyMeta.key.slice(-4)}` : 'none';
+      const isApiDisabled403 =
+        lowerErr.includes('has not been used in project') ||
+        lowerErr.includes('it is disabled') ||
+        lowerErr.includes('service_disabled');
+      const isPrepayment = errMsg.includes('402') || lowerErr.includes('prepayment credits') || lowerErr.includes('prepayment');
       const isQuota = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED');
-      const isInvalid = errMsg.includes('400') || errMsg.includes('API_KEY_INVALID') || errMsg.includes('API key not valid');
-      const isMissing = errMsg.includes('SERVER_GEMINI_KEY_MISSING') || errMsg.includes('API key must be set');
-      aiHubStats.lastCloudStatusCode = isPrepayment ? 402 : isQuota ? 429 : isInvalid ? 400 : isMissing ? 401 : 500;
-      aiHubStats.lastCloudError = errMsg.slice(0, 240);
+      const isInvalid = errMsg.includes('400') || errMsg.includes('API_KEY_INVALID') || lowerErr.includes('api key not valid');
+      const isMissing = errMsg.includes('SERVER_GEMINI_KEY_MISSING') || lowerErr.includes('api key must be set');
+      aiHubStats.lastCloudStatusCode = isApiDisabled403 ? 403 : isPrepayment ? 402 : isQuota ? 429 : isInvalid ? 400 : isMissing ? 401 : 500;
+      aiHubStats.lastCloudError = cleanErrMsg.slice(0, 240);
+
+      if (isApiDisabled403) {
+        return res.status(200).json({
+          success: false,
+          ok: false,
+          statusCode: 403,
+          errorType: 'API_DISABLED',
+          keySourceEnvVar: keyMeta.envVarName,
+          maskedKey: masked,
+          attempts,
+          title: 'Google Cloud API Disabled on Project (Code 403)',
+          message: `Active server key [${keyMeta.envVarName}: ${masked}] reached Google Cloud, but the required API is disabled on that project: ${cleanErrMsg}`,
+          apiKeyUrl: 'https://aistudio.google.com/apikey',
+          advice: [
+            'Enable the Vertex AI API (aiplatform.googleapis.com) in Google Cloud Console using the link in the error message above.',
+            'Or generate a standard Google AI Studio key (starting with AIzaSy...) at https://aistudio.google.com/apikey and save it in Settings → Secrets.'
+          ]
+        });
+      }
 
       if (isPrepayment) {
         return res.status(200).json({
@@ -420,14 +671,16 @@ async function startServer() {
           ok: false,
           statusCode: 402,
           errorType: 'PREPAYMENT_DEPLETED',
+          keySourceEnvVar: keyMeta.envVarName,
+          maskedKey: masked,
+          attempts,
           title: 'Google Gemini Prepayment Credits Depleted (Code 402)',
-          message: 'Your Google Cloud / AI Studio project has depleted prepayment credits ($0). Upstream Gemini API requests are halted by Google until credits are added or billing is configured.',
+          message: `Active server key [${keyMeta.envVarName}: ${masked}] was rejected with Code 402 (prepayment credits depleted on that project).`,
           billingUrl: 'https://ai.studio/projects',
           apiKeyUrl: 'https://aistudio.google.com/apikey',
           advice: [
-            'Go to https://ai.studio/projects to manage your project and add prepayment billing credits.',
-            'Or generate a fresh Free Tier key in a Google Cloud project without depleted prepayment credits at https://aistudio.google.com/apikey.',
-            'Or recharge token packs / activate unlimited AI within the AgriMap platform.'
+            `Currently active secret is ${keyMeta.envVarName} (${masked}). If you created a new key in another project, save it as CUSTOM_GEMINI_API_KEY in Settings → Secrets.`,
+            'Or add billing/credits to that Google Cloud project at https://ai.studio/projects.'
           ]
         });
       }
@@ -438,6 +691,9 @@ async function startServer() {
           ok: false,
           statusCode: 400,
           errorType: 'INVALID_KEY',
+          keySourceEnvVar: keyMeta.envVarName,
+          maskedKey: masked,
+          attempts,
           title: 'Invalid Gemini API Key (Code 400)',
           message: 'Google Gemini rejected the provided API key as invalid or unauthorized. Please verify that the key was copied cleanly from https://aistudio.google.com/apikey.',
           apiKeyUrl: 'https://aistudio.google.com/apikey',
@@ -454,6 +710,9 @@ async function startServer() {
           ok: false,
           statusCode: 429,
           errorType: 'RATE_LIMIT',
+          keySourceEnvVar: keyMeta.envVarName,
+          maskedKey: masked,
+          attempts,
           title: 'Gemini Rate Limit Exceeded (Code 429)',
           message: 'Upstream Gemini request quota or rate limit exceeded. Please wait a moment before sending more requests.',
           advice: [
@@ -469,6 +728,7 @@ async function startServer() {
           ok: false,
           statusCode: 401,
           errorType: 'KEY_MISSING',
+          attempts,
           title: 'No Gemini API Key Configured',
           message: 'Please paste your Gemini API key from Google AI Studio and click Save.',
           apiKeyUrl: 'https://aistudio.google.com/apikey'
@@ -480,6 +740,9 @@ async function startServer() {
         ok: false,
         statusCode: 500,
         errorType: 'GATEWAY_ERROR',
+        keySourceEnvVar: keyMeta.envVarName,
+        maskedKey: masked,
+        attempts,
         title: 'Gemini Gateway Notice',
         message: errMsg
       });
@@ -596,12 +859,620 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
   return { text: responseText, candidates: [{ content: { parts: [{ text: responseText }] } }] };
 }
 
-  // 4. Primary Gemini Generation Proxy (Shared Server Token Hub + Cache)
+  // 3b. Multi-Provider AI Router Configuration & Health Endpoints (Master Keys stay strictly server-side)
+  app.get('/api/ai/router/config', (req, res) => {
+    trackHubClient(req);
+    const authCheck = isAuthorizedRootAdminRequest(req.headers as any);
+    return res.json({
+      ok: true,
+      config: getRouterConfig(),
+      providers: getProvidersHealth(authCheck.authorized),
+      hubStats: {
+        totalRequestsServed: aiHubStats.totalRequestsServed,
+        cloudCallsSucceeded: aiHubStats.cloudCallsSucceeded,
+        cloudCallsFailed: aiHubStats.cloudCallsFailed,
+        cacheHitsSaved: aiHubStats.cacheHitsSaved
+      }
+    });
+  });
+
+  app.post('/api/ai/router/config', (req, res) => {
+    const authCheck = isAuthorizedRootAdminRequest(req.headers as any, req.body);
+    if (!authCheck.authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Root Super Admin privilege (giorgi.nishno@gmail.com or giorgi@agrimap.pro) is required to modify AI Router configuration.'
+      });
+    }
+    const updated = updateRouterConfig(req.body?.config || req.body || {}, authCheck.email);
+    aiResponseCache.clear();
+    return res.json({
+      ok: true,
+      config: updated,
+      providers: getProvidersHealth(true)
+    });
+  });
+
+  // Direct per-provider live diagnostic test (NO fallback masking) — Root Super Admin only
+  app.post('/api/ai/router/test-provider', async (req, res) => {
+    trackHubClient(req);
+    const authCheck = isAuthorizedRootAdminRequest(req.headers as any, req.body);
+    if (!authCheck.authorized) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Root Super Admin privilege (giorgi.nishno@gmail.com or giorgi@agrimap.pro) is required to run direct provider diagnostics.'
+      });
+    }
+
+    const validProviders = ['gemini', 'anthropic', 'openai', 'deepseek', 'ollama'] as const;
+    const requestedProvider = String(req.body?.provider || '').trim().toLowerCase();
+    if (!(validProviders as readonly string[]).includes(requestedProvider)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Invalid provider. Expected one of: gemini, anthropic, openai, deepseek, ollama.'
+      });
+    }
+
+    const ollamaUrl = typeof req.body?.ollamaUrl === 'string' ? req.body.ollamaUrl : undefined;
+    const ollamaModel = typeof req.body?.ollamaModel === 'string' ? req.body.ollamaModel : undefined;
+
+    const diagnostic = await testSingleProvider({
+      provider: requestedProvider as any,
+      ollamaUrl,
+      ollamaModel,
+      geminiRunner: async (modelApi, contents) => {
+        const candidates = listAllConfiguredGeminiKeys();
+        if (candidates.length === 0) throw new Error('SERVER_GEMINI_KEY_MISSING');
+        let lastErr: any = null;
+        for (const candidate of candidates) {
+          for (const mode of getModesToTryForKey(candidate.key)) {
+            const useVertex = mode === 'vertex_ai_express';
+            const ai = getServerGenAI(candidate.key, useVertex);
+            const modelsToTry = getModelsToTryForKey(modelApi, useVertex);
+            for (let i = 0; i < modelsToTry.length; i++) {
+              const m = modelsToTry[i];
+              try {
+                const response = await ai.models.generateContent({
+                  model: m,
+                  contents
+                });
+                return { text: response.text || 'OK', modelUsed: m };
+              } catch (err: any) {
+                lastErr = err;
+                const msg = err?.message || String(err);
+                if (!(i < modelsToTry.length - 1 && (msg.includes('404') || msg.toLowerCase().includes('not found')))) {
+                  break;
+                }
+              }
+            }
+          }
+        }
+        throw lastErr;
+      }
+    });
+
+    return res.json({
+      ...diagnostic,
+      providers: getProvidersHealth(true)
+    });
+  });
+
+  app.post('/api/ai/router/test', async (req, res) => {
+    trackHubClient(req);
+    const taskCategory = req.body?.taskCategory || 'daily_assistant';
+    const preferOllama = Boolean(req.body?.preferOllama);
+    const ollamaUrl = typeof req.body?.ollamaUrl === 'string' ? req.body.ollamaUrl : undefined;
+    const ollamaModel = typeof req.body?.ollamaModel === 'string' ? req.body.ollamaModel : undefined;
+    const startTs = Date.now();
+
+    try {
+      const result = await dispatchMultiProviderAi({
+        taskCategory,
+        contents: 'Respond concisely with "Router Active" and 1 short agronomic tip in Georgian.',
+        preferOllama,
+        ollamaUrl,
+        ollamaModel,
+        geminiRunner: async (modelApi, contents, config) => {
+          const candidates = listAllConfiguredGeminiKeys();
+          if (candidates.length === 0) throw new Error('SERVER_GEMINI_KEY_MISSING');
+          let lastErr: any = null;
+          for (const candidate of candidates) {
+            for (const mode of getModesToTryForKey(candidate.key)) {
+              const useVertex = mode === 'vertex_ai_express';
+              const ai = getServerGenAI(candidate.key, useVertex);
+              const modelsToTry = getModelsToTryForKey(modelApi, useVertex);
+              for (let i = 0; i < modelsToTry.length; i++) {
+                const m = modelsToTry[i];
+                try {
+                  const response = await ai.models.generateContent({
+                    model: m,
+                    contents,
+                    ...(config ? { config: sanitizeGeminiConfig(m, config) } : {})
+                  });
+                  return { text: response.text || 'Router Active', candidates: response.candidates, modelUsed: m };
+                } catch (err: any) {
+                  lastErr = err;
+                  const msg = err?.message || String(err);
+                  if (!(i < modelsToTry.length - 1 && (msg.includes('404') || msg.toLowerCase().includes('not found') || msg.includes('429')))) {
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          throw lastErr;
+        }
+      });
+
+      return res.json({
+        ok: true,
+        latencyMs: Date.now() - startTs,
+        providerUsed: result.providerUsed,
+        modelUsed: result.modelUsed,
+        routingMode: result.routingMode,
+        taskCategory: result.taskCategory,
+        billing: result.billing,
+        preview: (result.text || '').slice(0, 220)
+      });
+    } catch (err: any) {
+      return res.status(200).json({
+        ok: false,
+        latencyMs: Date.now() - startTs,
+        error: err?.message || 'Router test failed',
+        providers: getProvidersHealth()
+      });
+    }
+  });
+
+  // 3c. Customer Feedback Agent (FREE System Service — 0 credits deducted)
+  app.post('/api/ai/feedback-agent', async (req, res) => {
+    trackHubClient(req);
+    const mode = req.body?.mode === 'generate_report' ? 'generate_report' : 'chat';
+    const messages = Array.isArray(req.body?.messages) ? req.body.messages.slice(-16) : [];
+    const context = req.body?.context || {};
+    const language = req.body?.language === 'en' ? 'en' : 'ka';
+
+    const feedbackGeminiRunner = async (
+      promptText: string,
+      callConfig?: any
+    ): Promise<{ text: string; modelUsed: string }> => {
+      const allCandidateKeys = listAllConfiguredGeminiKeys();
+      if (allCandidateKeys.length === 0) {
+        throw new Error('SERVER_GEMINI_KEY_MISSING');
+      }
+      let firstErr: any = null;
+      for (const candidate of allCandidateKeys) {
+        for (const keyMode of getModesToTryForKey(candidate.key)) {
+          const useVertex = keyMode === 'vertex_ai_express';
+          const ai = getServerGenAI(candidate.key, useVertex);
+          const modelsToTry = getModelsToTryForKey(PRIMARY_GEMINI_MODEL, useVertex);
+          for (let i = 0; i < modelsToTry.length; i++) {
+            const candidateModel = modelsToTry[i];
+            const hasFallback = i < modelsToTry.length - 1;
+            try {
+              const sanitized = sanitizeGeminiConfig(candidateModel, callConfig);
+              const apiPromise = ai.models.generateContent({
+                model: candidateModel,
+                contents: promptText,
+                ...(sanitized ? { config: sanitized } : {})
+              });
+              if (hasFallback) apiPromise.catch(() => {});
+              const response = hasFallback
+                ? await Promise.race([
+                    apiPromise,
+                    new Promise<never>((_, reject) =>
+                      setTimeout(() => reject(new Error('503 MODEL_SOFT_TIMEOUT_15000ms')), 15000)
+                    )
+                  ])
+                : await apiPromise;
+              if (response?.text?.trim()) {
+                aiHubStats.cloudCallsSucceeded += 1;
+                aiHubStats.lastCloudStatusCode = 200;
+                aiHubStats.lastCloudError = null;
+                aiHubStats.lastCloudModel = candidateModel;
+                return { text: response.text.trim(), modelUsed: candidateModel };
+              }
+            } catch (err: any) {
+              if (!firstErr) firstErr = err;
+            }
+          }
+        }
+      }
+      throw firstErr || new Error('Cloud Gemini unavailable for Feedback Agent');
+    };
+
+    try {
+      const result = await runCustomerFeedbackAgent({
+        mode,
+        messages,
+        context,
+        language,
+        geminiClient: null,
+        geminiRunner: feedbackGeminiRunner
+      });
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || 'Feedback agent error',
+        creditsDeducted: 0,
+        isFreeSystemService: true
+      });
+    }
+  });
+
+  // 3d. AgrimapAi Agents (10-Agent External Dev Platform) Bridge API
+  const AGENTS_BRIDGE_STORE_PATH = path.join(os.tmpdir(), 'agrimap-agents-bridge-v1.json');
+
+  interface AgentsBridgeStore {
+    webhookUrl: string;
+    targetAgent: string;
+    autoForward: boolean;
+    updatedAt?: string;
+    tickets: any[];
+  }
+
+  const readAgentsBridgeStore = (): AgentsBridgeStore => {
+    const envWebhook = (process.env.AGRIMAP_AGENTS_WEBHOOK_URL || '').trim();
+    const envAgent = (process.env.AGRIMAP_AGENTS_TARGET_AGENT || 'feedback_triage_agent').trim();
+    let parsed: Partial<AgentsBridgeStore> = {};
+    try {
+      if (fs.existsSync(AGENTS_BRIDGE_STORE_PATH)) {
+        parsed = JSON.parse(fs.readFileSync(AGENTS_BRIDGE_STORE_PATH, 'utf-8'));
+      }
+    } catch {
+      parsed = {};
+    }
+    return {
+      webhookUrl: typeof parsed.webhookUrl === 'string' && parsed.webhookUrl.trim() ? parsed.webhookUrl.trim() : envWebhook,
+      targetAgent: typeof parsed.targetAgent === 'string' && parsed.targetAgent.trim() ? parsed.targetAgent.trim() : envAgent,
+      autoForward: typeof parsed.autoForward === 'boolean' ? parsed.autoForward : true,
+      updatedAt: parsed.updatedAt,
+      tickets: Array.isArray(parsed.tickets) ? parsed.tickets : []
+    };
+  };
+
+  const writeAgentsBridgeStore = (store: AgentsBridgeStore) => {
+    try {
+      fs.writeFileSync(
+        AGENTS_BRIDGE_STORE_PATH,
+        JSON.stringify({ ...store, tickets: store.tickets.slice(0, 200) }, null, 2),
+        'utf-8'
+      );
+    } catch (err) {
+      console.warn('[AgentsBridge] Failed to persist bridge store:', err);
+    }
+  };
+
+  const validateSafeWebhookUrl = (rawUrl: string): { ok: true; url: URL } | { ok: false; error: string } => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return { ok: false, error: 'Webhook URL is empty.' };
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return { ok: false, error: 'Invalid URL format. Use https://... or http://...' };
+    }
+    if (!['https:', 'http:'].includes(parsed.protocol)) {
+      return { ok: false, error: 'Only http:// and https:// webhook URLs are allowed.' };
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === '169.254.169.254' ||
+      host.startsWith('169.254.') ||
+      host === 'metadata.google.internal' ||
+      host === 'metadata' ||
+      host === '100.100.100.200'
+    ) {
+      return { ok: false, error: 'Blocked internal metadata host for security.' };
+    }
+    return { ok: true, url: parsed };
+  };
+
+  const postTicketToExternalAgents = async (
+    ticket: any,
+    webhookUrl: string,
+    targetAgent: string
+  ): Promise<{ ok: boolean; bridgeState: any; message: string; remoteBody?: any }> => {
+    const nowIso = new Date().toISOString();
+    const check = validateSafeWebhookUrl(webhookUrl);
+    if ('error' in check) {
+      return {
+        ok: false,
+        bridgeState: {
+          status: 'queued',
+          targetAgent,
+          lastError: check.error
+        },
+        message: 'AgrimapAi Agents Webhook URL is not configured yet. Ticket is saved & queued in Feedback AI Agent Hub (you can also poll GET /api/ai/agents-bridge/tickets).'
+      };
+    }
+
+    const apiKey = (process.env.AGRIMAP_AGENTS_API_KEY || '').trim();
+    const payload = {
+      source: 'agrimap.pro',
+      platform: 'AgriMap Pro',
+      targetPlatform: 'AgrimapAi Agents',
+      targetAgent: targetAgent || 'feedback_triage_agent',
+      dispatchedAt: nowIso,
+      ticket
+    };
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      const upstream = await fetch(check.url.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'AgriMap-Pro-Feedback-Bridge/1.0',
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}`, 'x-agrimap-bridge-key': apiKey } : {})
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      const rawText = await upstream.text();
+      let remoteBody: any = rawText;
+      try {
+        remoteBody = JSON.parse(rawText);
+      } catch {
+        // keep text
+      }
+
+      if (upstream.ok) {
+        return {
+          ok: true,
+          bridgeState: {
+            status: 'dispatched',
+            targetAgent,
+            dispatchedAt: nowIso,
+            httpStatus: upstream.status,
+            remoteTicketId: typeof remoteBody === 'object' ? remoteBody?.id || remoteBody?.ticketId : undefined
+          },
+          message: `Ticket dispatched to AgrimapAi Agents (HTTP ${upstream.status}).`,
+          remoteBody
+        };
+      }
+
+      return {
+        ok: false,
+        bridgeState: {
+          status: 'failed',
+          targetAgent,
+          dispatchedAt: nowIso,
+          httpStatus: upstream.status,
+          lastError: `HTTP ${upstream.status}`
+        },
+        message: `AgrimapAi Agents webhook returned HTTP ${upstream.status}.`,
+        remoteBody
+      };
+    } catch (err: any) {
+      const errMsg = err?.name === 'AbortError' ? 'Request timed out (12s)' : err?.message || 'Network error';
+      return {
+        ok: false,
+        bridgeState: {
+          status: 'failed',
+          targetAgent,
+          dispatchedAt: nowIso,
+          lastError: errMsg
+        },
+        message: `Failed to reach AgrimapAi Agents webhook: ${errMsg}`
+      };
+    }
+  };
+
+  app.get('/api/ai/agents-bridge/config', (_req, res) => {
+    const store = readAgentsBridgeStore();
+    const envWebhook = (process.env.AGRIMAP_AGENTS_WEBHOOK_URL || '').trim();
+    const hasApiKeyConfigured = Boolean((process.env.AGRIMAP_AGENTS_API_KEY || '').trim());
+    const source = store.webhookUrl
+      ? envWebhook && store.webhookUrl === envWebhook
+        ? 'env'
+        : 'runtime'
+      : 'unconfigured';
+    return res.json({
+      ok: true,
+      config: {
+        webhookUrl: store.webhookUrl,
+        targetAgent: store.targetAgent,
+        autoForward: store.autoForward,
+        hasApiKeyConfigured,
+        source,
+        pullEndpointPath: '/api/ai/agents-bridge/tickets',
+        updatedAt: store.updatedAt
+      }
+    });
+  });
+
+  app.post('/api/ai/agents-bridge/config', (req, res) => {
+    const store = readAgentsBridgeStore();
+    const nextUrl = typeof req.body?.webhookUrl === 'string' ? req.body.webhookUrl.trim() : store.webhookUrl;
+    if (nextUrl) {
+      const check = validateSafeWebhookUrl(nextUrl);
+      if ('error' in check) {
+        return res.status(400).json({ ok: false, error: check.error });
+      }
+    }
+    const nextAgent =
+      typeof req.body?.targetAgent === 'string' && req.body.targetAgent.trim()
+        ? req.body.targetAgent.trim().slice(0, 80)
+        : store.targetAgent;
+    const nextAutoForward = typeof req.body?.autoForward === 'boolean' ? req.body.autoForward : store.autoForward;
+
+    const updated: AgentsBridgeStore = {
+      ...store,
+      webhookUrl: nextUrl,
+      targetAgent: nextAgent,
+      autoForward: nextAutoForward,
+      updatedAt: new Date().toISOString()
+    };
+    writeAgentsBridgeStore(updated);
+    return res.json({
+      ok: true,
+      config: {
+        webhookUrl: updated.webhookUrl,
+        targetAgent: updated.targetAgent,
+        autoForward: updated.autoForward,
+        hasApiKeyConfigured: Boolean((process.env.AGRIMAP_AGENTS_API_KEY || '').trim()),
+        source: updated.webhookUrl ? 'runtime' : 'unconfigured',
+        pullEndpointPath: '/api/ai/agents-bridge/tickets',
+        updatedAt: updated.updatedAt
+      }
+    });
+  });
+
+  app.post('/api/ai/agents-bridge/test', async (req, res) => {
+    const store = readAgentsBridgeStore();
+    const targetUrl = typeof req.body?.webhookUrl === 'string' && req.body.webhookUrl.trim()
+      ? req.body.webhookUrl.trim()
+      : store.webhookUrl;
+    const check = validateSafeWebhookUrl(targetUrl);
+    if ('error' in check) {
+      return res.status(400).json({ ok: false, statusCode: 400, message: check.error });
+    }
+    const apiKey = (process.env.AGRIMAP_AGENTS_API_KEY || '').trim();
+    const started = Date.now();
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      const upstream = await fetch(check.url.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'AgriMap-Pro-Feedback-Bridge/1.0',
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}`, 'x-agrimap-bridge-key': apiKey } : {})
+        },
+        body: JSON.stringify({
+          event: 'agrimap_bridge_ping',
+          source: 'agrimap.pro',
+          targetAgent: store.targetAgent,
+          timestamp: new Date().toISOString()
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      const latencyMs = Date.now() - started;
+      return res.json({
+        ok: upstream.ok,
+        statusCode: upstream.status,
+        latencyMs,
+        message: upstream.ok
+          ? 'Webhook endpoint responded successfully.'
+          : `Endpoint reached, returned HTTP ${upstream.status}.`
+      });
+    } catch (err: any) {
+      return res.json({
+        ok: false,
+        statusCode: 0,
+        latencyMs: Date.now() - started,
+        message: err?.name === 'AbortError' ? 'Connection timed out (10s).' : err?.message || 'Could not reach webhook URL.'
+      });
+    }
+  });
+
+  app.get('/api/ai/agents-bridge/tickets', (req, res) => {
+    const configuredKey = (process.env.AGRIMAP_AGENTS_API_KEY || '').trim();
+    const providedKey =
+      (req.headers['x-agrimap-bridge-key'] as string) ||
+      ((req.headers.authorization || '').startsWith('Bearer ')
+        ? (req.headers.authorization || '').slice(7).trim()
+        : '');
+    const isExternalClient = Boolean(req.headers['x-agrimap-bridge-key'] || req.headers.authorization);
+    if (configuredKey && isExternalClient && providedKey !== configuredKey) {
+      return res.status(401).json({ ok: false, error: 'Invalid AgrimapAi Agents bridge API key.' });
+    }
+    const store = readAgentsBridgeStore();
+    const statusFilter = typeof req.query.status === 'string' ? req.query.status : null;
+    const tickets = statusFilter
+      ? store.tickets.filter((t) => t?.status === statusFilter)
+      : store.tickets;
+    return res.json({
+      ok: true,
+      count: tickets.length,
+      targetAgent: store.targetAgent,
+      tickets
+    });
+  });
+
+  app.post('/api/ai/agents-bridge/ingest', async (req, res) => {
+    const ticket = req.body?.ticket;
+    if (!ticket || typeof ticket.id !== 'string' || !ticket.id.trim()) {
+      return res.status(400).json({ ok: false, error: 'Missing ticket payload with valid id.' });
+    }
+    const store = readAgentsBridgeStore();
+    let bridgeState: any = ticket.agentsBridge || {
+      status: 'queued',
+      targetAgent: store.targetAgent
+    };
+
+    if (store.autoForward && store.webhookUrl) {
+      const dispatchRes = await postTicketToExternalAgents(ticket, store.webhookUrl, store.targetAgent);
+      bridgeState = dispatchRes.bridgeState;
+    }
+
+    const enriched = { ...ticket, agentsBridge: bridgeState };
+    const nextTickets = [enriched, ...store.tickets.filter((t) => t?.id !== ticket.id)].slice(0, 200);
+    writeAgentsBridgeStore({ ...store, tickets: nextTickets });
+    return res.json({ ok: true, bridgeState, ticket: enriched });
+  });
+
+  app.post('/api/ai/agents-bridge/dispatch', async (req, res) => {
+    const ticket = req.body?.ticket;
+    if (!ticket || typeof ticket.id !== 'string' || !ticket.id.trim()) {
+      return res.status(400).json({ ok: false, error: 'Missing ticket payload.' });
+    }
+    const store = readAgentsBridgeStore();
+    const targetAgent =
+      typeof req.body?.targetAgent === 'string' && req.body.targetAgent.trim()
+        ? req.body.targetAgent.trim()
+        : store.targetAgent;
+
+    const result = await postTicketToExternalAgents(ticket, store.webhookUrl, targetAgent);
+    const enriched = { ...ticket, agentsBridge: result.bridgeState };
+    const nextTickets = [enriched, ...store.tickets.filter((t) => t?.id !== ticket.id)].slice(0, 200);
+    writeAgentsBridgeStore({ ...store, tickets: nextTickets });
+
+    return res.json({
+      ok: result.ok,
+      bridgeState: result.bridgeState,
+      message: result.message,
+      remoteBody: result.remoteBody
+    });
+  });
+
+  app.patch('/api/ai/agents-bridge/tickets/:id', (req, res) => {
+    const ticketId = req.params.id;
+    const status = req.body?.status;
+    if (!['open', 'in_review', 'resolved'].includes(status)) {
+      return res.status(400).json({ ok: false, error: 'Status must be open, in_review, or resolved.' });
+    }
+    const store = readAgentsBridgeStore();
+    const nowIso = new Date().toISOString();
+    let found = false;
+    const nextTickets = store.tickets.map((t) => {
+      if (t?.id !== ticketId) return t;
+      found = true;
+      return {
+        ...t,
+        status,
+        updatedAt: nowIso,
+        resolvedBy: req.body?.resolvedBy || t.resolvedBy
+      };
+    });
+    if (found) {
+      writeAgentsBridgeStore({ ...store, tickets: nextTickets });
+    }
+    return res.json({ ok: true, updated: found, id: ticketId, status });
+  });
+
+  // 4. Primary Multi-Provider AI Gateway Proxy (Shared Server Token Hub + Automatic Fallback + Cache)
   app.post('/api/gemini/call', async (req, res) => {
     trackHubClient(req);
     aiHubStats.totalRequestsServed += 1;
 
-    const { contents, config, model } = req.body || {};
+    const { contents, config, model, taskCategory, preferOllama, ollamaUrl, ollamaModel } = req.body || {};
     const rawCustomKey = (req.headers['x-gemini-api-key'] as string) || req.body?.customApiKey;
     const customKey = cleanApiKey(rawCustomKey);
 
@@ -611,9 +1482,10 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
 
     const targetModel = normalizeGeminiModel(model);
     const strictCloudOnly = requiresStrictCloudExtraction(contents, config);
+    const inlineMedia = hasInlineMediaPayload(contents);
 
     // Check shared server cache for identical text-only prompts (saves tokens across LAN devices)
-    const cacheKey = !strictCloudOnly && !customKey ? buildTextCacheKey(targetModel, contents, config) : null;
+    const cacheKey = !strictCloudOnly && !customKey && !preferOllama ? buildTextCacheKey(`${getRouterConfig().routingMode}:${taskCategory || 'auto'}:${targetModel}`, contents, config) : null;
     const cached = getCachedAiResponse(cacheKey);
     if (cached) {
       aiHubStats.cacheHitsSaved += 1;
@@ -624,121 +1496,261 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
         groundingMetadata: cached.groundingMetadata,
         modelUsed: cached.modelUsed,
         isLive: true,
-        servedFromServerCache: true
+        servedFromServerCache: true,
+        billing: {
+          providerUsed: 'gemini',
+          modelUsed: cached.modelUsed,
+          fallbackTriggered: false,
+          estimatedInputTokens: 0,
+          estimatedOutputTokens: 0,
+          rawCostUsd: 0,
+          markupMultiplier: getRouterConfig().markupMultiplier,
+          billedCredits: 0,
+          isFreeSystemService: false
+        }
       });
     }
 
-    // Helper to attempt calling GoogleGenAI
-    const tryGeminiCall = async (apiKeyToTry?: string): Promise<any> => {
-      const ai = getServerGenAI(apiKeyToTry);
-      const executeCall = async (modelToUse: string) => {
-        const sanitizedConfig = sanitizeGeminiConfig(modelToUse, config);
-        const response = await ai.models.generateContent({
-          model: modelToUse,
-          contents,
-          ...(sanitizedConfig ? { config: sanitizedConfig } : {})
-        });
-        return {
-          success: true,
-          text: response.text,
-          candidates: response.candidates,
-          groundingMetadata: response.candidates?.[0]?.groundingMetadata,
-          modelUsed: modelToUse
+    // Helper to attempt calling GoogleGenAI via server Master key (tries Gemini Developer API first, then Vertex Express, across all secrets)
+    const runGeminiUpstream = async (modelToTry: string, callContents: any, callConfig?: any): Promise<any> => {
+      const executeWithKeyAndMode = async (apiKeyToTry: string | undefined, useVertex: boolean) => {
+        const effectiveKey = resolveActiveServerKey(apiKeyToTry);
+        const ai = getServerGenAI(effectiveKey, useVertex);
+        const modelsToTry = getModelsToTryForKey(modelToTry, useVertex);
+        const executeCall = async (modelToUse: string, softTimeoutMs?: number) => {
+          const sanitizedConfig = sanitizeGeminiConfig(modelToUse, callConfig);
+          const apiPromise = ai.models.generateContent({
+            model: modelToUse,
+            contents: callContents,
+            ...(sanitizedConfig ? { config: sanitizedConfig } : {})
+          });
+          if (softTimeoutMs) {
+            apiPromise.catch(() => {});
+          }
+          const response = softTimeoutMs
+            ? await Promise.race([
+                apiPromise,
+                new Promise<never>((_, reject) =>
+                  setTimeout(() => reject(new Error(`503 MODEL_SOFT_TIMEOUT_${softTimeoutMs}ms`)), softTimeoutMs)
+                )
+              ])
+            : await apiPromise;
+          return {
+            success: true,
+            text: response.text,
+            candidates: response.candidates,
+            groundingMetadata: response.candidates?.[0]?.groundingMetadata,
+            modelUsed: modelToUse,
+            inputTokens: (response as any)?.usageMetadata?.promptTokenCount,
+            outputTokens: (response as any)?.usageMetadata?.candidatesTokenCount
+          };
         };
+
+        let lastModelErr: any = null;
+        for (let i = 0; i < modelsToTry.length; i++) {
+          const candidateModel = modelsToTry[i];
+          const hasFallbackModel = i < modelsToTry.length - 1;
+          try {
+            return await executeCall(candidateModel, hasFallbackModel ? 15000 : undefined);
+          } catch (err: any) {
+            lastModelErr = err;
+            const errStr = err?.message || String(err);
+            const canTryNextModel =
+              hasFallbackModel &&
+              (errStr.includes('404') ||
+                errStr.toLowerCase().includes('not found') ||
+                errStr.includes('429') ||
+                errStr.includes('503') ||
+                errStr.includes('MODEL_SOFT_TIMEOUT') ||
+                errStr.toLowerCase().includes('overloaded'));
+            if (!canTryNextModel) {
+              throw err;
+            }
+          }
+        }
+        throw lastModelErr;
       };
 
-      try {
-        return await executeCall(targetModel);
-      } catch (err: any) {
-        const errStr = err?.message || String(err);
-        if ((errStr.includes('404') || errStr.includes('not found') || errStr.includes('429')) && targetModel !== FALLBACK_GEMINI_MODEL) {
-          return await executeCall(FALLBACK_GEMINI_MODEL);
-        }
-        throw err;
+      const allCandidateKeys = listAllConfiguredGeminiKeys(customKey);
+      if (allCandidateKeys.length === 0) {
+        return await executeWithKeyAndMode(customKey, false);
       }
+      let firstErr: any = null;
+      for (const candidate of allCandidateKeys) {
+        for (const mode of getModesToTryForKey(candidate.key)) {
+          try {
+            return await executeWithKeyAndMode(candidate.key, mode === 'vertex_ai_express');
+          } catch (err: any) {
+            if (!firstErr) firstErr = err;
+            const errStr = String(err?.message || err || '').toLowerCase();
+            const shouldTryNext =
+              errStr.includes('402') ||
+              errStr.includes('prepayment') ||
+              errStr.includes('403') ||
+              errStr.includes('permission_denied') ||
+              errStr.includes('401') ||
+              errStr.includes('unauthenticated') ||
+              errStr.includes('400') ||
+              errStr.includes('api_key_invalid') ||
+              errStr.includes('api key not valid');
+            if (!shouldTryNext) {
+              throw err;
+            }
+          }
+        }
+      }
+      throw firstErr;
     };
 
     try {
-      let result: any;
-      try {
-        result = await tryGeminiCall(customKey);
-      } catch (firstErr: any) {
-        if (customKey && resolveActiveServerKey()) {
-          result = await tryGeminiCall(undefined);
-        } else {
-          throw firstErr;
-        }
-      }
+      const routed = await dispatchMultiProviderAi({
+        taskCategory,
+        contents,
+        config,
+        model: targetModel,
+        hasInlineMedia: inlineMedia,
+        preferOllama: Boolean(preferOllama),
+        ollamaUrl: typeof ollamaUrl === 'string' ? ollamaUrl : undefined,
+        ollamaModel: typeof ollamaModel === 'string' ? ollamaModel : undefined,
+        geminiRunner: runGeminiUpstream
+      });
 
       aiHubStats.cloudCallsSucceeded += 1;
       aiHubStats.lastCloudStatusCode = 200;
       aiHubStats.lastCloudError = null;
-      aiHubStats.lastCloudModel = result.modelUsed || targetModel;
+      aiHubStats.lastCloudModel = routed.modelUsed || targetModel;
 
-      if (cacheKey && result.text) {
+      if (cacheKey && routed.text) {
         setCachedAiResponse(cacheKey, {
-          text: result.text,
-          candidates: result.candidates || [],
-          groundingMetadata: result.groundingMetadata,
-          modelUsed: result.modelUsed || targetModel
+          text: routed.text,
+          candidates: routed.candidates || [],
+          groundingMetadata: routed.groundingMetadata,
+          modelUsed: routed.modelUsed || targetModel
         });
       }
 
       return res.json({
-        ...result,
+        success: true,
+        text: routed.text,
+        candidates: routed.candidates,
+        groundingMetadata: routed.groundingMetadata,
+        modelUsed: routed.modelUsed,
+        providerUsed: routed.providerUsed,
+        taskCategory: routed.taskCategory,
+        routingMode: routed.routingMode,
+        billing: routed.billing,
         isLive: true
       });
     } catch (execErr: any) {
       aiHubStats.cloudCallsFailed += 1;
-      const errMsg = execErr?.message || String(execErr);
-      const isPrepayment = errMsg.includes('402') || errMsg.includes('prepayment credits') || errMsg.includes('prepayment');
-      const isQuota = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED');
-      const isInvalid = errMsg.includes('400') || errMsg.includes('API_KEY_INVALID') || errMsg.includes('API key not valid');
-      const isKeyMissing = errMsg.includes('SERVER_GEMINI_KEY_MISSING') || errMsg.includes('API key must be set');
+      const rawErrMsg = execErr?.message || String(execErr);
+      let cleanErrMsg = rawErrMsg;
+      try {
+        const parsedJson = JSON.parse(rawErrMsg);
+        if (parsedJson?.error?.message) {
+          cleanErrMsg = String(parsedJson.error.message);
+        }
+      } catch {
+        // rawErrMsg is already plain text
+      }
+      const lowerErr = rawErrMsg.toLowerCase();
+      const isApiDisabled403 =
+        lowerErr.includes('has not been used in project') ||
+        lowerErr.includes('it is disabled') ||
+        lowerErr.includes('service_disabled');
+      const isBilling403 =
+        !isApiDisabled403 &&
+        (rawErrMsg.includes('403') ||
+          lowerErr.includes('permission_denied') ||
+          lowerErr.includes('billing account') ||
+          lowerErr.includes('payment or verification issue'));
+      const isPrepayment =
+        rawErrMsg.includes('402') ||
+        lowerErr.includes('prepayment credits') ||
+        lowerErr.includes('prepayment');
+      const isQuota = rawErrMsg.includes('429') || lowerErr.includes('resource_exhausted');
+      const isInvalid =
+        rawErrMsg.includes('400') ||
+        lowerErr.includes('api_key_invalid') ||
+        lowerErr.includes('api key not valid');
+      const isKeyMissing =
+        rawErrMsg.includes('SERVER_GEMINI_KEY_MISSING') ||
+        lowerErr.includes('api key must be set');
 
       const disableLocalAi = (req.headers['x-disable-local-ai'] === 'true') || req.body?.disableLocalAi === true;
-      const statusCode = isPrepayment ? 402 : isQuota ? 429 : isInvalid ? 400 : isKeyMissing ? 401 : 500;
+      const statusCode = isApiDisabled403 || isBilling403
+        ? 403
+        : isPrepayment
+          ? 402
+          : isQuota
+            ? 429
+            : isInvalid
+              ? 400
+              : isKeyMissing
+                ? 401
+                : 500;
       aiHubStats.lastCloudStatusCode = statusCode;
-      aiHubStats.lastCloudError = errMsg.slice(0, 240);
+      aiHubStats.lastCloudError = cleanErrMsg.slice(0, 240);
 
+      const activeKeyInfo = resolveActiveServerKeyWithMeta(customKey);
+      const maskedActive = activeKeyInfo.key && activeKeyInfo.key.length >= 10
+        ? `${activeKeyInfo.key.slice(0, 6)}...${activeKeyInfo.key.slice(-4)}`
+        : 'none';
       const upstreamNotice = {
         code: statusCode,
-        type: isPrepayment ? 'PREPAYMENT_DEPLETED' : isQuota ? 'RATE_LIMIT' : isInvalid ? 'INVALID_KEY' : isKeyMissing ? 'KEY_MISSING' : 'UNAVAILABLE',
-        title: isPrepayment ? 'Prepayment Credits Depleted (Code 402)' : isQuota ? 'Rate Limit (Code 429)' : isInvalid ? 'Invalid API Key (Code 400)' : isKeyMissing ? 'No Gemini API Key Configured' : 'Cloud Gemini Unavailable',
-        message: isPrepayment
-          ? 'Google AI Studio project credits are depleted ($0 balance, Code 402). Update your Gemini API key or recharge credits at https://ai.studio/projects.'
-          : isKeyMissing
-            ? 'No GEMINI_API_KEY is configured on the server. Configure GEMINI_API_KEY in AI Studio Settings > Secrets or your server .env file.'
-            : errMsg,
-        billingUrl: 'https://ai.studio/projects',
+        keySourceEnvVar: activeKeyInfo.envVarName,
+        maskedKey: maskedActive,
+        type: isApiDisabled403
+          ? 'API_DISABLED'
+          : isBilling403
+            ? 'BILLING_PERMISSION_DENIED'
+            : isPrepayment
+              ? 'PREPAYMENT_DEPLETED'
+              : isQuota
+                ? 'RATE_LIMIT'
+                : isInvalid
+                  ? 'INVALID_KEY'
+                  : isKeyMissing
+                    ? 'KEY_MISSING'
+                    : 'UNAVAILABLE',
+        title: isApiDisabled403
+          ? 'Vertex AI API Disabled on Project (Code 403)'
+          : isBilling403
+            ? 'Gemini Billing Verification Required (Code 403)'
+            : isPrepayment
+              ? 'Prepayment Credits Depleted (Code 402)'
+              : isQuota
+                ? 'Rate Limit (Code 429)'
+                : isInvalid
+                  ? 'Invalid API Key (Code 400)'
+                  : isKeyMissing
+                    ? 'No Gemini API Key Configured'
+                    : 'Cloud AI Temporarily Unavailable',
+        message: isApiDisabled403
+          ? `[${activeKeyInfo.envVarName}: ${maskedActive}] ${cleanErrMsg}`
+          : isBilling403
+            ? `Google AI Studio billing verification issue (HTTP 403) on [${activeKeyInfo.envVarName}: ${maskedActive}]. Save your new project key as CUSTOM_GEMINI_API_KEY in Settings → Secrets or verify billing at https://aistudio.google.com/billing.`
+            : isPrepayment
+              ? `Google AI Studio project credits are depleted ($0 balance, Code 402) on [${activeKeyInfo.envVarName}: ${maskedActive}]. Save your new key as CUSTOM_GEMINI_API_KEY in Settings → Secrets or recharge at https://aistudio.google.com/billing.`
+              : isKeyMissing
+                ? 'No GEMINI_API_KEY is configured on the server. Configure CUSTOM_GEMINI_API_KEY or GEMINI_API_KEY in Settings > Secrets.'
+                : cleanErrMsg,
+        billingUrl: 'https://aistudio.google.com/billing',
         apiKeyUrl: 'https://aistudio.google.com/apikey'
       };
 
-      // CRITICAL: NEVER fabricate fake invoice items, fake plant disease diagnoses, fake vision metrics,
-      // or fake harvest picker rows when Cloud Gemini is unavailable!
-      if (strictCloudOnly || disableLocalAi) {
-        console.warn(`[Gemini Server Gateway] Strict cloud extraction/vision failed (${upstreamNotice.code} ${upstreamNotice.type}). Returning honest error — NO fabricated fallback.`);
-        return res.status(200).json({
-          success: false,
-          ok: false,
-          requiresCloudVision: strictCloudOnly,
-          statusCode: upstreamNotice.code,
-          error: upstreamNotice.message,
-          errorType: upstreamNotice.type,
-          title: upstreamNotice.title,
-          isAutonomousFallback: false,
-          upstreamNotice
-        });
-      }
-
-      console.warn(`[Gemini Server Gateway] Upstream notice (${upstreamNotice.code} ${upstreamNotice.type}). Serving local text guidance.`);
-      const fallback = synthesizeServerAutonomousResponse(contents, config);
+      // CRITICAL: NEVER fabricate fake agronomic recommendations, fake crop suitability, fake vision metrics,
+      // or fake AI answers when Cloud AI is unavailable — always return an honest upstream error!
+      console.warn(`[Gemini Server Gateway] Cloud AI failed (${upstreamNotice.code} ${upstreamNotice.type}): ${upstreamNotice.message}`);
       return res.status(200).json({
-        success: true,
-        text: fallback.text,
-        candidates: fallback.candidates,
-        modelUsed: 'autonomous-agri-core',
-        isAutonomousFallback: true,
+        success: false,
+        ok: false,
+        requiresCloudVision: strictCloudOnly,
+        statusCode: upstreamNotice.code,
+        error: upstreamNotice.message,
+        errorType: upstreamNotice.type,
+        title: upstreamNotice.title,
+        isAutonomousFallback: false,
         upstreamNotice
       });
     }
@@ -764,8 +1776,8 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
           ? `You are AgriMap Pro's agricultural commodity price analyst. Respond concisely in ${language === 'ka' ? 'Georgian' : 'English'}. Provide current wholesale and retail price ranges in Georgia (GEL/kg) and global export benchmarks (USD/kg) with seasonal insights.`
           : `You are AgriMap Pro's agricultural research assistant. Respond concisely in ${language === 'ka' ? 'Georgian' : 'English'}.`;
 
-    const tryGrounded = async (modelToUse: string) => {
-      const ai = getServerGenAI(customKey || undefined);
+    const tryGrounded = async (apiKeyToTry: string, modelToUse: string, useVertex: boolean) => {
+      const ai = getServerGenAI(apiKeyToTry, useVertex);
       const response = await ai.models.generateContent({
         model: modelToUse,
         contents: rawQuery,
@@ -794,17 +1806,28 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     };
 
     try {
-      try {
-        const result = await tryGrounded(PRIMARY_GEMINI_MODEL);
-        return res.json(result);
-      } catch (firstErr: any) {
-        const msg = firstErr?.message || String(firstErr);
-        if (msg.includes('404') || msg.includes('429') || msg.includes('not found')) {
-          const fallbackResult = await tryGrounded(FALLBACK_GEMINI_MODEL);
-          return res.json(fallbackResult);
+      const candidates = listAllConfiguredGeminiKeys(customKey || undefined);
+      if (candidates.length === 0) throw new Error('SERVER_GEMINI_KEY_MISSING');
+      let lastErr: any = null;
+      for (const candidate of candidates) {
+        for (const mode of getModesToTryForKey(candidate.key)) {
+          const useVertex = mode === 'vertex_ai_express';
+          const modelsToTry = getModelsToTryForKey(undefined, useVertex);
+          for (let i = 0; i < modelsToTry.length; i++) {
+            try {
+              const result = await tryGrounded(candidate.key, modelsToTry[i], useVertex);
+              return res.json(result);
+            } catch (err: any) {
+              lastErr = err;
+              const msg = String(err?.message || err || '');
+              if (!(i < modelsToTry.length - 1 && (msg.includes('404') || msg.includes('429') || msg.toLowerCase().includes('not found')))) {
+                break;
+              }
+            }
+          }
         }
-        throw firstErr;
       }
+      throw lastErr;
     } catch (err: any) {
       const errMsg = err?.message || String(err);
       const isPrepayment = errMsg.includes('402') || errMsg.includes('prepayment');
@@ -1022,9 +2045,12 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
 
   // 5. Server-Sent Events (SSE) Gemini Streaming Proxy
   app.post('/api/gemini/stream', async (req, res) => {
+    trackHubClient(req);
     const { contents, config, model } = req.body || {};
     const rawCustomKey = (req.headers['x-gemini-api-key'] as string) || req.body?.customApiKey;
-    const customKey = (rawCustomKey && rawCustomKey.startsWith('AIzaSy') && rawCustomKey.length >= 35) ? rawCustomKey.trim() : undefined;
+    const cleanedCustom = cleanApiKey(rawCustomKey);
+    const customKey = (cleanedCustom && !isPlaceholderApiKey(cleanedCustom)) ? cleanedCustom : undefined;
+    const disableLocalAi = req.headers['x-disable-local-ai'] === 'true' || Boolean(req.body?.disableLocalAi);
 
     if (!contents) {
       return res.status(400).json({ success: false, error: 'Missing contents parameter' });
@@ -1037,35 +2063,80 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       (res as any).flushHeaders();
     }
 
-    const targetModel = normalizeGeminiModel(model);
+    const candidateKeys = listAllConfiguredGeminiKeys(customKey);
+    let lastStreamErr: any = null;
 
-    try {
-      const ai = getServerGenAI(customKey);
-      const sanitizedConfig = sanitizeGeminiConfig(targetModel, config);
-      const responseStream = await ai.models.generateContentStream({
-        model: targetModel,
-        contents,
-        ...(sanitizedConfig ? { config: sanitizedConfig } : {})
-      });
+    outerStreamLoop:
+    for (const candidateKey of candidateKeys.length > 0 ? candidateKeys : [{ key: customKey || '', envVarName: 'none' }]) {
+      for (const mode of getModesToTryForKey(candidateKey.key)) {
+        const useVertex = mode === 'vertex_ai_express';
+        const modelsToTry = getModelsToTryForKey(model, useVertex);
+        for (let i = 0; i < modelsToTry.length; i++) {
+          const candidateModel = modelsToTry[i];
+          try {
+            const ai = getServerGenAI(candidateKey.key || undefined, useVertex);
+            const sanitizedConfig = sanitizeGeminiConfig(candidateModel, config);
+            const responseStream = await ai.models.generateContentStream({
+              model: candidateModel,
+              contents,
+              ...(sanitizedConfig ? { config: sanitizedConfig } : {})
+            });
 
-      for await (const chunk of responseStream) {
-        if (chunk.text) {
-          res.write(`data: ${JSON.stringify({ text: chunk.text })}\n\n`);
+            let streamedAny = false;
+            for await (const chunk of responseStream) {
+              if (chunk.text) {
+                streamedAny = true;
+                res.write(`data: ${JSON.stringify({ text: chunk.text, modelUsed: candidateModel })}\n\n`);
+              }
+            }
+            aiHubStats.cloudCallsSucceeded++;
+            aiHubStats.lastCloudStatusCode = 200;
+            aiHubStats.lastCloudError = null;
+            aiHubStats.lastCloudModel = candidateModel;
+            if (!streamedAny) {
+              res.write(`data: ${JSON.stringify({ text: '', modelUsed: candidateModel })}\n\n`);
+            }
+            res.write('data: [DONE]\n\n');
+            res.end();
+            return;
+          } catch (streamErr: any) {
+            lastStreamErr = streamErr;
+            const msg = String(streamErr?.message || '');
+            const lower = msg.toLowerCase();
+            const shouldRetryModel = i < modelsToTry.length - 1 && (msg.includes('404') || lower.includes('not found') || msg.includes('429') || msg.includes('503') || lower.includes('overloaded'));
+            if (shouldRetryModel) continue;
+            const shouldTryNextKeyOrMode =
+              msg.includes('402') ||
+              lower.includes('prepayment') ||
+              msg.includes('403') ||
+              lower.includes('permission_denied') ||
+              msg.includes('401') ||
+              lower.includes('unauthenticated') ||
+              msg.includes('400') ||
+              lower.includes('api_key_invalid');
+            if (shouldTryNextKeyOrMode) break;
+            break outerStreamLoop;
+          }
         }
       }
-      res.write('data: [DONE]\n\n');
-      res.end();
-    } catch (streamErr: any) {
-      console.warn('[Gemini Streaming Gateway] Upstream stream fallback:', streamErr?.message || streamErr);
-      const fallback = synthesizeServerAutonomousResponse(contents, config);
-      const fullText = fallback.text || '';
-      const pieces = fullText.match(/.{1,30}/g) || [fullText];
-      for (const piece of pieces) {
-        res.write(`data: ${JSON.stringify({ text: piece, isAutonomousFallback: true })}\n\n`);
-      }
-      res.write('data: [DONE]\n\n');
-      res.end();
     }
+
+    aiHubStats.cloudCallsFailed++;
+    const errMsg = String(lastStreamErr?.message || lastStreamErr || 'Stream error');
+    const is402 = errMsg.includes('402') || errMsg.toLowerCase().includes('prepayment');
+    const is429 = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED');
+    aiHubStats.lastCloudStatusCode = is402 ? 402 : is429 ? 429 : 500;
+    aiHubStats.lastCloudError = errMsg.slice(0, 300);
+    console.warn('[Gemini Streaming Gateway] Upstream stream fallback:', errMsg);
+
+    res.write(`data: ${JSON.stringify({
+      error: is402
+        ? 'Google AI Studio prepayment credits are depleted (HTTP 402).'
+        : errMsg,
+      statusCode: aiHubStats.lastCloudStatusCode
+    })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
   });
 
   // 6. Local Server Sync Endpoints (for data persistence mirror & offline sync)
@@ -1082,12 +2153,33 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     res.json({ status: 'success', synced: true });
   });
 
-  // 6b. God AI Knowledge Repository Endpoints (Offline Local AI distribution to tablets)
+  // 6b. God AI Knowledge Repository Endpoints (Offline Local AI distribution to tablets + disk persistence)
+  const godAiPersistencePath = path.resolve(__dirname, '.god-ai-knowledge.json');
   const serverGodAiKnowledge: { version: string; lastSync: string; recordsCount: number; records: any[] } = {
-    version: 'GodAI_Server_Hub_v2.0',
+    version: 'GodAI_Server_Hub_v2.1',
     lastSync: new Date().toISOString(),
     recordsCount: 0,
     records: []
+  };
+
+  try {
+    if (fs.existsSync(godAiPersistencePath)) {
+      const savedRaw = fs.readFileSync(godAiPersistencePath, 'utf8');
+      const parsed = JSON.parse(savedRaw);
+      if (parsed && Array.isArray(parsed.records)) {
+        serverGodAiKnowledge.records = parsed.records.slice(0, 500);
+        serverGodAiKnowledge.recordsCount = serverGodAiKnowledge.records.length;
+        serverGodAiKnowledge.lastSync = parsed.lastSync || serverGodAiKnowledge.lastSync;
+      }
+    }
+  } catch (_) {}
+
+  const persistGodAiKnowledgeToDisk = () => {
+    try {
+      fs.writeFileSync(godAiPersistencePath, JSON.stringify(serverGodAiKnowledge, null, 2), 'utf8');
+    } catch (_) {
+      // Non-fatal in read-only filesystems
+    }
   };
 
   app.get('/api/god-ai/knowledge', (req, res) => {
@@ -1105,6 +2197,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       serverGodAiKnowledge.records = serverGodAiKnowledge.records.slice(0, 500);
       serverGodAiKnowledge.recordsCount = serverGodAiKnowledge.records.length;
       serverGodAiKnowledge.lastSync = new Date().toISOString();
+      persistGodAiKnowledgeToDisk();
       console.log(`[God AI Sync] Recorded module AI event: [${record.module}] "${record.summary?.slice(0, 60)}"`);
     }
     res.json({ status: 'success', synced: true, total: serverGodAiKnowledge.recordsCount });
@@ -1295,7 +2388,8 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
   // 7. Vite Mounting (Dev) or Static File Serving (Prod)
   if (!isProduction) {
     app.use((req, res, next) => {
-      if (!req.path.startsWith('/api/')) {
+      const p = req.path || '/';
+      if (!p.startsWith('/api/') && (p === '/' || p.endsWith('.html') || p === '/vision' || p === '/drone' || p === '/gps')) {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
@@ -1361,7 +2455,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     let liveSession: any = null;
 
     try {
-      const ai = getServerGenAI();
+      const ai = getServerLiveGenAI();
       liveSession = await ai.live.connect({
         model: LIVE_GEMINI_MODEL,
         config: {

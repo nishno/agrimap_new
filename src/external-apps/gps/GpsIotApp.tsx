@@ -7,10 +7,11 @@ import { GpsTrackerLab } from '../../components/SystemManagement/HardwareLabs/Gp
 import { HardwareTestingSandboxMap } from '../../components/SystemManagement/HardwareLabs/HardwareTestingSandboxMap';
 import { SoilSensorsLab } from '../../components/SystemManagement/HardwareLabs/SoilSensorsLab';
 import { WeatherStationLab } from '../../components/SystemManagement/HardwareLabs/WeatherStationLab';
+import { AiPlantTissueAnalysisPanel } from '../../components/AiPlantTissueAnalysisPanel';
 
 export const GpsIotApp: React.FC = () => {
   const session = useBridgeSession('gps_iot');
-  const [activeTab, setActiveTab] = useState<'gps_fleet' | 'sandbox_map' | 'soil_probes' | 'weather_station'>('gps_fleet');
+  const [activeTab, setActiveTab] = useState<'gps_fleet' | 'sandbox_map' | 'soil_probes' | 'weather_station' | 'tissue_analysis'>('gps_fleet');
   const [isStreamingLive, setIsStreamingLive] = useState(false);
 
   // Optional live 5s telemetry push to liveTelemetry & soilTelemetry when enabled by operator
@@ -80,9 +81,10 @@ export const GpsIotApp: React.FC = () => {
           { id: 'sandbox_map', label: 'IoT Field Map' },
           { id: 'soil_probes', label: 'Soil pH / EC' },
           { id: 'weather_station', label: 'Weather Stations' },
+          { id: 'tissue_analysis', label: 'AI Tissue Analysis' },
         ]}
         activeTab={activeTab}
-        onSelectTab={id => setActiveTab(id as 'gps_fleet' | 'sandbox_map' | 'soil_probes' | 'weather_station')}
+        onSelectTab={id => setActiveTab(id as 'gps_fleet' | 'sandbox_map' | 'soil_probes' | 'weather_station' | 'tissue_analysis')}
         rightActions={
           <>
             <button
@@ -149,6 +151,17 @@ export const GpsIotApp: React.FC = () => {
               plantationFeatures={session.plantationFeatures}
             />
           </div>
+        )}
+
+        {activeTab === 'tissue_analysis' && (
+          <AiPlantTissueAnalysisPanel
+            orgId={session.orgId}
+            cameras={session.payload.cameras || []}
+            installedDevices={session.payload.devices || []}
+            plantationFeatures={session.plantationFeatures}
+            variant="inline"
+            theme="dark"
+          />
         )}
       </main>
     </div>

@@ -100,21 +100,31 @@ export const WeatherStationLab: React.FC<WeatherStationLabProps> = ({
         return getWeatherFromOneYearAgo(selectedLocationId);
     }, [selectedLocationId]);
 
-    // Hardware Station Connection Config (LoRaWAN D20S-LB & Rain Gauge)
+    // Hardware Station Connection Config (Real user-configured station only — never pre-filled as ONLINE)
     const [stationConfig, setStationConfig] = useState(() => {
         const saved = safeStorage.getItem('agrimap_weather_station_config');
         if (saved) {
-            try { return JSON.parse(saved); } catch (e) {}
+            try {
+                const parsed = JSON.parse(saved);
+                // Purge legacy fabricated demo DevEUI if user never configured a real station
+                if (parsed?.sensorDevEui === 'A84041000182E47B' && parsed?.appKey === '2B7E151628AED2A6ABF7158809CF4F3C') {
+                    safeStorage.removeItem('agrimap_weather_station_config');
+                } else if (parsed) {
+                    return parsed;
+                }
+            } catch {
+                // ignore
+            }
         }
         return {
-            brand: 'Dragino D20S-LB LoRaWAN Waterproof Outdoor Sensor + Pulse Rain Gauge',
-            sensorDevEui: 'A84041000182E47B',
-            appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
+            brand: '',
+            sensorDevEui: '',
+            appKey: '',
             frequencyBand: 'EU868 (Georgia / Europe standard)',
-            uplinkIntervalSec: 900, // 15 mins
-            elevationM: 142,
-            gatewayStatus: 'ONLINE_CONNECTED',
-            stationName: 'Guria Anaseuli Microclimate Sensor Node #01 (Agrobari Sector A)'
+            uplinkIntervalSec: 900,
+            elevationM: 0,
+            gatewayStatus: 'NOT_CONFIGURED',
+            stationName: ''
         };
     });
 

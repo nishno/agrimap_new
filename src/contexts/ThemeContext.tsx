@@ -405,12 +405,19 @@ export const ThemeContext = createContext<ThemeContextType | undefined>(undefine
 export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     const [currentTheme, setCurrentTheme] = useState<AppThemeConfig>(() => {
         try {
-            // Check if user has explicitly saved a theme
+            const explicitMode = localStorage.getItem('agrimap_user_theme_mode');
+            if (explicitMode === 'dark') {
+                return THEME_PRESETS.find(p => p.id === 'obsidian_architecture') || THEME_PRESETS[1] || THEME_PRESETS[0];
+            }
+            if (explicitMode === 'light') {
+                return THEME_PRESETS[0];
+            }
+            // Fallback to saved custom preset if explicitly set
             const saved = localStorage.getItem(STORAGE_KEY);
             const isLightResetActive = localStorage.getItem('agrimap_clean_light_active');
             if (saved && isLightResetActive) {
                 const parsed = JSON.parse(saved);
-                if (parsed && parsed.bgCanvas && parsed.id !== 'obsidian_architecture') {
+                if (parsed && parsed.bgCanvas) {
                     return {
                         ...THEME_PRESETS[0],
                         ...parsed,
@@ -424,7 +431,6 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         } catch (e) {
             console.error('Failed to load saved theme:', e);
         }
-        // Default to the original Classic Clean Light matching the screenshot
         return THEME_PRESETS[0];
     });
 
@@ -815,11 +821,24 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }, []);
 
     const toggleDarkLight = () => {
-        if (currentTheme.isDark) {
-            setThemePreset('classic_light');
-        } else {
-            setThemePreset('obsidian_architecture');
-        }
+        const nextIsDark = !currentTheme.isDark;
+        try {
+            localStorage.setItem('agrimap_user_theme_mode', nextIsDark ? 'dark' : 'light');
+            localStorage.setItem('agrimap_clean_light_active', 'true');
+        } catch (e) {}
+        const targetPreset = nextIsDark
+            ? (THEME_PRESETS.find(p => p.id === 'obsidian_architecture') || THEME_PRESETS[1] || THEME_PRESETS[0])
+            : THEME_PRESETS[0];
+        setCurrentTheme({
+            ...targetPreset,
+            universalLetterColor: undefined,
+            menubarLetterColor: undefined,
+            optionsLetterColor: undefined,
+            buttonLetterColor: undefined,
+            textHaloMode: 'none',
+            letterWeight: 'normal',
+            forceAllLettersOverride: false
+        });
     };
 
     const setAllLettersColor = (hex: string | null, mode?: AllLettersColorMode) => {

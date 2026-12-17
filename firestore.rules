@@ -47,7 +47,15 @@ service cloud.firestore {
           request.auth.token.email.matches('(?i).*@agrimap\\.io')
         )) ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('roles', []).hasAny(['Admin', 'ROOT_SUPER_ADMIN', 'founder', 'Founder']))
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('roles', []).hasAny(['Admin', 'ROOT_SUPER_ADMIN', 'Super Admin', 'super_admin', 'System Admin', 'founder', 'Founder']))
+      );
+    }
+
+    function isSupportOrAdmin() {
+      return isAdmin() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('roles', []).hasAny(['Support', 'support', 'Technical Support'])
       );
     }
 
@@ -407,31 +415,31 @@ service cloud.firestore {
 
     match /{collection}/{docId} {
       allow list: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
         isAdmin() || 
         (resource != null && (isMemberOf(resource.data.get('organizationId', null)) || resource.data.get('createdBy', '') == request.auth.uid))
       );
       allow get: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
         isAdmin() ||
         resource == null || 
         isMemberOf(resource.data.get('organizationId', null)) ||
         resource.data.get('createdBy', '') == request.auth.uid
       );
       allow create: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
         isAdmin() ||
         isMemberOf(request.resource.data.get('organizationId', null)) ||
         request.resource.data.get('createdBy', '') == request.auth.uid
       );
       allow update: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
         isAdmin() ||
         isMemberOf(resource.data.get('organizationId', null)) ||
         resource.data.get('createdBy', '') == request.auth.uid
       );
       allow delete: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
         isAdmin() ||
         isOrgAdmin(resource.data.get('organizationId', null)) ||
         resource.data.get('createdBy', '') == request.auth.uid
@@ -922,6 +930,179 @@ service cloud.firestore {
       allow delete: if isAuthenticated() && (
         isAdmin() ||
         existing().userId == request.auth.uid
+      );
+    }
+
+    function isValidFeedbackTicket(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'userId', 'type', 'priority', 'title', 'aiSummary', 'technicalResolutionPath', 'module', 'deviceType', 'status', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 160 &&
+        data.organizationId is string && data.organizationId.size() <= 128 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.type in ['Bug', 'Feature Request', 'UX Improvement'] &&
+        data.priority in ['Low', 'Medium', 'Critical'] &&
+        data.status in ['open', 'in_review', 'resolved'] &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 240 &&
+        data.aiSummary is string && data.aiSummary.size() <= 2500 &&
+        data.technicalResolutionPath is string && data.technicalResolutionPath.size() <= 2500 &&
+        data.module is string && data.module.size() <= 120 &&
+        data.deviceType is string && data.deviceType.size() <= 120 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    match /feedbackTickets/{ticketId} {
+      allow get, list: if isAuthenticated() && (
+        isSupportOrAdmin() ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow create: if isAuthenticated() &&
+        isValidFeedbackTicket(incoming()) &&
+        incoming().id == ticketId &&
+        (isSupportOrAdmin() || incoming().userId == request.auth.uid);
+      allow update: if isSupportOrAdmin();
+      allow delete: if isAdmin();
+    }
+
+    function isValidKnowledgeIndex(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'sourceModule', 'categoryTag', 'title', 'compactIndexText', 'authorId', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 160 &&
+        data.organizationId is string && data.organizationId.size() > 0 && data.organizationId.size() <= 128 &&
+        data.sourceModule in ['soil', 'spraying', 'harvest', 'communicator', 'agronomy', 'protocol'] &&
+        data.categoryTag is string && data.categoryTag.size() <= 80 &&
+        data.title is string && data.title.size() <= 200 &&
+        data.compactIndexText is string && data.compactIndexText.size() <= 2000 &&
+        data.authorId is string && data.authorId.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    match /knowledgeIndex/{docId} {
+      allow get, list: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && (
+          isMemberOf(resource.data.organizationId) ||
+          (resource.data.organizationId == 'personal' && resource.data.authorId == request.auth.uid)
+        ))
+      );
+      allow create: if isAuthenticated() &&
+        isValidKnowledgeIndex(incoming()) &&
+        incoming().id == docId && (
+          isAdmin() ||
+          isMemberOf(incoming().organizationId) ||
+          (incoming().organizationId == 'personal' && incoming().authorId == request.auth.uid)
+        );
+      allow update: if isAuthenticated() &&
+        isValidKnowledgeIndex(incoming()) &&
+        incoming().organizationId == existing().organizationId && (
+          isAdmin() ||
+          isMemberOf(existing().organizationId) ||
+          (existing().organizationId == 'personal' && existing().authorId == request.auth.uid)
+        );
+      allow delete: if isAuthenticated() && (
+        isAdmin() ||
+        isOrgAdmin(existing().organizationId) ||
+        (existing().organizationId == 'personal' && existing().authorId == request.auth.uid)
+      );
+    }
+
+    function isValidPrivateAiRequest(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'requesterUserId', 'requesterEmail', 'preferredModel', 'status', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 160 &&
+        data.organizationId is string && data.organizationId.size() <= 128 &&
+        data.requesterUserId is string && data.requesterUserId.size() <= 128 &&
+        data.requesterEmail is string && data.requesterEmail.size() <= 180 &&
+        data.preferredModel is string && data.preferredModel.size() <= 80 &&
+        data.status in ['requested', 'scheduled', 'installed'] &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    match /privateAiRequests/{requestId} {
+      allow get, list: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && (
+          resource.data.requesterUserId == request.auth.uid ||
+          isOrgAdmin(resource.data.organizationId)
+        ))
+      );
+      allow create: if isAuthenticated() &&
+        isValidPrivateAiRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().requesterUserId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    function isValidAiWallet(data) {
+      return data.keys().hasAll(['id', 'walletType', 'ownerCode', 'balanceCredits', 'updatedAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 160 &&
+        data.walletType in ['individual', 'company_pooled'] &&
+        data.ownerCode is string && data.ownerCode.size() <= 64 &&
+        data.balanceCredits is number && data.balanceCredits >= 0 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    match /aiWallets/{walletId} {
+      allow get, list: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && (
+          resource.data.get('userId', '') == request.auth.uid ||
+          (resource.data.get('organizationId', '') != '' && isMemberOf(resource.data.organizationId))
+        ))
+      );
+      allow create, update: if isAuthenticated() &&
+        isValidAiWallet(incoming()) &&
+        incoming().id == walletId && (
+          isAdmin() ||
+          incoming().get('userId', '') == request.auth.uid ||
+          (incoming().get('organizationId', '') != '' && isMemberOf(incoming().organizationId))
+        );
+      allow delete: if isAdmin();
+    }
+
+    function isValidPlantTissueReport(data) {
+      return data.keys().hasAll([
+          'id', 'organizationId', 'createdAt', 'analysisDate',
+          'sectorName', 'cropName', 'healthScore', 'trendDirection',
+          'overallDiagnosis', 'imagePurgedAfterAnalysis', 'storedImageBytes'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 160 &&
+        data.organizationId is string && data.organizationId.size() > 0 && data.organizationId.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.analysisDate is string && data.analysisDate.size() <= 32 &&
+        data.sectorName is string && data.sectorName.size() <= 200 &&
+        data.cropName is string && data.cropName.size() <= 160 &&
+        data.healthScore is number && data.healthScore >= 0 && data.healthScore <= 100 &&
+        data.trendDirection in ['IMPROVING', 'STABLE', 'REGRESSING', 'BASELINE'] &&
+        data.overallDiagnosis is string && data.overallDiagnosis.size() <= 4000 &&
+        data.imagePurgedAfterAnalysis == true &&
+        data.storedImageBytes == 0 &&
+        !('imageDataUrl' in data) &&
+        !('base64Image' in data);
+    }
+
+    match /plantTissueReports/{reportId} {
+      allow get, list: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && (
+          isMemberOf(resource.data.organizationId) ||
+          (resource.data.organizationId == 'personal' && resource.data.get('createdByUserId', '') == request.auth.uid)
+        ))
+      );
+      allow create: if isAuthenticated() &&
+        isValidPlantTissueReport(incoming()) &&
+        incoming().id == reportId && (
+          isAdmin() ||
+          isMemberOf(incoming().organizationId) ||
+          (incoming().organizationId == 'personal' && incoming().get('createdByUserId', '') == request.auth.uid)
+        );
+      allow update: if isAuthenticated() &&
+        isValidPlantTissueReport(incoming()) &&
+        incoming().organizationId == existing().organizationId && (
+          isAdmin() ||
+          isMemberOf(existing().organizationId) ||
+          (existing().organizationId == 'personal' && existing().get('createdByUserId', '') == request.auth.uid)
+        );
+      allow delete: if isAuthenticated() && (
+        isAdmin() ||
+        isOrgAdmin(existing().organizationId) ||
+        (existing().organizationId == 'personal' && existing().get('createdByUserId', '') == request.auth.uid)
       );
     }
   }

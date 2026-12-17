@@ -129,7 +129,10 @@
         window.__BOOT_ERRORS__.push(msg);
         var errEl = document.getElementById('agrimap-boot-error-text');
         var errBox = document.getElementById('agrimap-recovery-box');
-        if (errEl) errEl.textContent = msg;
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.style.display = 'block';
+        }
         if (errBox) errBox.style.display = 'block';
       };
 
@@ -226,6 +229,33 @@
         }
       }, 16000);
     </script>
-    <script type="module" src="/src/index.tsx" onerror="window.__agrimapReportError('Failed to load entry module /src/index.tsx. Please refresh.')"></script>
+    <script>
+      (function() {
+        var maxRetries = 3;
+        var attempt = 0;
+        window.__agrimapOnEntryError = function() {
+          if (window.__AGRIMAP_MOUNTED__) return;
+          if (attempt < maxRetries) {
+            attempt++;
+            var statusEl = document.getElementById('agrimap-boot-status');
+            if (statusEl) {
+              statusEl.textContent = 'Reconnecting to server (attempt ' + (attempt + 1) + '/' + (maxRetries + 1) + ')...';
+            }
+            var delay = attempt * 1500;
+            setTimeout(function() {
+              if (window.__AGRIMAP_MOUNTED__) return;
+              var retryScript = document.createElement('script');
+              retryScript.type = 'module';
+              retryScript.src = '/src/index.tsx?boot_retry=' + attempt + '&t=' + Date.now();
+              retryScript.onerror = window.__agrimapOnEntryError;
+              document.body.appendChild(retryScript);
+            }, delay);
+          } else {
+            window.__agrimapReportError('Failed to load entry module /src/index.tsx. Please refresh.');
+          }
+        };
+      })();
+    </script>
+    <script type="module" src="/src/index.tsx" onerror="window.__agrimapOnEntryError()"></script>
   </body>
 </html>

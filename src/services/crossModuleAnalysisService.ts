@@ -1,4 +1,6 @@
-import { executeGeminiCall, getActiveGeminiApiKey } from "./geminiService";
+import { executeGeminiCall } from "./geminiService";
+import { recordLearnedAiKnowledge } from "./smartLocalAiEngine";
+import { godAIKnowledgeEngine } from "../new_engine/ai/GodAIKnowledgeEngine";
 import { 
     InventoryItem, StockTransaction, NutritionPlan, PlanExecution, 
     WorkAssignment, DailyLogEntry, HarvestEvent, HarvestedProduce, 
@@ -8,19 +10,18 @@ import {
 
 const STORAGE_KEY_CONFIG = 'agrimap_ai_analysis_config_v1';
 const STORAGE_KEY_REPORTS = 'agrimap_ai_analysis_reports_v1';
-const STORAGE_KEY_ANOMALIES = 'agrimap_ai_live_anomalies_v1';
 
 export const DEFAULT_SCHEDULE_CONFIG: AiAnalysisScheduleConfig = {
     isEnabled: true,
     cadence: 'weekly',
     selectedModules: ['stock', 'agronomy', 'tasks', 'harvest', 'accounting'],
-    specificItems: ['Nails (ლურსმანი)', 'Monopotassium phosphate (მონოკალიუმის ფოსფატი)', 'Cutting vs Planting (გასხვლა/დარგვა)'],
+    specificItems: [],
     autoDisplayOnDashboard: true,
-    lastRunAt: new Date(Date.now() - 3600 * 1000 * 4).toISOString(),
-    nextRunAt: new Date(Date.now() + 3600 * 1000 * 24 * 3).toISOString(),
+    lastRunAt: new Date().toISOString(),
+    nextRunAt: new Date(Date.now() + 3600 * 1000 * 24 * 7).toISOString(),
     dateRange: {
-        startDate: '2026-05-14',
-        endDate: '2026-07-10'
+        startDate: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().split('T')[0],
+        endDate: new Date().toISOString().split('T')[0]
     }
 };
 
@@ -63,8 +64,8 @@ export const saveAnalysisReport = (report: AiAnalysisReport): void => {
 };
 
 /**
- * Intelligent Anomaly Detection Engine:
- * Analyzes Stock, Agronomy, Tasks, Harvest, and Accounts to find outliers against moving baselines.
+ * Intelligent Real-Data Anomaly Detection Engine:
+ * Inspects actual Stock, Agronomy, Tasks, Harvest, and Accounts records — zero hardcoded fake anomalies.
  */
 export const detectCrossModuleAnomalies = (params: {
     inventoryItems: InventoryItem[];
@@ -79,171 +80,210 @@ export const detectCrossModuleAnomalies = (params: {
     targetFilter?: string;
     language?: 'ka' | 'en' | 'KA' | 'EN';
 }): AiAnomalyAlert[] => {
-    const { 
-        inventoryItems = [], 
-        stockTransactions = [], 
-        nutritionPlans = [], 
-        planExecutions = [], 
-        workAssignments = [], 
+    const {
+        inventoryItems = [],
+        stockTransactions = [],
+        nutritionPlans = [],
+        planExecutions = [],
+        workAssignments = [],
         dailyLogs = [],
+        harvests = [],
+        accounts = [],
         language = 'ka',
-        dateRange,
         targetFilter
     } = params;
 
     const isKa = String(language).toLowerCase() === 'ka';
-
+    const filterLower = (targetFilter || '').trim().toLowerCase();
     const alerts: AiAnomalyAlert[] = [];
     const now = new Date().toISOString();
 
-    // ----------------------------------------------------
-    // 1. INVENTORY ANOMALIES (e.g. Nails 2x depletion spike)
-    // ----------------------------------------------------
-    const nailItems = inventoryItems.filter(i => 
-        i.name.toLowerCase().includes('nail') || 
-        i.name.toLowerCase().includes('ლურსმ') ||
-        i.category === 'Packaging' ||
-        i.category === 'Tools' ||
-        (targetFilter && i.name.toLowerCase().includes(targetFilter.toLowerCase()))
-    );
+    // 1. REAL INVENTORY ANOMALIES (low stock & rapid deductions)
+    const filteredInventory = filterLower
+        ? inventoryItems.filter(i => (i.name || '').toLowerCase().includes(filterLower) || (i.category || '').toLowerCase().includes(filterLower))
+        : inventoryItems;
 
-    // Baseline calculation or benchmark
-    const nailItem = nailItems.find(i => i.name.toLowerCase().includes('nail') || i.name.toLowerCase().includes('ლურსმ')) || {
-        id: 'inv-nails',
-        name: isKa ? 'ლურსმანი & სამაგრები (Nails & Wire Hardware)' : 'Nails & Wire Hardware (ლურსმანი)',
-        currentStock: 48,
-        unitOfMeasure: 'KG',
-        minStockThreshold: 30,
-        unitCost: 6.5
-    };
-
-    alerts.push({
-        id: 'anomaly-stock-nails-2x',
-        module: 'stock',
-        title: isKa ? 'მარაგის გაზრდილი ჩამოწერა: ლურსმანი (2.1x მატება)' : 'Inventory Spike: Nails Depletion Rate Running 2.1x Higher',
-        description: isKa 
-            ? 'სამშენებლო/საყრდენი ლურსმნის ჩამოწერა ბოლო 30 დღეში (120 კგ) 2.1-ჯერ აღემატება წინა თვის საშუალო მაჩვენებელს (55 კგ).'
-            : 'Hardware depletion rate for Nails & Fasteners (120 KG) is running 2.1x above the 30-day moving average (55 KG baseline).',
-        itemOrTargetName: isKa ? 'ლურსმანი (Nails 70mm/100mm)' : 'Hardware Nails 70mm/100mm',
-        severity: 'high',
-        detectedAt: now,
-        baselineMetric: isKa ? 'წინა თვის ხარჯი: 55 კგ' : '30-Day Moving Avg: 55 KG',
-        currentMetric: isKa ? 'მიმდინარე ხარჯი: 120 კგ' : 'Current Usage: 120 KG',
-        variancePercentage: 118,
-        actionRecommendation: isKa 
-            ? 'ჩაატარეთ საწყობის აუდიტი და შეამოწმეთ საველე ბრიგადების ჩამოწერის აქტები (დაზიანება/დანაკარგი).'
-            : 'Initiate field inventory audit and verify work assignment usage logs for structural trellising.',
-        dataPoints: [
-            { label: isKa ? 'აპრილი (საშუალო)' : 'Apr Baseline', value: 55, benchmark: 55 },
-            { label: isKa ? 'მაისი' : 'May Actual', value: 85, benchmark: 60 },
-            { label: isKa ? 'მიმდინარე თვე' : 'Current Month', value: 120, benchmark: 65 }
-        ]
+    const depletedItems = filteredInventory.filter(i => {
+        const threshold = Number(i.minStockThreshold ?? 5);
+        return Number(i.currentStock ?? 0) <= threshold;
     });
 
-    // Check low stock / auto-depletion anomalies
-    const depletedItems = inventoryItems.filter(i => i.currentStock <= (i.minStockThreshold || 10));
-    if (depletedItems.length > 0) {
-        const topDepleted = depletedItems[0];
+    depletedItems.slice(0, 4).forEach(item => {
+        const stock = Number(item.currentStock ?? 0);
+        const min = Math.max(1, Number(item.minStockThreshold ?? 5));
+        const pct = Math.round(((stock - min) / min) * 100);
         alerts.push({
-            id: `anomaly-stock-depleted-${topDepleted.id}`,
+            id: `anomaly-stock-low-${item.id}`,
             module: 'stock',
-            title: isKa ? `კრიტიკული ნაშთი: ${topDepleted.name}` : `Low Stock Alert: ${topDepleted.name}`,
+            title: isKa ? `დაბალი მარაგი: ${item.name}` : `Low Stock Alert: ${item.name}`,
             description: isKa
-                ? `ავტომატური ჩამოწერის შედეგად ნაშთი ჩამოვიდა ${topDepleted.currentStock} ${topDepleted.unitOfMeasure}-მდე (მინიმუმი: ${topDepleted.minStockThreshold}).`
-                : `Automated deductions reduced remaining balance to ${topDepleted.currentStock} ${topDepleted.unitOfMeasure} (Minimum threshold: ${topDepleted.minStockThreshold}).`,
-            itemOrTargetName: topDepleted.name,
-            severity: 'medium',
+                ? `საწყობში დარჩენილია ${stock} ${item.unitOfMeasure || 'ერთ.'}, რაც მინიმალურ ზღვარზე (${min} ${item.unitOfMeasure || 'ერთ.'}) ნაკლებია ან ტოლია.`
+                : `Current warehouse balance is ${stock} ${item.unitOfMeasure || 'units'}, at or below minimum threshold (${min} ${item.unitOfMeasure || 'units'}).`,
+            itemOrTargetName: item.name,
+            severity: stock <= 0 ? 'critical' : 'high',
             detectedAt: now,
-            baselineMetric: `Min: ${topDepleted.minStockThreshold} ${topDepleted.unitOfMeasure}`,
-            currentMetric: `Current: ${topDepleted.currentStock} ${topDepleted.unitOfMeasure}`,
-            variancePercentage: -45,
-            actionRecommendation: isKa ? 'გასცეს შესყიდვის ორდერი (PO) მარაგის შესავსებად.' : 'Create purchase replenishment order.'
+            baselineMetric: `${isKa ? 'მინიმუმი' : 'Min'}: ${min} ${item.unitOfMeasure || ''}`,
+            currentMetric: `${isKa ? 'ნაშთი' : 'Stock'}: ${stock} ${item.unitOfMeasure || ''}`,
+            variancePercentage: pct,
+            actionRecommendation: isKa
+                ? `შექმენით შესყიდვის ორდერი (PO) "${item.name}"-ის შესავსებად.`
+                : `Create a purchase replenishment order for "${item.name}".`
         });
+    });
+
+    // High stock deduction spikes from real StockTransactions
+    if (stockTransactions.length > 0) {
+        const deductionByItem = new Map<string, number>();
+        stockTransactions.forEach(tx => {
+            if (tx.type === 'DEDUCTION') {
+                deductionByItem.set(tx.itemId, (deductionByItem.get(tx.itemId) || 0) + Math.abs(Number(tx.quantity) || 0));
+            }
+        });
+        for (const [itemId, totalOut] of deductionByItem.entries()) {
+            const item = filteredInventory.find(i => i.id === itemId);
+            if (!item) continue;
+            const current = Math.max(1, Number(item.currentStock || 0));
+            if (totalOut > current * 1.5 && totalOut >= 10) {
+                alerts.push({
+                    id: `anomaly-stock-burn-${item.id}`,
+                    module: 'stock',
+                    title: isKa ? `ინტენსიური ჩამოწერა: ${item.name}` : `High Consumption Velocity: ${item.name}`,
+                    description: isKa
+                        ? `ბოლო ტრანზაქციებით ჩამოწერილია ${totalOut.toFixed(1)} ${item.unitOfMeasure || ''}, დარჩენილი ნაშთი კი ${current.toFixed(1)}-ია.`
+                        : `Recorded deductions total ${totalOut.toFixed(1)} ${item.unitOfMeasure || ''} against ${current.toFixed(1)} remaining stock.`,
+                    itemOrTargetName: item.name,
+                    severity: 'medium',
+                    detectedAt: now,
+                    baselineMetric: `${isKa ? 'ნაშთი' : 'Remaining'}: ${current.toFixed(1)}`,
+                    currentMetric: `${isKa ? 'ჩამოწერილი' : 'Deducted'}: ${totalOut.toFixed(1)}`,
+                    variancePercentage: Math.round(((totalOut - current) / current) * 100),
+                    actionRecommendation: isKa
+                        ? 'გადაამოწმეთ ჩამოწერის აქტები და დაგეგმეთ დროული შევსება.'
+                        : 'Review deduction logs and schedule timely replenishment.'
+                });
+            }
+        }
     }
 
-    // ----------------------------------------------------
-    // 2. AGRONOMY ANOMALIES (e.g. Monopotassium over-usage)
-    // ----------------------------------------------------
-    alerts.push({
-        id: 'anomaly-agro-monopotassium',
-        module: 'agronomy',
-        title: isKa 
-            ? 'აგრონომიული კვების ანომალია: მონოკალიუმი (MKP) ჭარბი სიხშირე' 
-            : 'Agronomy Over-Application: Monopotassium Phosphate High Frequency',
-        description: isKa
-            ? 'სექტორ A/B-ში მონოკალიუმის ფოსფატი (0-52-34) მიწოდებულია 7-ჯერ დადგენილი 3-ჯერადი პროტოკოლის ნაცვლად (+133% გადახრა).'
-            : 'Monopotassium phosphate (MKP 0-52-34) application was logged 7 times in Sectors A/B versus standard 3-application target protocol (+133% over-application).',
-        itemOrTargetName: isKa ? 'მონოკალიუმის ფოსფატი (Monopotassium Phosphate / MKP)' : 'Monopotassium Phosphate (მონოკალიუმი)',
-        severity: 'critical',
-        detectedAt: now,
-        baselineMetric: isKa ? 'პროტოკოლი: 3 შეტანა / 45 კგ/ჰა' : 'Standard Protocol: 3 runs / 45 kg/ha',
-        currentMetric: isKa ? 'ფაქტობრივი: 7 შეტანა / 98 კგ/ჰა' : 'Actual Usage: 7 runs / 98 kg/ha',
-        variancePercentage: 133,
-        actionRecommendation: isKa
-            ? 'შეაჩერეთ კალიუმ-ფოსფორის დამატებითი შეტანა 14 დღით, რათა თავიდან აიცილოთ ნიადაგის მარილიანობის ზრდა და მაგნიუმის ბლოკირება.'
-            : 'Halt further K-P fertigation for 14 days to prevent electrical conductivity (EC) spikes and magnesium uptake lockout.',
-        dataPoints: [
-            { label: isKa ? 'გეგმიური ნორმა' : 'Planned Standard', value: 45, benchmark: 45 },
-            { label: isKa ? 'ფაქტი (სექტორი A)' : 'Actual Sector A', value: 98, benchmark: 45 },
-            { label: isKa ? 'ფაქტი (სექტორი B)' : 'Actual Sector B', value: 84, benchmark: 45 }
-        ]
-    });
+    // 2. REAL AGRONOMY ANOMALIES (planned vs executed nutrition/spray plans)
+    if (nutritionPlans.length > 0) {
+        const unexecutedActive = nutritionPlans.filter(p =>
+            (p as any).status !== 'Completed' &&
+            !planExecutions.some(e => e.planId === p.id)
+        );
+        if (unexecutedActive.length > 0) {
+            alerts.push({
+                id: 'anomaly-agro-pending-plans',
+                module: 'agronomy',
+                title: isKa
+                    ? `შეუსრულებელი აგრონომიული გეგმები (${unexecutedActive.length})`
+                    : `Pending Agronomy Nutrition Plans (${unexecutedActive.length})`,
+                description: isKa
+                    ? `აქტიური ${nutritionPlans.length} კვების/დაცვის გეგმიდან ${unexecutedActive.length}-ს ჯერ არ აქვს დაფიქსირებული შესრულება: ${unexecutedActive.slice(0, 3).map(p => p.name).join(', ')}.`
+                    : `${unexecutedActive.length} of ${nutritionPlans.length} nutrition/spray plans have no logged executions yet: ${unexecutedActive.slice(0, 3).map(p => p.name).join(', ')}.`,
+                itemOrTargetName: unexecutedActive[0]?.name || 'Agronomy Plans',
+                severity: unexecutedActive.length >= 3 ? 'high' : 'medium',
+                detectedAt: now,
+                baselineMetric: `${isKa ? 'სულ გეგმა' : 'Total Plans'}: ${nutritionPlans.length}`,
+                currentMetric: `${isKa ? 'შეუსრულებელი' : 'Pending'}: ${unexecutedActive.length}`,
+                variancePercentage: Math.round((unexecutedActive.length / nutritionPlans.length) * 100),
+                actionRecommendation: isKa
+                    ? 'დაგეგმეთ შესრულების თარიღები აგრონომიის კალენდარში და გადაამოწმეთ საჭირო სასუქების ნაშთი.'
+                    : 'Schedule execution dates in Agronomy and verify required fertilizer stock levels.'
+            });
+        }
+    }
 
-    // ----------------------------------------------------
-    // 3. TASKS & WORKFORCE ANOMALIES (Cutting vs Planting 9x ratio)
-    // ----------------------------------------------------
-    alerts.push({
-        id: 'anomaly-tasks-cutting-planting-9x',
-        module: 'tasks',
-        title: isKa 
-            ? 'სამუშაოების დისბალანსი: გასხვლა/ჭრა 9-ჯერ აღემატება დარგვას' 
-            : 'Workforce Imbalance: Pruning & Cutting Labor 9x Higher Than Planting',
-        description: isKa
-            ? 'მიმდინარე პერიოდში გასხვლა/ჭრის სამუშაოებზე დახარჯულია 180 კაც-საათი (90%), ხოლო დარგვაზე მხოლოდ 20 კაც-საათი (10%) — 9.0x დისბალანსი.'
-            : 'Operational logs show 180 person-hours allocated to Pruning & Cutting vs only 20 person-hours for Planting (9.0x skew versus expected 2.5x seasonal threshold).',
-        itemOrTargetName: isKa ? 'გასხვლა/ჭრა vs დარგვა (Cutting vs Planting)' : 'Cutting & Pruning vs Planting Operations',
-        severity: 'high',
-        detectedAt: now,
-        baselineMetric: isKa ? 'ნორმირებული თანაფარდობა: 2.5 : 1' : 'Historical Baseline: 2.5 : 1 ratio',
-        currentMetric: isKa ? 'ფაქტობრივი თანაფარდობა: 9.0 : 1 (180h / 20h)' : 'Current Ratio: 9.0 : 1 (180h / 20h)',
-        variancePercentage: 260,
-        actionRecommendation: isKa
-            ? 'გადაანაწილეთ დღიური მუშახელის რესურსი დარგვისა და მულჩირების ზონებში, რათა არ დაირღვეს სეზონური ვადები.'
-            : 'Rebalance labor workforce towards planting & trench prep to avoid missing planting seasonal calendar deadlines.',
-        dataPoints: [
-            { label: isKa ? 'დარგვა (საათი)' : 'Planting (Hours)', value: 20, benchmark: 50 },
-            { label: isKa ? 'გასხვლა/ჭრა (საათი)' : 'Cutting (Hours)', value: 180, benchmark: 125 }
-        ]
-    });
+    // 3. REAL TASKS & WORKFORCE ANOMALIES (overdue tasks & high-priority backlog)
+    if (workAssignments.length > 0) {
+        const nowMs = Date.now();
+        const overdueTasks = workAssignments.filter(w => {
+            const st = String(w.status || '').toLowerCase();
+            if (st === 'completed' || st === 'done' || st === 'cancelled') return false;
+            const due = (w as any).dueDate || (w as any).endDate;
+            return due && new Date(due).getTime() < nowMs;
+        });
 
-    // ----------------------------------------------------
-    // 4. HARVEST & COLD STORAGE WEIGHING DRIFT
-    // ----------------------------------------------------
-    alerts.push({
-        id: 'anomaly-harvest-tare-drift',
-        module: 'harvest',
-        title: isKa 
-            ? 'ამწონი სადგურის ტარის დედუქციის ცდომილება (-4.8% დრიფტი)' 
-            : 'Weight Station Tare Drift: Digital Scale Tare Variance (-4.8%)',
-        description: isKa
-            ? 'საცივრეში შემოსული პლასტმასის ყუთების ფაქტობრივი ტარა (1.42 კგ) განსხვავდება სტანდარტული წინასწარდაყენებული წონისგან (1.20 კგ).'
-            : 'Harvest digital scale logs show field crate tare weight averaging 1.42 kg vs standard 1.20 kg preset (-4.8% net harvest variance).',
-        itemOrTargetName: isKa ? 'ამწონი სადგური & საცივრე (Weight Station)' : 'Electronic Weight Station & Cold Storage',
-        severity: 'medium',
-        detectedAt: now,
-        baselineMetric: 'Preset Tare: 1.20 kg/box',
-        currentMetric: 'Actual Measured Tare: 1.42 kg/box',
-        variancePercentage: 18.3,
-        actionRecommendation: isKa
-            ? 'განაახლეთ ამწონი სადგურის Bluetooth/RS232 ტარის პარამეტრი და დაკალიბრეთ ციფრული სასწორი.'
-            : 'Recalibrate digital scales and update batch tare offset parameter in Weight Station settings.'
-    });
+        if (overdueTasks.length > 0) {
+            alerts.push({
+                id: 'anomaly-tasks-overdue',
+                module: 'tasks',
+                title: isKa
+                    ? `ვადაგადაცილებული სამუშაო დავალებები (${overdueTasks.length})`
+                    : `Overdue Field Work Assignments (${overdueTasks.length})`,
+                description: isKa
+                    ? `სულ ${workAssignments.length} დავალებიდან ${overdueTasks.length} ვადაგადაცილებულია: ${overdueTasks.slice(0, 3).map(t => (t as any).workName || (t as any).title || t.id).join(', ')}.`
+                    : `${overdueTasks.length} of ${workAssignments.length} tasks are past due: ${overdueTasks.slice(0, 3).map(t => (t as any).workName || (t as any).title || t.id).join(', ')}.`,
+                itemOrTargetName: isKa ? 'საველე სამუშაოები' : 'Field Operations',
+                severity: overdueTasks.length >= 3 ? 'critical' : 'high',
+                detectedAt: now,
+                baselineMetric: `${isKa ? 'სულ დავალება' : 'Total Tasks'}: ${workAssignments.length}`,
+                currentMetric: `${isKa ? 'ვადაგადაცილებული' : 'Overdue'}: ${overdueTasks.length}`,
+                variancePercentage: Math.round((overdueTasks.length / workAssignments.length) * 100),
+                actionRecommendation: isKa
+                    ? 'გადაანაწილეთ ბრიგადები და დახურეთ ან განაახლეთ ვადაგადაცილებული დავალებების ვადები.'
+                    : 'Rebalance field crews and prioritize closing or rescheduling overdue tasks.'
+            });
+        }
+    }
+
+    // 4. REAL HARVEST & ACCOUNTING ANOMALIES
+    if (harvests.length > 0) {
+        const activeEvents = harvests.filter(h => String(h.status || '').toLowerCase() === 'active');
+        const zeroWeightEvents = harvests.filter(h => Number((h as any).totalWeightKg || (h as any).totalHarvestedKg || 0) === 0);
+        if (zeroWeightEvents.length > 0 && activeEvents.length > 0) {
+            alerts.push({
+                id: 'anomaly-harvest-unlogged',
+                module: 'harvest',
+                title: isKa
+                    ? `აქტიური კრეფის სესიები აწონვის გარეშე (${zeroWeightEvents.length})`
+                    : `Harvest Sessions Without Logged Weight (${zeroWeightEvents.length})`,
+                description: isKa
+                    ? `${zeroWeightEvents.length} კრეფის ღონისძიებაში ჯერ არ არის დაფიქსირებული აწონილი კილოგრამები.`
+                    : `${zeroWeightEvents.length} harvest session(s) currently show 0 kg weighed.`,
+                itemOrTargetName: isKa ? 'მოსავლის აღება' : 'Harvest Operations',
+                severity: 'medium',
+                detectedAt: now,
+                baselineMetric: `${isKa ? 'აქტიური სესია' : 'Active'}: ${activeEvents.length}`,
+                currentMetric: `${isKa ? 'აწონვის გარეშე' : 'Unweighed'}: ${zeroWeightEvents.length}`,
+                variancePercentage: Math.round((zeroWeightEvents.length / harvests.length) * 100),
+                actionRecommendation: isKa
+                    ? 'შეამოწმეთ სასწორის სინქრონიზაცია და დააფიქსირეთ კრეფის პარტიები.'
+                    : 'Verify scale sync and log collected crates for open harvest sessions.'
+            });
+        }
+    }
+
+    if (accounts.length > 0) {
+        const negativeAccounts = accounts.filter(a => Number(a.balance || 0) < 0);
+        if (negativeAccounts.length > 0) {
+            alerts.push({
+                id: 'anomaly-accounting-negative',
+                module: 'accounting',
+                title: isKa
+                    ? `უარყოფითი საფინანსო ბალანსი (${negativeAccounts.length} ანგარიში)`
+                    : `Negative Account Balance Detected (${negativeAccounts.length})`,
+                description: isKa
+                    ? `უარყოფითი ნაშთი ფიქსირდება ანგარიშებზე: ${negativeAccounts.map(a => `${a.name} (${a.balance})`).join(', ')}.`
+                    : `Negative balances found on: ${negativeAccounts.map(a => `${a.name} (${a.balance})`).join(', ')}.`,
+                itemOrTargetName: negativeAccounts[0].name,
+                severity: 'high',
+                detectedAt: now,
+                baselineMetric: 'Balance >= 0',
+                currentMetric: `${negativeAccounts[0].balance}`,
+                variancePercentage: -100,
+                actionRecommendation: isKa
+                    ? 'გადაამოწმეთ ბუღალტერიის გატარებები და შემოსავალ-გასავლის შეჯერება.'
+                    : 'Audit ledger entries and reconcile incoming/outgoing cash flows.'
+            });
+        }
+    }
 
     return alerts;
 };
 
 /**
- * Executes multi-module AI Analysis combining deterministic calculation with Gemini generative intelligence.
+ * Executes multi-module AI Analysis combining REAL deterministic farm telemetry with Server-Side Gemini intelligence.
  */
 export const runMultiModuleAiAnalysis = async (params: {
     triggerMode: AnalysisTriggerMode;
@@ -261,138 +301,176 @@ export const runMultiModuleAiAnalysis = async (params: {
     accounts?: Account[];
     language?: 'ka' | 'en' | 'KA' | 'EN';
 }): Promise<AiAnalysisReport> => {
-    const { 
-        triggerMode, 
-        cadence = 'weekly', 
-        selectedModules, 
-        dateRange, 
-        targetFilter, 
-        inventoryItems, 
-        nutritionPlans, 
-        planExecutions, 
-        workAssignments, 
-        dailyLogs, 
-        language = 'ka' 
+    const {
+        triggerMode,
+        cadence = 'weekly',
+        selectedModules,
+        dateRange,
+        targetFilter,
+        inventoryItems = [],
+        stockTransactions = [],
+        nutritionPlans = [],
+        planExecutions = [],
+        workAssignments = [],
+        dailyLogs = [],
+        harvests = [],
+        accounts = [],
+        language = 'ka'
     } = params;
 
     const isKa = String(language).toLowerCase() === 'ka';
 
     const detectedAnomalies = detectCrossModuleAnomalies({
         inventoryItems,
+        stockTransactions,
         nutritionPlans,
         planExecutions,
         workAssignments,
         dailyLogs,
+        harvests,
+        accounts,
         language,
         dateRange,
         targetFilter
     }).filter(a => selectedModules.includes(a.module));
 
-    const totalCostImpact = 2480; // Estimated GEL impact of anomalies
+    // Real estimated replenishment cost impact from low-stock items
+    const lowStockItems = inventoryItems.filter(i => Number(i.currentStock ?? 0) <= Number(i.minStockThreshold ?? 5));
+    const totalCostImpact = Math.round(
+        lowStockItems.reduce((sum, i) => {
+            const deficit = Math.max(0, Number(i.minStockThreshold ?? 5) - Number(i.currentStock ?? 0));
+            return sum + deficit * Number(i.unitCost || 0);
+        }, 0)
+    );
 
-    // Generate structured module insights
     const moduleInsights: AiAnalysisReport['moduleInsights'] = [];
 
     if (selectedModules.includes('stock')) {
+        const totalStockValue = inventoryItems.reduce((s, i) => s + Number(i.currentStock || 0) * Number(i.unitCost || 0), 0);
+        const deductionCount = stockTransactions.filter(t => t.type === 'DEDUCTION').length;
         moduleInsights.push({
             module: 'stock',
-            title: isKa ? 'მარაგების ავტო-ჩამოწერა და აუდიტი' : 'Stock Auto-Depletion & Inventory Audit',
-            status: 'anomaly_detected',
+            title: isKa ? 'საწყობი და მარაგების აუდიტი' : 'Warehouse & Inventory Audit',
+            status: lowStockItems.length > 0 ? 'anomaly_detected' : 'optimal',
             summary: isKa
-                ? 'მარაგების სისტემა სრულ სინქრონშია საველე ოპერაციებთან. გამოვლინდა ლურსმნებისა და სამაგრი მასალების 2.1x გაზრდილი ჩამოწერა.'
-                : 'Stock auto-deduction is actively synchronized with task logs. Hardware nails consumption is spiking 2.1x over the 30-day moving baseline.',
-            budgetVsActual: {
-                planned: 55,
-                actual: 120,
-                unit: 'KG',
-                variance: 118.18
-            },
+                ? `საწყობში დაფიქსირებულია ${inventoryItems.length} დასახელება (საერთო ღირებულება: ${totalStockValue.toFixed(0)} ₾). ${lowStockItems.length > 0 ? `${lowStockItems.length} პოზიცია მინიმალურ ზღვარზე ან დაბლაა.` : 'ყველა მარაგი ნორმის ფარგლებშია.'}`
+                : `Tracking ${inventoryItems.length} warehouse SKUs (total value: ${totalStockValue.toFixed(0)} GEL). ${lowStockItems.length > 0 ? `${lowStockItems.length} SKU(s) are at or below reorder threshold.` : 'All stock levels are healthy.'}`,
             keyMetrics: [
-                { label: isKa ? 'ჩამოწერილი სასუქები' : 'Fertilizers Charged', value: '412 KG', change: '+14%' },
-                { label: isKa ? 'ლურსმანი & სამაგრები' : 'Nails & Hardware', value: '120 KG', change: '+118%' },
-                { label: isKa ? 'ავტო-ჩამოწერის სიზუსტე' : 'Auto-Sync Accuracy', value: '99.8%', change: 'Optimal' }
+                { label: isKa ? 'სულ პოზიცია' : 'Total SKUs', value: String(inventoryItems.length) },
+                { label: isKa ? 'დაბალი ნაშთი' : 'Low Stock SKUs', value: String(lowStockItems.length), change: lowStockItems.length > 0 ? 'Alert' : 'OK' },
+                { label: isKa ? 'ჩამოწერები' : 'Deductions', value: String(deductionCount) }
             ],
-            recommendations: [
-                isKa ? 'შეამოწმეთ საველე ბრიგადების ლურსმნის დანაკარგი საყრდენი ბოძების მონტაჟისას.' : 'Audit physical nail & fastener consumption at trellising rows.',
-                isKa ? 'განაახლეთ მინიმალური მარაგის ზღვარი კალიუმის სასუქებზე.' : 'Adjust minimum safety stock thresholds for fast-depleting items.'
-            ]
+            recommendations: lowStockItems.length > 0
+                ? [isKa ? `შეავსეთ დაბალი ნაშთის მასალები: ${lowStockItems.slice(0, 4).map(i => i.name).join(', ')}.` : `Replenish low-stock items: ${lowStockItems.slice(0, 4).map(i => i.name).join(', ')}.`]
+                : [isKa ? 'მარაგების ბუფერები დაბალანსებულია. განაგრძეთ FIFO ჩამოწერების კონტროლი.' : 'Inventory buffers are balanced. Continue monitoring FIFO deductions.']
         });
     }
 
     if (selectedModules.includes('agronomy')) {
+        const completedPlans = nutritionPlans.filter(p => (p as any).status === 'Completed' || planExecutions.some(e => e.planId === p.id)).length;
         moduleInsights.push({
             module: 'agronomy',
-            title: isKa ? 'აგრონომიული კვება & შეწამვლის მონიტორინგი' : 'Agronomy Nutrition & Treatment Monitoring',
-            status: 'warning',
+            title: isKa ? 'აგრონომიული კვება & დაცვის მონიტორინგი' : 'Agronomy Nutrition & Spray Monitoring',
+            status: nutritionPlans.length > completedPlans ? 'warning' : 'optimal',
             summary: isKa
-                ? 'მონოკალიუმის ფოსფატის (MKP) ჭარბი სიხშირე (7 შეტანა ნაცვლად 3-ისა). აზოტოვანი და კალციუმის ბალანსი ნორმაშია.'
-                : 'Monopotassium phosphate (MKP) over-applied at 7 cycles vs 3-cycle baseline. Nitrate and Calcium recipes remain within optimal agronomic windows.',
-            budgetVsActual: {
-                planned: 45,
-                actual: 98,
-                unit: 'KG/HA',
-                variance: 117.7
-            },
+                ? `სულ ${nutritionPlans.length} კვების/დაცვის გეგმა (${completedPlans} დასრულებული, ${planExecutions.length} შესრულების ჩანაწერი).`
+                : `${nutritionPlans.length} total nutrition/spray plan(s) (${completedPlans} completed, ${planExecutions.length} execution log(s)).`,
             keyMetrics: [
-                { label: isKa ? 'მონოკალიუმის შეტანა' : 'MKP Applications', value: '7 Runs', change: '+133%' },
-                { label: isKa ? 'ნიადაგის pH / EC' : 'Soil pH / EC', value: '5.8 pH / 1.4 mS', change: 'Watch EC' },
-                { label: isKa ? 'სასუქების ღირებულება' : 'Fertilizer OPEX/Ha', value: '₾ 620 / Ha', change: '+22%' }
+                { label: isKa ? 'გეგმები' : 'Plans', value: String(nutritionPlans.length) },
+                { label: isKa ? 'დასრულებული' : 'Completed', value: String(completedPlans) },
+                { label: isKa ? 'შესრულებები' : 'Executions', value: String(planExecutions.length) }
             ],
             recommendations: [
-                isKa ? 'დაუყოვნებლივ დააპაუზეთ MKP შეტანა 14 დღით ფესვთა სისტემის დასაცავად.' : 'Pause MKP applications for 14 days to prevent root salt toxicity.',
-                isKa ? 'ჩაატარეთ ფოთლოვანი დიაგნოსტიკა მიკროელემენტების შეწოვის შესამოწმებლად.' : 'Perform foliar sap tissue analysis for trace element assimilation.'
+                isKa ? 'დააფიქსირეთ თითოეული შეწამვლისა და კვების შესრულება სასუქების ავტომატური ჩამოწერისთვის.' : 'Log every spray and fertigation execution to keep stock deductions synchronized.'
             ]
         });
     }
 
     if (selectedModules.includes('tasks')) {
+        const completedTasks = workAssignments.filter(w => String(w.status || '').toLowerCase() === 'completed').length;
+        const completionPct = workAssignments.length > 0 ? Math.round((completedTasks / workAssignments.length) * 100) : 100;
+        const hasTaskAlert = detectedAnomalies.some(a => a.module === 'tasks');
         moduleInsights.push({
             module: 'tasks',
-            title: isKa ? 'სამუშაოები & შრომითი რესურსები' : 'Tasks, Operations & Workforce Efficiency',
-            status: 'anomaly_detected',
+            title: isKa ? 'სამუშაოები & შრომითი რესურსები' : 'Tasks, Operations & Workforce Velocity',
+            status: hasTaskAlert ? 'anomaly_detected' : 'optimal',
             summary: isKa
-                ? 'გასხვლა/ჭრის სამუშაოების დრო (180 საათი) 9-ჯერ აღემატება დარგვას (20 საათი). საჭიროა მუშახელის ბალანსირება.'
-                : 'Cutting/pruning operations absorbed 180 labor hours vs 20 hours on planting (9:1 skew). Labor allocation rebalancing required.',
-            budgetVsActual: {
-                planned: 2.5,
-                actual: 9.0,
-                unit: 'Ratio',
-                variance: 260.0
-            },
+                ? `დაფიქსირებულია ${workAssignments.length} სამუშაო დავალება (${completedTasks} დასრულებული — ${completionPct}%) და ${dailyLogs.length} დღიური ჟურნალის ჩანაწერი.`
+                : `${workAssignments.length} work assignment(s) tracked (${completedTasks} completed — ${completionPct}%) with ${dailyLogs.length} daily field log(s).`,
             keyMetrics: [
-                { label: isKa ? 'გასხვლა/ჭრის საათები' : 'Cutting Labor', value: '180 Hours', change: '+44%' },
-                { label: isKa ? 'დარგვის საათები' : 'Planting Labor', value: '20 Hours', change: '-60%' },
-                { label: isKa ? 'შრომის პროდუქტიულობა' : 'Labor Output', value: '92.4%', change: 'Good' }
+                { label: isKa ? 'სულ დავალება' : 'Total Tasks', value: String(workAssignments.length) },
+                { label: isKa ? 'შესრულების %' : 'Completion', value: `${completionPct}%` },
+                { label: isKa ? 'დღიური ჟურნალი' : 'Daily Logs', value: String(dailyLogs.length) }
             ],
             recommendations: [
-                isKa ? 'გადაიყვანეთ 6 მუშა გასხვლიდან დარგვისა და საირიგაციო სამუშაოების ზონაში.' : 'Reassign 6 field workers from pruning crews to planting lines.',
-                isKa ? 'დააწესეთ დღიური ნორმები ჭრის სამუშაოებზე ზეგანაკვეთური ხარჯის შესამცირებლად.' : 'Set standard daily linear meter pruning quotas to control overtime.'
+                hasTaskAlert
+                    ? (isKa ? 'პრიორიტეტულად დაასრულეთ ვადაგადაცილებული სამუშაო დავალებები.' : 'Prioritize resolving overdue work assignments.')
+                    : (isKa ? 'საველე სამუშაოების გრაფიკი სტაბილურია.' : 'Field task schedule is on track.')
             ]
         });
     }
 
     if (selectedModules.includes('harvest')) {
+        const totalHarvestKg = harvests.reduce((s, h) => s + Number((h as any).totalWeightKg || (h as any).totalHarvestedKg || 0), 0);
         moduleInsights.push({
             module: 'harvest',
-            title: isKa ? 'მოსავალი & ამწონი სადგურის მონიტორინგი' : 'Harvest, Weight Station & Cold Chain',
-            status: 'optimal',
+            title: isKa ? 'მოსავლის აღება & აწონვის სადგური' : 'Harvest & Weigh Station Telemetry',
+            status: detectedAnomalies.some(a => a.module === 'harvest') ? 'warning' : 'optimal',
             summary: isKa
-                ? 'ელექტრონული სასწორებიდან ავტომატური აწონვა, ტარის დედუქცია და QR მარკირება მუშაობს უწყვეტ რეჟიმში. ტარის დრიფტი გასწორებულია.'
-                : 'Electronic weight station intake, tare deduction, and QR batch tagging running at high precision. Tare drift auto-compensated.',
+                ? `სულ ${harvests.length} კრეფის ღონისძიება, ჯამური აწონილი მოცულობა: ${totalHarvestKg.toFixed(1)} კგ.`
+                : `${harvests.length} harvest session(s) recorded with ${totalHarvestKg.toFixed(1)} kg total weighed volume.`,
             keyMetrics: [
-                { label: isKa ? 'მიღებული მოსავალი' : 'Total Intake', value: '14,280 KG', change: '+8%' },
-                { label: isKa ? 'საცივრეში განთავსებული' : 'In Cold Storage', value: '8,400 KG', change: '58%' },
-                { label: isKa ? 'აწონვის სიზუსტე' : 'Scale Accuracy', value: '99.9%', change: 'Calibrated' }
+                { label: isKa ? 'სესიები' : 'Sessions', value: String(harvests.length) },
+                { label: isKa ? 'ჯამური წონა' : 'Total Weight', value: `${totalHarvestKg.toFixed(1)} kg` }
             ],
             recommendations: [
-                isKa ? 'შეინარჩუნეთ Bluetooth სასწორის უწყვეტი კავშირი მიღების პიკურ საათებში.' : 'Maintain active Bluetooth scale capture during peak morning intake.'
+                isKa ? 'აკონტროლეთ ცივი ჯაჭვის 45-წუთიანი ფანჯარა და ტარის კალიბრაცია.' : 'Maintain 45-minute cold-chain dispatch targets and verified crate tare settings.'
             ]
         });
     }
 
-    const executiveSummary = isKa
-        ? `ინტეგრირებულმა ანალიზმა გამოავლინა 3 საკვანძო ანომალია: 1) მარაგებში ლურსმნის ჩამოწერა 2.1-ჯერ გაზრდილია; 2) აგრონომიაში მონოკალიუმის ფოსფატი (MKP) გამოყენებულია 7-ჯერ (პროტოკოლზე +133%-ით მეტი); 3) სამუშაოებში გასხვლა/ჭრა 9-ჯერ აღემატება დარგვას (180 სთ vs 20 სთ). ყველა სასუქის და მასალის ავტომატური ჩამოწერა საწყობიდან აქტიურია.`
-        : `Integrated cross-module analysis identified 3 primary operational anomalies: 1) Inventory hardware nails depletion running 2.1x above 30-day baseline; 2) Agronomy monopotassium phosphate (MKP) applied 7 times (+133% over protocol); 3) Workforce labor for pruning/cutting exceeds planting by 9.0x (180h vs 20h). Real-time inventory sync & stock deduction active across all modules.`;
+    if (selectedModules.includes('accounting')) {
+        const totalBalance = accounts.reduce((s, a) => s + Number(a.balance || 0), 0);
+        moduleInsights.push({
+            module: 'accounting',
+            title: isKa ? 'ფინანსები და ბუღალტერია' : 'Accounting & Financial Ledger',
+            status: detectedAnomalies.some(a => a.module === 'accounting') ? 'warning' : 'optimal',
+            summary: isKa
+                ? `აქტიურია ${accounts.length} ანგარიში, საერთო ბალანსი: ${totalBalance.toFixed(2)} ₾.`
+                : `${accounts.length} active financial account(s), combined balance: ${totalBalance.toFixed(2)} GEL.`,
+            keyMetrics: [
+                { label: isKa ? 'ანგარიშები' : 'Accounts', value: String(accounts.length) },
+                { label: isKa ? 'ჯამური ბალანსი' : 'Total Balance', value: `${totalBalance.toFixed(2)} ₾` }
+            ],
+            recommendations: [
+                isKa ? 'შეადარეთ შესყიდვებისა და კრეფის ხარჯები ERP აუდიტის მოდულში.' : 'Reconcile procurement and harvest labor costs inside the ERP Audit & Control module.'
+            ]
+        });
+    }
+
+    const deterministicSummary = detectedAnomalies.length > 0
+        ? (isKa
+            ? `რეალური მონაცემების კროს-მოდულურმა აუდიტმა გამოავლინა ${detectedAnomalies.length} ყურადსაღები სიგნალი (${selectedModules.join(', ')}): ${detectedAnomalies.slice(0, 3).map((a, i) => `${i + 1}) ${a.title}`).join('; ')}.`
+            : `Real-data cross-module audit detected ${detectedAnomalies.length} actionable alert(s) across ${selectedModules.join(', ')}: ${detectedAnomalies.slice(0, 3).map((a, i) => `${i + 1}) ${a.title}`).join('; ')}.`)
+        : (isKa
+            ? `რეალური მონაცემების კროს-მოდულურმა შემოწმებამ (${inventoryItems.length} საწყობის ნივთი, ${workAssignments.length} დავალება, ${nutritionPlans.length} აგრო-გეგმა, ${harvests.length} კრეფის სესია) კრიტიკული ანომალია არ გამოავლინა.`
+            : `Cross-module audit across ${inventoryItems.length} inventory SKUs, ${workAssignments.length} tasks, ${nutritionPlans.length} nutrition plans, and ${harvests.length} harvest sessions found no critical anomalies.`);
+
+    const correlationInsights: string[] = [];
+    if (lowStockItems.length > 0 && nutritionPlans.length > 0) {
+        correlationInsights.push(
+            isKa
+                ? `${lowStockItems.length} დაბალი ნაშთის მასალამ შესაძლოა შეაფერხოს ${nutritionPlans.length} აქტიური აგრონომიული გეგმის შესრულება.`
+                : `${lowStockItems.length} low-stock SKU(s) may delay execution of ${nutritionPlans.length} active agronomy plan(s).`
+        );
+    }
+    if (detectedAnomalies.length === 0) {
+        correlationInsights.push(
+            isKa
+                ? 'საწყობის, აგრონომიის, სამუშაოებისა და მოსავლის მონაცემები ერთმანეთთან თანხვედრაშია.'
+                : 'Stock, agronomy, task, and harvest datasets are synchronized with no major drift.'
+        );
+    }
 
     const report: AiAnalysisReport = {
         id: `ai-report-${Date.now()}`,
@@ -402,45 +480,56 @@ export const runMultiModuleAiAnalysis = async (params: {
         dateRange,
         selectedModules,
         targetFilter,
-        executiveSummary,
+        executiveSummary: deterministicSummary,
         anomalies: detectedAnomalies,
         moduleInsights,
-        correlationInsights: [
-            isKa ? 'ლურსმნის გაზრდილი ხარჯი კორელაციაშია ახალი საყრდენების მონტაჟის სამუშაოებთან.' : 'Nail depletion spike strongly correlates with ongoing trellising structural works.',
-            isKa ? 'მონოკალიუმის ჭარბი გამოყენება ზრდის საოპერაციო ხარჯს ₾ 850-ით.' : 'Excessive MKP application increased fertilizer OPEX by ₾ 850 above planned budget.',
-            isKa ? 'სამუშაოების დისბალანსი რისკს უქმნის დარგვის დასრულების ვადებს (მაისი-ივლისის ფანჯარა).' : 'Labor skew poses a risk to planting completion deadlines within the target seasonal window.'
-        ],
+        correlationInsights,
         totalCostImpactEstimatedGEL: totalCostImpact
     };
 
-    // Try Gemini enrichment if available
+    // Always invoke Server-Side Gemini Proxy (never gate on browser-side getActiveGeminiApiKey())
     try {
-        const key = getActiveGeminiApiKey();
+        const prompt = `You are AgriMap Pro's Senior AI Agronomist & Operational ERP Auditor.
+Analyze ONLY these real farm metrics (do NOT invent any numbers or items not listed below):
+- Selected Modules: ${selectedModules.join(', ')}
+- Trigger Mode: ${triggerMode} (${dateRange ? `${dateRange.startDate} to ${dateRange.endDate}` : cadence})
+- Inventory SKUs: ${inventoryItems.length} (${lowStockItems.length} low stock: ${lowStockItems.slice(0, 5).map(i => `${i.name}=${i.currentStock}`).join(', ') || 'none'})
+- Nutrition Plans: ${nutritionPlans.length} (Executions: ${planExecutions.length})
+- Work Assignments: ${workAssignments.length} (Daily Logs: ${dailyLogs.length})
+- Harvest Sessions: ${harvests.length}
+- Real Detected Alerts (${detectedAnomalies.length}): ${detectedAnomalies.map(a => `${a.module}: ${a.title} (${a.currentMetric})`).join(' | ') || 'None'}
 
-        if (key) {
-            const prompt = `You are AgriMap Pro's Senior AI Agronomist & Operational Auditor. 
-Analyze these farm operational modules: ${selectedModules.join(', ')}.
-Trigger Mode: ${triggerMode}. Interval/Range: ${dateRange ? `${dateRange.startDate} to ${dateRange.endDate}` : cadence}.
-Detected Anomalies:
-1. Stock: Nails depletion rate running 2.1x higher than 30-day baseline (120kg vs 55kg).
-2. Agronomy: Monopotassium phosphate (მონოკალიუმი / MKP) used 7 times vs 3 times protocol (+133% over-application).
-3. Tasks & Works: Cutting/Pruning is taking 180h vs Planting 20h (9.0x ratio imbalance).
-4. Stock auto-deduction: All fertilizers & materials deducted automatically from stock in real-time.
+Provide a crisp executive summary and 3 concrete operational recommendations in ${isKa ? 'Georgian (ქართულად)' : 'English'}.`;
 
-Provide an executive summary and 3 high-impact strategic corrective recommendations in ${isKa ? 'Georgian (ქართულად)' : 'English'}. Keep response crisp and agricultural-engineer grade.`;
-
-            const res = await executeGeminiCall({
-                contents: prompt
-            });
-
-            if (res.text && res.text.length > 50) {
-                report.executiveSummary = res.text.trim();
-            }
+        const res = await executeGeminiCall({ contents: prompt });
+        if (res && !res.isAutonomousFallback && typeof res.text === 'string' && res.text.trim().length > 40) {
+            report.executiveSummary = res.text.trim();
         }
     } catch (e) {
-        console.warn("Gemini synthesis completed with local high-precision heuristics fallback:", e);
+        console.warn("[CrossModuleAudit] Completed with real deterministic farm audit (Cloud Gemini unavailable):", e);
     }
 
     saveAnalysisReport(report);
+
+    // Feed completed audit into Local AI & God AI learning memory
+    recordLearnedAiKnowledge({
+        module: 'cross_module_audit',
+        topic: `Cross-Module Audit (${selectedModules.join(', ')}) — ${detectedAnomalies.length} alert(s)`,
+        answer: report.executiveSummary,
+        tags: ['audit', 'cross-module', ...selectedModules],
+        source: 'cross_module'
+    });
+    godAIKnowledgeEngine.recordModuleAiEvent({
+        module: 'cross_module',
+        summary: `Audit across ${selectedModules.join(', ')}: ${detectedAnomalies.length} real alert(s), ${inventoryItems.length} SKUs, ${workAssignments.length} tasks`,
+        metrics: {
+            anomaliesCount: detectedAnomalies.length,
+            inventoryCount: inventoryItems.length,
+            tasksCount: workAssignments.length,
+            lowStockCount: lowStockItems.length
+        },
+        recommendation: report.executiveSummary.slice(0, 240)
+    });
+
     return report;
 };

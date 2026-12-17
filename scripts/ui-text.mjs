@@ -39,10 +39,27 @@ export function processUi(source,file,transform=false){
  visit(ast);
  if(!transform||!used)return {found:[...found],code:source};
  // Insertions at boundaries must be applied around, rather than through, child edits.
- edits.sort((a,b)=>b.start-a.start||b.end-a.end||(b.priority||0)-(a.priority||0));let result=source;
- for(const edit of edits)result=result.slice(0,edit.start)+edit.value+result.slice(edit.end);
+ edits.sort((a,b)=>a.start-b.start||a.end-b.end||(a.priority||0)-(b.priority||0));
+ let hasOverlap=false;
+ for(let i=1;i<edits.length;i++){if(edits[i].start<edits[i-1].end){hasOverlap=true;break;}}
+ let result;
+ if(hasOverlap){
+  edits.sort((a,b)=>b.start-a.start||b.end-a.end||(b.priority||0)-(a.priority||0));
+  result=source;
+  for(const edit of edits)result=result.slice(0,edit.start)+edit.value+result.slice(edit.end);
+ }else{
+  const parts=[];let cursor=0;
+  for(const edit of edits){
+   if(edit.start>cursor)parts.push(source.slice(cursor,edit.start));
+   parts.push(edit.value);
+   cursor=edit.end;
+  }
+  if(cursor<source.length)parts.push(source.slice(cursor));
+  result=parts.join('');
+ }
  const jsxImport=file.endsWith('tsx')?`import {UiText as __UiText,UiTemplate as __UiTemplate,UiElement as __UiElement} from '/src/i18n/UiText';\n`:'';
  return {found:[...found],code:jsxImport+`import {uiText as __uiText,uiTemplate as __uiTemplate} from '/src/i18n/runtime';\n`+result};
 }
+const transformCache=new Map();
 /** @returns {import('vite').Plugin} */
-export function uiTranslationPlugin(){return{name:'agrimap-source-translations',enforce:'pre',transform(source,id){const file=id.split('?')[0].replace(/\\/g,'/');if(!(/\.tsx?$/.test(file))||!(/\/src\/(?:App\.tsx|components\/|contexts\/|demo\/|modern\/|hooks\/|services\/|lib\/|local\/(?:FullApplicationFrame|BackupPanel|LocalApp|StartApp)\.tsx)/.test(file)))return null;const result=processUi(source,file,true);return result.code===source?null:{code:result.code,map:null};}};}
+export function uiTranslationPlugin(){return{name:'agrimap-source-translations',enforce:'pre',transform(source,id){const file=id.split('?')[0].replace(/\\/g,'/');if(!(/\.tsx?$/.test(file))||!(/\/src\/(?:App\.tsx|components\/|contexts\/|demo\/|modern\/|hooks\/|services\/|lib\/|local\/(?:FullApplicationFrame|BackupPanel|LocalApp|StartApp)\.tsx)/.test(file)))return null;const cached=transformCache.get(file);if(cached&&cached.source===source)return cached.result;const res=processUi(source,file,true);const out=res.code===source?null:{code:res.code,map:null};if(transformCache.size>400)transformCache.clear();transformCache.set(file,{source,result:out});return out;}};}

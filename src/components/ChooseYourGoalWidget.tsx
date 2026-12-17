@@ -487,9 +487,14 @@ export const ChooseYourGoalWidget: React.FC<ChooseYourGoalWidgetProps> = ({
                         isOpen={isCreateOrgModalOpen}
                         onClose={() => setIsCreateOrgModalOpen(false)}
                         user={currentUser}
+                        organizations={discoverableOrganizations}
                         onAddOrg={onAddOrg}
                         onSwitchOrg={onSwitchOrg}
                         onUpdateUser={onUpdateUser}
+                        onStartMapRegistration={(regData) => {
+                            setIsCreateOrgModalOpen(false);
+                            window.dispatchEvent(new CustomEvent('agrimap_start_map_registration', { detail: regData }));
+                        }}
                     />
 
                     <OfferServiceModal

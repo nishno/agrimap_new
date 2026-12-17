@@ -1,8 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { 
-    Send, Bot, User, Sparkles, RefreshCw, Copy, Check, 
-    ArrowRight, Compass, Building2, Tractor, Package, 
-    Users, Banknote, HelpCircle, Lightbulb, ExternalLink, Key, BookOpen
+    Send, Bot, Sparkles, RefreshCw, Copy, Loader2,
+    ArrowRight, ExternalLink, Key, BookOpen
 } from 'lucide-react';
 import { 
     executeGeminiCall, 
@@ -16,6 +15,7 @@ import {
 import { AppMode } from '../../types';
 import { toast } from 'sonner';
 import { isUserOwnerOrRoot, ROOT_MANUAL_SOPS } from '../../data/rootManualSopData';
+import { extractAiNavigationLinks, navigateWithAiLink, type AiNavigationLink } from '../../utils/aiModuleLinks';
 
 interface HelpAiAssistantChatProps {
     language?: string;
@@ -27,14 +27,12 @@ interface HelpAiAssistantChatProps {
     onInitialQueryConsumed?: () => void;
 }
 
-import { AiSourceBadge } from '../AiSourceBadge';
-
 interface ChatMessage {
     id: string;
     sender: 'user' | 'assistant';
     text: string;
     timestamp: Date;
-    actions?: Array<{ label: string; mode: AppMode }>;
+    actions?: AiNavigationLink[];
     isKnowledgeFallback?: boolean;
     source?: 'cloud' | 'local';
     fallbackReason?: string;
@@ -693,13 +691,13 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
             const fallbackCode = response?.fallbackCode || response?.upstreamNotice?.code || (isLocal ? 401 : undefined);
 
             if (!isLocal && response && response.text) {
-                const { cleanText, actions } = parseActionsFromResponse(response.text);
+                const { cleanText, links } = extractAiNavigationLinks(response.text, isKa, query);
                 const assistantMsg: ChatMessage = {
                     id: `assistant-${Date.now()}`,
                     sender: 'assistant',
                     text: cleanText,
                     timestamp: new Date(),
-                    actions: actions.length > 0 ? actions : [
+                    actions: links.length > 0 ? links : [
                         { label: isKa ? 'SOP გზამკვლევი' : 'SOP Guide', mode: 'guide' }
                     ],
                     isKnowledgeFallback: false,
@@ -806,29 +804,22 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
 
     return (
         <div className={compact
-            ? 'bg-white flex flex-col flex-1 min-h-0 h-full overflow-hidden'
-            : 'bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[clamp(440px,calc(100dvh-13rem),760px)] min-h-[400px]'
+            ? 'bg-white flex flex-col flex-1 min-h-0 h-full overflow-hidden text-slate-900'
+            : 'bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[clamp(440px,calc(100dvh-13rem),760px)] min-h-[400px] text-slate-900'
         }>
-            {/* CHAT HEADER */}
+            {/* CLEAN HEADER (matches CustomerFeedbackAgentModal) */}
             {!compact && (
-                <div className="p-3.5 sm:p-5 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-indigo-900/50 shrink-0">
-                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                        <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-emerald-500 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-950 shrink-0">
-                            <Bot className="w-5 h-5 sm:w-6 sm:h-6" />
-                        </div>
-                        <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                                <h3 className="font-black text-sm sm:text-base text-white uppercase tracking-tight truncate">
-                                    {isKa ? 'AI გზამკვლევი ასისტენტი' : 'AI Guide Assistant'}
-                                </h3>
-                                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                            </div>
-                            <p className="text-[10px] sm:text-[11px] text-slate-300 font-medium truncate">
-                                {isKa 
-                                    ? 'ნაბიჯ-ნაბიჯ ინსტრუქციები, მოდულების გზამკვლევი და სწრაფი გადასვლები' 
-                                    : 'Step-by-step operational walkthroughs, SOP answers & direct module navigation'}
-                            </p>
-                        </div>
+                <div className="px-6 py-4 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                    <div className="min-w-0">
+                        <h3 className="text-base font-bold text-slate-900 truncate flex items-center gap-2">
+                            <Bot className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>{isKa ? 'AI ასისტენტი და გზამკვლევი' : 'AI Guide Assistant'}</span>
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5 truncate">
+                            {isKa 
+                                ? 'ანალიზი, ნაბიჯ-ნაბიჯ ინსტრუქციები და პირდაპირი გადასვლა საჭირო მოდულებზე' 
+                                : 'Operational analysis, step-by-step SOP guidance & direct in-app module forwarding'}
+                        </p>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -836,16 +827,16 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                             <button
                                 type="button"
                                 onClick={() => setShowKeyModal(true)}
-                                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                                     hasActiveCustomKey
-                                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 hover:bg-emerald-500/30'
-                                        : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700 text-slate-300 hover:text-white'
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
                                 }`}
                                 title="Configure Gemini API Key"
                             >
-                                <Key className="w-3.5 h-3.5 text-amber-400" />
+                                <Key className="w-3.5 h-3.5 text-slate-500" />
                                 <span className="hidden sm:inline">
-                                    {hasActiveCustomKey ? (isKa ? 'გასაღები აქტიურია' : 'Custom Key Active') : (isKa ? 'API გასაღები' : 'API Key')}
+                                    {hasActiveCustomKey ? (isKa ? 'გასაღები აქტიურია' : 'Custom Key') : (isKa ? 'API გასაღები' : 'API Key')}
                                 </span>
                             </button>
                         )}
@@ -858,31 +849,27 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                                     onNavigateMode('guide');
                                 }
                             }}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/50 text-[11px] sm:text-xs font-black text-white shadow-sm transition-all cursor-pointer active:scale-95"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
                             title={isKa ? 'გახსენით SOP სახელმძღვანელო სქრინშოთებით' : 'Open Visual SOP Guide with Screenshots'}
                         >
                             <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                            <span>{isKa ? 'SOP გზამკვლევი (სქრინშოთები)' : 'SOP Guide (Screenshots)'}</span>
+                            <span>{isKa ? 'SOP გზამკვლევი' : 'SOP Guide'}</span>
                             <ArrowRight className="w-3 h-3 shrink-0" />
                         </button>
                     </div>
                 </div>
             )}
 
-            {/* PRESET GUIDED QUESTIONS BAR */}
-            <div className="p-2.5 sm:p-3 bg-slate-50 border-b border-slate-200/80 overflow-x-auto no-scrollbar shrink-0">
-                <div className="flex items-center gap-2 min-w-max">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1 shrink-0 px-1">
-                        <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
-                        {isKa ? 'სწრაფი შეკითხვები:' : 'Quick Prompts:'}
-                    </span>
+            {/* CLEAN QUICK PROMPTS STRIP */}
+            <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 overflow-x-auto no-scrollbar shrink-0">
+                <div className="flex items-center gap-1.5 min-w-max">
                     {PRESET_QUESTIONS.map((q, idx) => (
                         <button
                             key={idx}
                             type="button"
                             onClick={() => handleSendMessage(isKa ? q.queryKa : q.queryEn)}
                             disabled={isLoading}
-                            className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-600 border border-slate-200 hover:border-indigo-300 text-[11px] sm:text-xs font-bold transition-all shadow-2xs shrink-0 cursor-pointer disabled:opacity-50"
+                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-900 text-slate-700 hover:text-white border border-slate-200 hover:border-slate-900 text-xs font-medium transition-colors shrink-0 cursor-pointer disabled:opacity-50"
                         >
                             {isKa ? q.labelKa : q.labelEn}
                         </button>
@@ -890,114 +877,77 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                 </div>
             </div>
 
-            {/* MESSAGES SCROLL AREA */}
-            <div className="flex-1 min-h-0 p-3.5 sm:p-5 overflow-y-auto space-y-4 custom-scrollbar bg-slate-50/50">
+            {/* MESSAGES SCROLL AREA (matches CustomerFeedbackAgentModal) */}
+            <div className="flex-1 min-h-0 px-5 py-4 overflow-y-auto space-y-4 bg-white">
                 {messages.map((msg) => (
                     <div
                         key={msg.id}
-                        className={`flex gap-3 max-w-3xl ${
-                            msg.sender === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
-                        }`}
+                        className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
                     >
-                        {/* Avatar */}
                         <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-2xs ${
+                            className={`max-w-[88%] px-4 py-3 rounded-xl text-sm leading-relaxed whitespace-pre-wrap ${
                                 msg.sender === 'user'
-                                    ? 'bg-indigo-600 text-white'
-                                    : 'bg-slate-900 text-emerald-400'
+                                    ? 'bg-slate-900 text-white'
+                                    : msg.isKnowledgeFallback
+                                    ? 'bg-amber-50/70 text-slate-900 border border-amber-200'
+                                    : 'bg-slate-100 text-slate-800 border border-slate-200'
                             }`}
                         >
-                            {msg.sender === 'user' ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
-                        </div>
-
-                        {/* Bubble */}
-                        <div className="space-y-2">
-                            <div
-                                className={`p-4 sm:p-5 rounded-2xl text-xs sm:text-sm leading-relaxed transition-all ${
-                                    msg.sender === 'user'
-                                        ? 'bg-indigo-600 text-white rounded-tr-xs font-medium'
-                                        : msg.isKnowledgeFallback
-                                        ? 'bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-tl-xs shadow-md'
-                                        : 'bg-white text-slate-800 rounded-tl-xs border border-slate-200/90 shadow-xs'
-                                }`}
-                            >
-                                {msg.sender === 'assistant' && (
-                                    <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-black/5 gap-2">
-                                        <AiSourceBadge 
-                                            source={msg.isKnowledgeFallback ? 'local' : 'cloud'}
-                                            isLocal={msg.isKnowledgeFallback}
-                                            reason={msg.fallbackReason}
-                                            code={msg.fallbackCode}
-                                            modelUsed={msg.modelUsed}
-                                            notice={msg.upstreamNotice}
-                                            isKa={isKa}
-                                        />
-                                        <span className="text-[10px] text-slate-400 font-mono">
-                                            {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                        </span>
-                                    </div>
-                                )}
-
-                                <div className="whitespace-pre-wrap font-sans">
-                                    {msg.text}
-                                </div>
-
-                                {msg.sender === 'assistant' && (
-                                    <div className="flex items-center justify-end pt-3 mt-3 border-t border-slate-100 text-[10px] text-slate-400">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleCopyText(msg.text)}
-                                            className="hover:text-indigo-600 transition-colors flex items-center gap-1 cursor-pointer"
-                                            title="Copy response"
-                                        >
-                                            <Copy className="w-3 h-3" />
-                                            <span>{isKa ? 'კოპირება' : 'Copy'}</span>
-                                        </button>
-                                    </div>
-                                )}
+                            <div className="whitespace-pre-wrap font-sans">
+                                {msg.text}
                             </div>
 
-                            {/* Actionable Directives / Jump Buttons */}
-                            {msg.actions && msg.actions.length > 0 && onNavigateMode && (
-                                <div className="flex flex-wrap items-center gap-2 pt-1 pl-1">
-                                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">
-                                        {isKa ? 'პირდაპირი გადასვლა:' : 'Direct Action:'}
+                            {msg.sender === 'assistant' && (
+                                <div className="flex items-center justify-between gap-3 pt-2.5 mt-2.5 border-t border-slate-200/80 text-[11px] text-slate-500 font-mono tabular-nums">
+                                    <span>
+                                        {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                        {msg.isKnowledgeFallback ? (isKa ? ' · ლოკალური ცოდნის ბაზა' : ' · Local Knowledge Base') : ''}
                                     </span>
-                                    {msg.actions.map((act, aIdx) => (
-                                        <button
-                                            key={aIdx}
-                                            type="button"
-                                            onClick={() => onNavigateMode(act.mode)}
-                                            className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 hover:border-indigo-600 text-xs font-black transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
-                                        >
-                                            <span>{act.label}</span>
-                                            <ArrowRight className="w-3 h-3" />
-                                        </button>
-                                    ))}
+                                    <button
+                                        type="button"
+                                        onClick={() => handleCopyText(msg.text)}
+                                        className="hover:text-slate-900 transition-colors inline-flex items-center gap-1 cursor-pointer font-sans"
+                                        title={isKa ? 'კოპირება' : 'Copy response'}
+                                    >
+                                        <Copy className="w-3 h-3" />
+                                        <span>{isKa ? 'კოპირება' : 'Copy'}</span>
+                                    </button>
                                 </div>
                             )}
                         </div>
+
+                        {/* Direct In-App Module Forwarding Links */}
+                        {msg.sender === 'assistant' && msg.actions && msg.actions.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-2 max-w-[88%]">
+                                {msg.actions.map((act, aIdx) => (
+                                    <button
+                                        key={`${act.mode}-${act.subTab || ''}-${aIdx}`}
+                                        type="button"
+                                        onClick={() => navigateWithAiLink(act, onNavigateMode)}
+                                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-900 text-slate-900 hover:text-white border border-slate-300 hover:border-slate-900 text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                        <span>{act.label}</span>
+                                        <ArrowRight className="w-3.5 h-3.5" />
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 ))}
 
                 {isLoading && (
-                    <div className="flex gap-3 max-w-md mr-auto">
-                        <div className="w-9 h-9 rounded-xl bg-slate-900 text-emerald-400 flex items-center justify-center shrink-0 shadow-2xs">
-                            <Bot className="w-4 h-4 animate-spin" />
-                        </div>
-                        <div className="p-4 rounded-2xl bg-white border border-slate-200 text-xs text-slate-500 flex items-center gap-2 shadow-xs">
-                            <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
-                            <span className="font-semibold">
-                                {isKa ? 'AI აანალიზებს სისტემურ მოდულებს და ამზადებს ინსტრუქციას...' : 'Formulating step-by-step operational directives...'}
-                            </span>
-                        </div>
+                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                        <span>
+                            {isKa ? 'ასისტენტი აანალიზებს და ამზადებს მოდულების ლინკებს...' : 'Analyzing request and preparing module links...'}
+                        </span>
                     </div>
                 )}
                 <div ref={messagesEndRef} />
             </div>
 
-            {/* INPUT COMPOSER */}
-            <div className="p-3 sm:p-4 bg-white border-t border-slate-200 shrink-0">
+            {/* CLEAN INPUT COMPOSER (matches CustomerFeedbackAgentModal) */}
+            <div className="px-5 py-3.5 bg-slate-50/70 border-t border-slate-200 shrink-0">
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
@@ -1011,19 +961,19 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                         onChange={(e) => setInputText(e.target.value)}
                         placeholder={
                             isKa 
-                                ? 'იკითხეთ ნებისმიერი რამ: "რა ვქნა რეგისტრაციის შემდეგ?", "როგორ დავიწყო აწონვა?"...' 
-                                : 'Ask anything: "What are the next steps after registration?", "How do I start weighing?"...'
+                                ? 'დასვით კითხვა ან მოითხოვეთ საჭირო მოდულზე გადასვლა...' 
+                                : 'Ask anything or request direct navigation to a module...'
                         }
                         disabled={isLoading}
-                        className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl sm:rounded-2xl px-3.5 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm leading-normal min-h-[42px] text-slate-800 placeholder-slate-400 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 font-medium transition-all"
+                        className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:border-emerald-600 focus:outline-none"
                     />
                     <button
                         type="submit"
                         disabled={!inputText.trim() || isLoading}
-                        className="px-3.5 sm:px-5 py-2.5 sm:py-3 min-h-[42px] rounded-xl sm:rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 sm:gap-2 shadow-md shadow-indigo-200 disabled:opacity-40 cursor-pointer active:scale-95 shrink-0"
+                        className="px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap transition-colors shrink-0"
                     >
+                        <Send className="w-3.5 h-3.5" />
                         <span>{isKa ? 'გაგზავნა' : 'Send'}</span>
-                        <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     </button>
                 </form>
             </div>

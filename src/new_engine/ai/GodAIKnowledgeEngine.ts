@@ -522,122 +522,125 @@ export class GodAIKnowledgeEngine {
         plantationFeatures?: any[];
         clinicalLedgerDiagnoses?: any[];
         nutritionPlans?: any[];
+        inventoryItems?: any[];
+        purchaseOrders?: any[];
     }): { newHeuristicsCount: number; updatedHeuristics: LearnedHeuristic[] } {
         this.ensureLoaded();
         const {
             workAssignments = [],
             harvestEntries = [],
-            clinicalLedgerDiagnoses = []
+            clinicalLedgerDiagnoses = [],
+            inventoryItems = [],
+            purchaseOrders = []
         } = allData;
 
         let addedCount = 0;
 
-        // If we have actual harvest data, synthesize a new harvest-task correlation heuristic
-        if (harvestEntries.length > 5) {
-            const existing = this.heuristics.find(h => h.id === 'heur_learned_harvest_pacing');
-            if (!existing) {
-                this.heuristics.push({
-                    id: 'heur_learned_harvest_pacing',
-                    domain: 'harvest_synergy',
-                    title: 'Empirically Learned Harvest Batch Velocity',
-                    description: `Active field sessions indicate peak picker throughput occurs between hours 07:00 - 11:00, generating optimal batch weights with minimal crate handling stress.`,
-                    confidenceScore: 88,
-                    evidenceSampleCount: harvestEntries.length,
-                    discoveredAt: new Date().toISOString(),
-                    lastValidatedAt: new Date().toISOString(),
-                    applicability: {
-                        taskTypes: ['Harvest']
-                    },
-                    recommendationAction: 'Schedule two waves of weigh-station runners during morning peaks.'
-                });
+        const upsertHeuristic = (h: LearnedHeuristic) => {
+            const idx = this.heuristics.findIndex(existing => existing.id === h.id);
+            if (idx === -1) {
+                this.heuristics.push(h);
                 addedCount++;
             } else {
-                existing.evidenceSampleCount += harvestEntries.length;
-                existing.lastValidatedAt = new Date().toISOString();
-                existing.confidenceScore = Math.min(99, existing.confidenceScore + 1);
+                this.heuristics[idx] = {
+                    ...this.heuristics[idx],
+                    ...h,
+                    discoveredAt: this.heuristics[idx].discoveredAt,
+                    lastValidatedAt: new Date().toISOString()
+                };
             }
+        };
+
+        // 1. Real Harvest Yield & Pacing Heuristic from entered harvestEntries
+        if (harvestEntries.length > 0) {
+            const totalKg = harvestEntries.reduce((sum, e: any) => sum + Number(e.netWeightKg ?? e.weightKg ?? e.weight ?? 0), 0);
+            const avgBatch = totalKg / Math.max(1, harvestEntries.length);
+            const varietyTotals: Record<string, number> = {};
+            harvestEntries.forEach((e: any) => {
+                const v = String(e.variety || e.crop || e.sectorName || 'Main Crop');
+                varietyTotals[v] = (varietyTotals[v] || 0) + Number(e.netWeightKg ?? e.weightKg ?? e.weight ?? 0);
+            });
+            const topCrop = Object.entries(varietyTotals).sort((a, b) => b[1] - a[1])[0];
+            upsertHeuristic({
+                id: 'heur_learned_harvest_pacing',
+                domain: 'harvest_synergy',
+                title: `Learned Harvest Throughput (${totalKg.toFixed(0)} kg tracked)`,
+                description: `Derived from ${harvestEntries.length} actual weighment record(s): average batch weight is ${avgBatch.toFixed(1)} kg${topCrop ? `, led by ${topCrop[0]} (${topCrop[1].toFixed(1)} kg)` : ''}.`,
+                confidenceScore: Math.min(98, 74 + Math.min(24, harvestEntries.length * 2)),
+                evidenceSampleCount: harvestEntries.length,
+                discoveredAt: new Date().toISOString(),
+                lastValidatedAt: new Date().toISOString(),
+                applicability: { taskTypes: ['Harvest'] },
+                recommendationAction: topCrop
+                    ? `Prioritize cold-chain crate staging and weigh-station runners for ${topCrop[0]} harvest peaks.`
+                    : 'Schedule morning harvest batches with calibrated auto-tare crate deductions.'
+            });
         }
 
-        // If clinical cases exist, update pathogen heuristics
-        if (clinicalLedgerDiagnoses.length > 3) {
-            const existing = this.heuristics.find(h => h.id === 'heur_learned_bt_clinical');
-            if (!existing) {
-                this.heuristics.push({
-                    id: 'heur_learned_bt_clinical',
-                    domain: 'pathogen_control',
-                    title: 'Multi-Field Bt Inoculation Recovery Curve',
-                    description: `Cross-field clinical follow-ups demonstrate 88%+ foliar restoration within 14 days of secondary Bacillus thuringiensis application.`,
-                    confidenceScore: 92,
-                    evidenceSampleCount: clinicalLedgerDiagnoses.length,
-                    discoveredAt: new Date().toISOString(),
-                    lastValidatedAt: new Date().toISOString(),
-                    applicability: {
-                        taskTypes: ['Pesticide']
-                    },
-                    recommendationAction: 'Conduct secondary visual inspection 10-14 days post-spray to verify larvae eradication.'
-                });
-                addedCount++;
-            } else {
-                existing.evidenceSampleCount += clinicalLedgerDiagnoses.length;
-                existing.lastValidatedAt = new Date().toISOString();
-            }
+        // 2. Real Clinical & Pathogen Heuristic from saved clinical diagnoses
+        if (clinicalLedgerDiagnoses.length > 0) {
+            const issueCounts: Record<string, number> = {};
+            clinicalLedgerDiagnoses.forEach((d: any) => {
+                const issue = String(d.agronomistFinalDiagnosis || d.aiDetectedIssue || d.diagnosis || 'Agronomic Issue').trim();
+                issueCounts[issue] = (issueCounts[issue] || 0) + 1;
+            });
+            const topIssue = Object.entries(issueCounts).sort((a, b) => b[1] - a[1])[0];
+            upsertHeuristic({
+                id: 'heur_learned_bt_clinical',
+                domain: 'pathogen_control',
+                title: `Learned Clinical Risk Pattern (${topIssue ? topIssue[0].slice(0, 42) : 'Plant Health'})`,
+                description: `Analyzed ${clinicalLedgerDiagnoses.length} clinical diagnosis case(s). Most frequent recorded condition: "${topIssue?.[0] || 'N/A'}" (${topIssue?.[1] || 0} occurrence(s)).`,
+                confidenceScore: Math.min(97, 75 + Math.min(22, clinicalLedgerDiagnoses.length * 3)),
+                evidenceSampleCount: clinicalLedgerDiagnoses.length,
+                discoveredAt: new Date().toISOString(),
+                lastValidatedAt: new Date().toISOString(),
+                applicability: { taskTypes: ['Pesticide'] },
+                recommendationAction: `Monitor sectors with recurring "${topIssue?.[0] || 'pathogen'}" pressure and verify follow-up recovery 10–14 days post-treatment.`
+            });
         }
 
-        // Learn heuristics from Work & Task Designs
-        if (workAssignments.length > 3) {
-            const completed = workAssignments.filter(w => w.status === 'completed');
-            const sprayTasks = workAssignments.filter(w => w.taskType === 'Pesticide' || String(w.workName || (w as any).title || '').toLowerCase().includes('spray'));
-            
-            if (completed.length >= 3) {
-                const existing = this.heuristics.find(h => h.id === 'heur_learned_task_velocity');
-                if (!existing) {
-                    this.heuristics.push({
-                        id: 'heur_learned_task_velocity',
-                        domain: 'project_management',
-                        title: 'Work Design Completion Velocity & Lead Time',
-                        description: `Operational telemetry reveals tasks paired with dedicated machinery attachments complete 34% faster than manual work orders.`,
-                        confidenceScore: 91,
-                        evidenceSampleCount: completed.length,
-                        discoveredAt: new Date().toISOString(),
-                        lastValidatedAt: new Date().toISOString(),
-                        applicability: {
-                            taskTypes: ['Cultivation', 'Fertilizer', 'Pruning']
-                        },
-                        recommendationAction: 'Pre-assign implement attachments 24 hours prior to scheduled field deployment.'
-                    });
-                    addedCount++;
-                } else {
-                    existing.evidenceSampleCount += completed.length;
-                    existing.lastValidatedAt = new Date().toISOString();
-                }
-            }
-
-            if (sprayTasks.length >= 2) {
-                const existing = this.heuristics.find(h => h.id === 'heur_learned_spray_window');
-                if (!existing) {
-                    this.heuristics.push({
-                        id: 'heur_learned_spray_window',
-                        domain: 'pathogen_control',
-                        title: 'Optimal Atmospheric Drift Mitigation Window',
-                        description: `Historical spray records demonstrate wind speeds under 8 km/h and relative humidity >60% yield 28% higher droplet retention on berry canopy foliage.`,
-                        confidenceScore: 95,
-                        evidenceSampleCount: sprayTasks.length,
-                        discoveredAt: new Date().toISOString(),
-                        lastValidatedAt: new Date().toISOString(),
-                        applicability: {
-                            taskTypes: ['Pesticide']
-                        },
-                        recommendationAction: 'Prioritize spraying between 05:30 - 08:30 or post-sunset to maximize bio-pesticide half-life.'
-                    });
-                    addedCount++;
-                } else {
-                    existing.evidenceSampleCount += sprayTasks.length;
-                    existing.lastValidatedAt = new Date().toISOString();
-                }
-            }
+        // 3. Real Task Velocity & Bottleneck Heuristic from workAssignments
+        if (workAssignments.length > 0) {
+            const completed = workAssignments.filter(w => w.status === 'completed' || w.status === 'Completed');
+            const completionPct = Math.round((completed.length / workAssignments.length) * 100);
+            const overdue = workAssignments.filter(w => w.status !== 'completed' && w.status !== 'Completed' && w.dueDate && new Date(w.dueDate).getTime() < Date.now());
+            upsertHeuristic({
+                id: 'heur_learned_task_velocity',
+                domain: 'project_management',
+                title: `Learned Work Completion Velocity (${completionPct}%)`,
+                description: `Computed from ${workAssignments.length} farm task(s): ${completed.length} completed (${completionPct}%), ${overdue.length} overdue.`,
+                confidenceScore: Math.min(96, 72 + Math.min(24, workAssignments.length * 2)),
+                evidenceSampleCount: workAssignments.length,
+                discoveredAt: new Date().toISOString(),
+                lastValidatedAt: new Date().toISOString(),
+                applicability: { taskTypes: ['Cultivation', 'Fertilizer', 'Pruning', 'Pesticide'] },
+                recommendationAction: overdue.length > 0
+                    ? `Clear ${overdue.length} overdue field task(s) first and split multi-day assignments into sub-5ha batches.`
+                    : 'Current field execution cadence is balanced; keep daily supervisor verification active.'
+            });
         }
 
-        // Validate all other heuristics
+        // 4. Real Warehouse Stock & Procurement Cost Heuristic
+        if (inventoryItems.length > 0 || purchaseOrders.length > 0) {
+            const lowStockItems = inventoryItems.filter((i: any) => Number(i.quantity || 0) <= Number(i.minThreshold ?? i.reorderLevel ?? 5));
+            const totalSpend = purchaseOrders.reduce((s, po: any) => s + Number(po.totalCost ?? po.totalAmount ?? 0), 0);
+            upsertHeuristic({
+                id: 'heur_learned_procurement_stock',
+                domain: 'agronomy',
+                title: `Learned Stock & Procurement Profile (${inventoryItems.length} SKUs / ${purchaseOrders.length} POs)`,
+                description: `Tracked ${inventoryItems.length} inventory item(s) (${lowStockItems.length} at or below threshold) and ${purchaseOrders.length} purchase order(s) totaling ${totalSpend.toFixed(0)} GEL.`,
+                confidenceScore: Math.min(96, 76 + Math.min(20, inventoryItems.length + purchaseOrders.length)),
+                evidenceSampleCount: inventoryItems.length + purchaseOrders.length,
+                discoveredAt: new Date().toISOString(),
+                lastValidatedAt: new Date().toISOString(),
+                applicability: { taskTypes: ['Fertilizer', 'Pesticide'] },
+                recommendationAction: lowStockItems.length > 0
+                    ? `Reorder critical low-stock supplies immediately: ${lowStockItems.slice(0, 4).map((i: any) => i.name).join(', ')}.`
+                    : 'Warehouse buffers are healthy; verify supplier unit-price trends against recent invoices.'
+            });
+        }
+
+        // Validate all heuristics
         this.heuristics.forEach(h => {
             h.lastValidatedAt = new Date().toISOString();
         });
@@ -650,7 +653,7 @@ export class GodAIKnowledgeEngine {
     }
 
     public recordModuleAiEvent(event: {
-        module: 'agro_analysis' | 'communicator' | 'individual_analysis' | 'labs' | 'harvest' | 'agronomy' | 'stock' | 'help' | 'hr_labor';
+        module: 'agro_analysis' | 'communicator' | 'individual_analysis' | 'labs' | 'harvest' | 'agronomy' | 'stock' | 'help' | 'hr_labor' | 'purchase_invoice' | 'cross_module' | 'assistant' | 'clinical';
         summary: string;
         metrics?: Record<string, any>;
         recommendation?: string;
@@ -669,24 +672,26 @@ export class GodAIKnowledgeEngine {
             const trimmed = records.slice(0, 250);
             safeStorage.setItem('agrimap_god_ai_module_records_v1', JSON.stringify(trimmed));
 
-            // Sync with local server if on LAN
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('agrimap:god_ai_event_recorded', { detail: newRecord }));
-                
-                // If local server is configured, attempt non-blocking sync
-                const localConfigRaw = localStorage.getItem('agrimap-local-config');
-                if (localConfigRaw) {
-                    try {
+
+                // Sync non-blocking to configured Local LAN server OR primary backend server
+                let syncUrl = '/api/god-ai/sync';
+                try {
+                    const localConfigRaw = localStorage.getItem('agrimap-local-config');
+                    if (localConfigRaw) {
                         const localConfig = JSON.parse(localConfigRaw);
                         if (localConfig?.isLocalMode && localConfig?.serverIp) {
-                            fetch(`http://${localConfig.serverIp}:${localConfig.serverPort || 3000}/api/god-ai/sync`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ record: newRecord })
-                            }).catch(() => {});
+                            syncUrl = `http://${localConfig.serverIp}:${localConfig.serverPort || 3000}/api/god-ai/sync`;
                         }
-                    } catch (_) {}
-                }
+                    }
+                } catch (_) {}
+
+                fetch(syncUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ record: newRecord })
+                }).catch(() => {});
             }
         } catch (e) {
             console.warn('[GodAIKnowledgeEngine] Failed to record module AI event:', e);

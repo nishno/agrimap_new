@@ -17,6 +17,7 @@ import {
 import { exportToExcel } from '../utils/excelExporter';
 import { safeStorage } from '../services/storageService';
 import { godAIKnowledgeEngine } from '../new_engine/ai/GodAIKnowledgeEngine';
+import { generateSmartLocalTextAnswer, recordLearnedAiKnowledge } from '../services/smartLocalAiEngine';
 import { AIAssistantMode } from '../new_engine/types';
 
 interface AutonomousAction {
@@ -84,10 +85,10 @@ const generateAutonomousAssistantResponse = (
     errReason?: string
 ): AutonomousAssistantResult => {
     const lower = (command || '').toLowerCase().trim();
-    const isCreditDepleted = (errReason || '').includes('429') || (errReason || '').includes('RESOURCE_EXHAUSTED') || (errReason || '').includes('prepayment credits');
+    const isCreditDepleted = (errReason || '').includes('402') || (errReason || '').includes('429') || (errReason || '').includes('RESOURCE_EXHAUSTED') || (errReason || '').includes('prepayment');
     const noticeFooter = isCreditDepleted 
-        ? '\n\n*(⚡ Generated via Gemini 2.5 Knowledge Engine Local Core. Cloud credits depleted; update key in ⚙️ AI Settings to restore live cloud model querying).*'
-        : '\n\n*(⚡ Generated via Gemini 2.5 Knowledge Engine Local Core).*';
+        ? '\n\n*(⚡ Answered via AgriMap Local Learning Core — Cloud Gemini credits depleted [HTTP 402]. Recharge at https://ai.studio/projects or update GEMINI_API_KEY in Settings > Secrets to restore live Cloud Gemini 4).* '
+        : '\n\n*(⚡ Answered via AgriMap Local Learning Core).*';
 
     const orgName = context?.activeOrgName || context?.activeOrgId || 'Attached Enterprise';
     const isSysAdmin = Boolean(
@@ -423,23 +424,22 @@ Download full slide presentations in **PDF**, **PowerPoint PPTX**, or **Interact
         };
     }
 
-    // 15. Dynamic query-aware synthesis
-    const taskCount = (context?.workAssignments || []).length;
-    const harvestCount = (context?.harvestEntries || []).length;
-    const notesCount = (context?.notes || []).length;
-    const topicSummary = (command || '').slice(0, 80);
+    // 15. Dynamic query-aware synthesis backed by Learned AI Memory + Live Workspace Data
+    const smartLearned = generateSmartLocalTextAnswer(command, {
+        workspaceContext: {
+            sectors: context?.plantationFeatures || [],
+            tasks: context?.workAssignments || [],
+            inventoryItems: context?.inventoryItems || [],
+            harvestEntries: context?.harvestEntries || [],
+            purchaseOrders: context?.purchaseOrders || [],
+            nutritionPlans: context?.nutritionPlans || [],
+            organizationName: orgName
+        }
+    });
 
     return {
-        text: `🌾 **AgriMap Operational Agronomic Engine (Attached Company: ${orgName})**
-
-**Operational Directive for**: "${topicSummary}"
-
-- **Active Operations In Scope**: ${taskCount} active work tasks, ${harvestCount} harvest batches logged, ${notesCount} field observations.
-- **Field & Irrigation Directives**: Maintain soil moisture tension between 15-25 kPa. For acid-loving crops (blueberries), verify soil pH is buffered between 4.5 - 5.2 to prevent iron chlorosis.
-- **Weigh Station & Scales**: Ensure 0.35kg auto-tare crate deduction is enabled on field scales with worker QR badge scanning and 45-minute cold chain compliance.
-- **Stock & Packaging**: Real-time FIFO auto-deduction is active for packaging crates and applied agro-chemicals.
-- **AI Cloud Reasoning**: To enable multi-turn Gemini 3.8 Flash live cloud reasoning, configure an active API key with available credits in AI Settings or add credits at https://ai.studio/projects.${noticeFooter}`,
-        action: { type: 'none' }
+        text: `${smartLearned.text}${noticeFooter}`,
+        action: smartLearned.action || { type: 'none' }
     };
 };
 
@@ -448,7 +448,7 @@ export const useAiAssistant = (language: string) => {
         { 
             id: '1', 
             type: 'bot', 
-            text: 'Hello! I am your Gemini 2.5 Knowledge Engine AI System Navigator & Copilot. I can guide you through the entire application, GIS cadastral mapping, active standing register (vehicles & materials), 6 electronic scale protocols, inventory FIFO, piece-rate tariffs, and agronomic management for your attached enterprise. How can I assist you today?', 
+            text: `Hello! I am your AgriMap AI System Navigator & Copilot (Powered by ${PRIMARY_GEMINI_MODEL} + Local Learning Core). I can guide you through GIS mapping, warehouse FIFO, harvest scales, agronomy, ERP accounting, and your farm's learned AI memory. How can I assist you today?`, 
             timestamp: new Date().toISOString() 
         }
     ]);
@@ -468,7 +468,7 @@ export const useAiAssistant = (language: string) => {
         
         let introText = '';
         if (mode === 'expert') {
-            introText = '🌿 Switched to Company Expert Agronomist & PM Mode (Gemini 2.5). Operating strictly within the data radius of your attached enterprise. Monitoring tasks, bottleneck detection, machinery, and crop phenology.';
+            introText = `🌿 Switched to Company Expert Agronomist & PM Mode (${PRIMARY_GEMINI_MODEL}). Operating strictly within the data radius of your attached enterprise. Monitoring tasks, bottleneck detection, machinery, and crop phenology.`;
         } else if (mode === 'god_ai') {
             introText = '👑 Switched to Root AI Assistant (Omniscient God AI). Multi-company oversight active across all registered enterprises for Super Admins. Synthesizing cross-enterprise benchmarks and macro heuristics.';
         } else {
@@ -584,15 +584,15 @@ export const useAiAssistant = (language: string) => {
                     Super Admin Macro Insights: ${JSON.stringify(matrix.systemAdminMacroInsights)}
                     `;
 
-                    modeRolePrompt = `You are the ROOT AI ASSISTANT (Powered by Gemini 2.5 Knowledge Engine - Omniscient God AI Mode). 
+                    modeRolePrompt = `You are the ROOT AI ASSISTANT (Powered by ${PRIMARY_GEMINI_MODEL} - Omniscient God AI Mode). 
                     You possess authorized Root / Super Admin oversight across ALL registered companies in the system. 
                     You analyze cross-enterprise benchmarks, multi-company yield averages, systemic bottlenecks across multiple farms, cross-enterprise labor efficiency percentiles, and regional pathogen curves. Provide high-level, authoritative strategic counsel across all companies.`;
                 } else {
-                    modeRolePrompt = `You are the GEMINI 2.5 KNOWLEDGE ENGINE — AI SYSTEM NAVIGATOR & COPILOT. 
+                    modeRolePrompt = `You are the AGRIMAP AI SYSTEM NAVIGATOR & COPILOT (${PRIMARY_GEMINI_MODEL}). 
                     NOTICE: You are attached to company "${context?.activeOrgName || 'Current Enterprise'}". Cross-company multi-tenant analysis is restricted exclusively to the Root AI Assistant for authorized Super Admins. Politely guide the user within the operational radius of their attached company.`;
                 }
             } else {
-                modeRolePrompt = `You are the GEMINI 2.5 KNOWLEDGE ENGINE — AI SYSTEM NAVIGATOR & COPILOT. 
+                modeRolePrompt = `You are the AGRIMAP AI SYSTEM NAVIGATOR & COPILOT (${PRIMARY_GEMINI_MODEL}). 
                 You operate strictly within the operational radius of the attached company: "${context?.activeOrgName || 'Current Enterprise'}". 
                 You provide deep technical guidance on all application modules (KYC, GIS Map & Cadastre, Active Standing Register with Vehicles and Materials, 6 Electronic Scale Protocols, Warehouse FIFO, HR piece-rate tariffs, and agronomy). If the user asks about other companies, inform them that cross-company analysis is restricted strictly to the Root AI Assistant (Super Admin).`;
             }
@@ -635,11 +635,12 @@ export const useAiAssistant = (language: string) => {
                 ${contextStr}
                 ${sopGuidance}
                 
-                You are the GEMINI 2.5 KNOWLEDGE ENGINE AI System Navigator & Copilot:
-                - If the user asks about technical or application details, provide precise, step-by-step guidance referencing the relevant module and protocols.
+                You are the AgriMap AI System Navigator & Copilot (${PRIMARY_GEMINI_MODEL}):
+                - Give direct, structured, accurate guidance based ONLY on real attached workspace data and actual AgriMap Pro modules. Never invent nonexistent metrics or screens.
                 - TENANT RADIUS: Remember that in Standard and Expert mode, you operate strictly within the radius of attached company "${context?.activeOrgName || 'Current Enterprise'}". Only the ROOT AI ASSISTANT (God AI mode, authorized for Root / Super Admins) can analyze details of other companies.
+                - DIRECT IN-APP FORWARDING: At the end of your text answer, include 1 to 3 clickable module action tags in exact format [ACTION:mode:Button Label] matching the modules referenced in your analysis. Valid modes: design, harvesting, stock, tasks, agronomy, ai, labs, accounting, founders, profile, tools, tools:feedback_agent, marketplace, community, guide.
                 - If they ask to generate a harvest sale Excel: Set 'action.type' to 'excel_export'.
-                - Respond in an articulate, expert, and helpful manner.`,
+                - Respond in the user's language (Georgian if the prompt is Georgian, English if English).`,
                 config: {
                     responseMimeType: "application/json",
                     responseSchema: {
@@ -668,8 +669,16 @@ export const useAiAssistant = (language: string) => {
                 result = { text: response?.text || String(response) };
             }
             
+            const isLocal = Boolean(response?.isAutonomousFallback || response?.source === 'local' || response?.modelUsed === 'autonomous-agri-core');
             let replyText = '';
-            if (result && typeof result.text === 'string' && result.text.trim()) {
+            if (isLocal) {
+                // Enrich local fallback with real workspace context + learned farm memory
+                const autonomous = generateAutonomousAssistantResponse(command, context, effectiveMode, response?.fallbackReason || String(response?.fallbackCode || ''));
+                replyText = autonomous.text;
+                if (!result?.action || result.action.type === 'none') {
+                    result = { text: replyText, action: autonomous.action };
+                }
+            } else if (result && typeof result.text === 'string' && result.text.trim()) {
                 replyText = result.text.trim();
             } else if (typeof result === 'string' && result.trim()) {
                 replyText = result.trim();
@@ -684,8 +693,23 @@ export const useAiAssistant = (language: string) => {
                     result = { text: replyText, action: autonomous.action };
                 }
             }
+
+            if (!isLocal && replyText.length >= 20) {
+                checkAndDeductAiCredit(context?.currentUser || null, 'assistant');
+                recordLearnedAiKnowledge({
+                    module: 'ai_assistant',
+                    topic: command.slice(0, 260),
+                    answer: replyText.slice(0, 1200),
+                    source: 'cloud_ai'
+                });
+                godAIKnowledgeEngine.recordModuleAiEvent({
+                    module: 'assistant',
+                    summary: command.slice(0, 140),
+                    recommendation: replyText.slice(0, 240),
+                    orgId: context?.activeOrgId || undefined
+                });
+            }
             
-            const isLocal = Boolean(response?.isAutonomousFallback || response?.source === 'local' || response?.modelUsed === 'autonomous-agri-core');
             const fallbackReason = response?.fallbackReason || (isLocal ? 'Autonomous Agricultural Knowledge Core active' : undefined);
             const fallbackCode = response?.fallbackCode || response?.upstreamNotice?.code || (isLocal ? 402 : undefined);
 

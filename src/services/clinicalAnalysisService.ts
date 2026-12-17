@@ -18,6 +18,8 @@ import {
     doc
 } from '../firebase';
 import type { AgronomistDiagnosis } from '../new_engine/types';
+import { recordLearnedAiKnowledge } from './smartLocalAiEngine';
+import { godAIKnowledgeEngine } from '../new_engine/ai/GodAIKnowledgeEngine';
 
 export type ClinicalAnalysisType = 'disease' | 'document' | 'agro_image' | 'soil';
 export type ClinicalSourceCategory = 'AI-generated' | 'Agronomist-created' | 'Combined';
@@ -213,32 +215,35 @@ export async function loadClinicalRecords(params: {
                 query(collection(db, 'agronomistDiagnoses'), where('organizationId', '==', orgScope))
             );
             for (const d of diagSnap.docs || []) {
-                const diag = { ...(d.data() as any), id: d.id } as AgronomistDiagnosis;
+                const diag = { ...(d.data() as any), id: d.id } as AgronomistDiagnosis & Record<string, any>;
                 const legacyId = `legacy-diag-${diag.id}`;
                 if (byId.has(legacyId)) continue;
+                const diagText = String(diag.diagnosis || diag.notes || diag.description || '');
+                const diagAction = String(diag.recommendedAction || diag.prescribedTreatment || '');
+                const diagTimestamp = String(diag.updatedAt || diag.createdAt || diag.date || new Date().toISOString());
                 const imported: SavedAgroAnalysisRecord = {
                     id: legacyId,
                     ownerId: ownerId || '',
                     organizationId: orgScope,
                     sourceCategory: 'Agronomist-created',
                     type: 'agro_image',
-                    title: diag.title || 'Historical Field Diagnosis',
-                    createdAt: diag.createdAt || new Date().toISOString(),
-                    updatedAt: diag.updatedAt || diag.createdAt || new Date().toISOString(),
-                    rawAiResult: { summary: diag.diagnosis || '', recommendedAction: diag.recommendedAction || '' },
+                    title: String(diag.title || diag.issue || 'Historical Field Diagnosis'),
+                    createdAt: String(diag.createdAt || diag.date || new Date().toISOString()),
+                    updatedAt: diagTimestamp,
+                    rawAiResult: { summary: diagText, recommendedAction: diagAction },
                     agronomistConclusion: {
-                        notes: diag.diagnosis || '',
+                        notes: diagText,
                         severity: diag.healthStatus === 'DRIED' ? 'Severe' : diag.healthStatus === 'SUSPICIOUS' ? 'Moderate' : 'Mild',
-                        prescribedTreatment: diag.recommendedAction || '',
+                        prescribedTreatment: diagAction,
                         activeIngredients: [],
                         recommendedDosage: '',
                         prescribedNutrition: '',
                         preventiveMeasures: '',
-                        targetSectorOrPlot: diag.sectorId || '',
+                        targetSectorOrPlot: String(diag.sectorId || diag.targetSector || ''),
                         authorName: 'Imported Historical Record',
                         authorRole: 'Historical',
                         isVerified: false,
-                        updatedAt: diag.updatedAt || diag.createdAt || new Date().toISOString()
+                        updatedAt: diagTimestamp
                     },
                     migrationSource: 'legacy'
                 };
@@ -302,6 +307,34 @@ export async function saveClinicalRecord(
     };
 
     upsertLocalClinicalRecord(fullRecord);
+
+    // Continuously teach Local AI & God AI from every saved clinical diagnosis & agronomist prescription
+    try {
+        const conc = fullRecord.agronomistConclusion;
+        const topic = `${fullRecord.title}${conc?.targetSectorOrPlot ? ` (${conc.targetSectorOrPlot})` : ''}`;
+        const answerParts = [
+            conc?.notes ? `Conclusion: ${conc.notes}` : '',
+            conc?.prescribedTreatment ? `Treatment: ${conc.prescribedTreatment}` : '',
+            conc?.recommendedDosage ? `Dosage: ${conc.recommendedDosage}` : '',
+            conc?.prescribedNutrition ? `Nutrition: ${conc.prescribedNutrition}` : '',
+            conc?.preventiveMeasures ? `Prevention: ${conc.preventiveMeasures}` : ''
+        ].filter(Boolean);
+        if (answerParts.length > 0) {
+            recordLearnedAiKnowledge({
+                module: 'clinical_diagnostics',
+                topic,
+                answer: answerParts.join(' | '),
+                tags: ['clinical', 'disease', 'agronomy', conc?.targetSectorOrPlot || '', ...(conc?.activeIngredients || [])],
+                source: 'clinical'
+            });
+            godAIKnowledgeEngine.recordModuleAiEvent({
+                module: 'clinical',
+                summary: `${topic} [${conc?.severity || 'Normal'}]`,
+                recommendation: answerParts.join(' | ').slice(0, 260),
+                orgId: fullRecord.organizationId || undefined
+            });
+        }
+    } catch (_) {}
 
     if (USE_FIREBASE && auth.currentUser) {
         try {

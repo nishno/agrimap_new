@@ -7,27 +7,37 @@ import {
     HelpCircle, Database, Layers, Radio
 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { User, AiCreditPack, AiSubscriptionPlan } from '../types';
+import type { User, Organization, LocalServerConfig } from '../types';
 import { 
     DEFAULT_AI_CREDIT_PACKS, 
     DEFAULT_AI_SUBSCRIPTION_PLANS,
     getEffectiveUserAiQuota, 
     purchaseAiCredits,
     subscribeToAiPlan,
-    cleanApiKey, 
-    getActiveGeminiApiKey, 
     getActiveApiBaseUrl,
     getServerAiHubStats,
-    setCustomGeminiApiKey, 
     testGeminiApiKey, 
     getRecentAiProvenances,
     getLastAiProvenance,
+    isForceLocalAiEnabled,
+    setForceLocalAiEnabled,
     PRIMARY_GEMINI_MODEL,
     type GeminiTestResult,
     type AiProvenanceRecord,
     type ServerAiHubStats
 } from '../services/geminiService';
 import { AiSourceBadge } from './AiSourceBadge';
+import AiRouterAndGodModePanel from './AiRouterAndGodModePanel';
+import PrivateAiOfferModal from './PrivateAiOfferModal';
+import {
+    getActiveCreditWallet,
+    topUpCreditWallet
+} from '../services/aiGovernanceService';
+import {
+    getCompanyKnowledgeIndex,
+    getSynthesisMeta,
+    markCompanySynthesisComplete
+} from '../services/zeroLagKnowledgeIndexer';
 
 export interface AiManagementConsoleModalProps {
     isOpen: boolean;
@@ -39,6 +49,10 @@ export interface AiManagementConsoleModalProps {
     reasonNotice?: string;
     isKa?: boolean;
     allUsers?: User[];
+    activeOrgId?: string | null;
+    organizations?: Organization[];
+    localServerConfig?: LocalServerConfig;
+    onUpdateLocalServerConfig?: (cfg: LocalServerConfig) => void;
 }
 
 export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> = ({
@@ -50,10 +64,17 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
     initialNotice = null,
     reasonNotice,
     isKa = false,
-    allUsers = []
+    allUsers = [],
+    activeOrgId = null,
+    organizations = [],
+    localServerConfig,
+    onUpdateLocalServerConfig
 }) => {
     const [activeTab, setActiveTab] = useState<'diagnostics' | 'billing' | 'keys' | 'engine'>(initialTab);
     const [quota, setQuota] = useState(() => getEffectiveUserAiQuota(currentUser));
+    const activeOrg = organizations.find(o => o.id === activeOrgId) || null;
+    const [creditWallet, setCreditWallet] = useState(() => getActiveCreditWallet(currentUser, activeOrgId, organizations));
+    const [isPrivateOfferOpen, setIsPrivateOfferOpen] = useState(false);
 
     // Diagnostics state
     const [isTesting, setIsTesting] = useState(false);
@@ -70,23 +91,11 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
     const [cardExpiry, setCardExpiry] = useState('12/28');
     const [cardCvc, setCardCvc] = useState('888');
     const [cardHolder, setCardHolder] = useState(currentUser?.name || 'AgriFarm Member');
-    const [billingCountry, setBillingCountry] = useState('Georgia (საქართველო)');
     const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
-    // API Key state
-    const [apiKeyInput, setApiKeyInput] = useState('');
-    const [showKey, setShowKey] = useState(false);
-    const [isSavingKey, setIsSavingKey] = useState(false);
-    const [copiedKey, setCopiedKey] = useState(false);
-
     // Engine settings
-    const [sovereignOfflineMode, setSovereignOfflineMode] = useState<boolean>(() => {
-        try {
-            return localStorage.getItem('agrimap_force_local_ai') === 'true';
-        } catch {
-            return false;
-        }
-    });
+    const [sovereignOfflineMode, setSovereignOfflineMode] = useState<boolean>(() => isForceLocalAiEnabled());
+    const [kbRefreshTick, setKbRefreshTick] = useState(0);
 
     const selectedPlan = DEFAULT_AI_SUBSCRIPTION_PLANS.find(p => p.id === selectedPlanId) || DEFAULT_AI_SUBSCRIPTION_PLANS[0];
     const selectedPack = DEFAULT_AI_CREDIT_PACKS.find(p => p.id === selectedPackId) || DEFAULT_AI_CREDIT_PACKS[1];
@@ -127,7 +136,7 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
     useEffect(() => {
         if (!isOpen) return;
         setQuota(getEffectiveUserAiQuota(currentUser));
-        setApiKeyInput(getActiveGeminiApiKey());
+        setCreditWallet(getActiveCreditWallet(currentUser, activeOrgId, organizations));
         setProvenances(getRecentAiProvenances());
         fetchStatus();
 
@@ -140,8 +149,8 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                 success: false,
                 ok: false,
                 statusCode: initialNotice.code || (initialNotice.type === 'PREPAYMENT_DEPLETED' ? 402 : 500),
-                title: initialNotice.title || 'Google Gemini Upstream Notice',
-                message: initialNotice.message || 'API request halted by Google Cloud gateway.',
+                title: initialNotice.title || 'AI Gateway Notice',
+                message: initialNotice.message || 'API request halted by upstream gateway.',
                 advice: initialNotice.advice,
                 billingUrl: initialNotice.billingUrl,
                 apiKeyUrl: initialNotice.apiKeyUrl
@@ -158,21 +167,20 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                 message: reasonNotice
             });
         }
-    }, [isOpen, initialTab, initialNotice, reasonNotice, currentUser]);
+    }, [isOpen, initialTab, initialNotice, reasonNotice, currentUser, activeOrgId]);
 
-    // Test Gemini connection
+    // Test server-side AI gateway connection (no user API key required)
     const handleRunTest = async () => {
         setIsTesting(true);
         setTestResult(null);
         try {
-            const cleaned = cleanApiKey(apiKeyInput);
-            const res = await testGeminiApiKey(cleaned);
+            const res = await testGeminiApiKey('');
             setTestResult(res);
             fetchStatus();
             if (res.ok) {
-                toast.success(isKa ? `${res.modelUsed || PRIMARY_GEMINI_MODEL} კავშირი დადასტურებულია!` : `${res.modelUsed || PRIMARY_GEMINI_MODEL} Cloud connection verified!`);
+                toast.success(isKa ? `${res.modelUsed || PRIMARY_GEMINI_MODEL} სერვერული კავშირი დადასტურებულია!` : `${res.modelUsed || PRIMARY_GEMINI_MODEL} Server Gateway verified!`);
             } else if (res.statusCode === 402) {
-                toast.warning(isKa ? 'Google AI Studio: კრედიტები ამოწურულია (Code 402)' : 'Google AI Studio: Prepayment credits depleted (Code 402)');
+                toast.warning(isKa ? 'სერვერული კრედიტები ამოწურულია (Code 402)' : 'Upstream credits depleted (Code 402)');
             } else {
                 toast.error(res.title || (isKa ? 'კავშირი ვერ დამყარდა' : 'Connection failed'));
             }
@@ -191,68 +199,61 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
         }
     };
 
-    // Save API key
-    const handleSaveKey = async () => {
-        setIsSavingKey(true);
-        try {
-            const cleaned = cleanApiKey(apiKeyInput);
-            await setCustomGeminiApiKey(cleaned);
-            toast.success(isKa ? 'API გასაღები შენახულია!' : 'API Key successfully updated!');
-            await fetchStatus();
-            await handleRunTest();
-        } catch (err: any) {
-            toast.error(err?.message || 'Failed to save API key');
-        } finally {
-            setIsSavingKey(false);
-        }
-    };
-
-    // Card checkout payment confirmation
+    // Platform Virtual Credit Wallet Checkout
     const handleConfirmPayment = async () => {
         setIsProcessingPayment(true);
         try {
-            // Simulate 256-bit bank card authorization
-            await new Promise(r => setTimeout(r, 900));
+            await new Promise(r => setTimeout(r, 500));
 
             if (paymentItemType === 'subscription') {
                 const updated = subscribeToAiPlan(currentUser, selectedPlan, onUpdateUser);
                 setQuota(updated);
+                const nextWallet = topUpCreditWallet({
+                    user: currentUser,
+                    activeOrgId,
+                    organizations,
+                    creditsToAdd: (selectedPlan as any).credits || 500
+                });
+                setCreditWallet(nextWallet);
                 toast.success(
                     isKa
-                        ? `🎉 გამოწერა გააქტიურებულია: ${selectedPlan.name} (${selectedPlan.priceGel} GEL) — შეუზღუდავი Cloud AI!`
-                        : `🎉 Subscription Activated: ${selectedPlan.name} (${selectedPlan.priceGel} GEL) — Unlimited Cloud AI active!`
+                        ? `✅ ვირტუალური საფულე განახლდა (${nextWallet.ownerCode}): ${selectedPlan.name}`
+                        : `✅ Virtual Wallet updated (${nextWallet.ownerCode}): ${selectedPlan.name}`
                 );
             } else {
                 const updated = purchaseAiCredits(currentUser, selectedPack, onUpdateUser);
                 setQuota(updated);
+                const nextWallet = topUpCreditWallet({
+                    user: currentUser,
+                    activeOrgId,
+                    organizations,
+                    creditsToAdd: selectedPack.credits
+                });
+                setCreditWallet(nextWallet);
                 toast.success(
                     isKa
-                        ? `🎉 ბალანსი შეივსო: +${selectedPack.credits} AI კრედიტი!`
-                        : `🎉 Top-up successful: +${selectedPack.credits} AI credits added to balance!`
+                        ? `✅ დაემატა +${selectedPack.credits} კრედიტი საფულეში (${nextWallet.ownerCode})`
+                        : `✅ Credited +${selectedPack.credits} virtual credits to ${nextWallet.ownerCode}`
                 );
             }
 
-            // Immediately switch to diagnostics and test
-            setActiveTab('diagnostics');
-            toast.info(isKa ? 'AI კავშირი შემოწმებულია' : 'AI access restored');
+            setActiveTab('billing');
         } catch (err: any) {
-            toast.error(err?.message || 'Payment authorization failed');
+            toast.error(err?.message || 'Quota update failed');
         } finally {
             setIsProcessingPayment(false);
         }
     };
 
-    // Toggle Sovereign Offline Mode
+    // Toggle Sovereign Offline Mode (wired directly into executeGeminiCall)
     const handleToggleSovereign = (val: boolean) => {
         setSovereignOfflineMode(val);
-        try {
-            localStorage.setItem('agrimap_force_local_ai', val ? 'true' : 'false');
-            toast.info(
-                val 
-                    ? (isKa ? 'გააქტიურდა 100% ავტონომიური ლოკალური AI რეჟიმი' : '100% Sovereign Local AI mode activated')
-                    : (isKa ? 'გადაერთო ღრუბლოვან (Cloud First) AI რეჟიმზე' : 'Switched to Cloud-First AI mode')
-            );
-        } catch (_) {}
+        setForceLocalAiEnabled(val);
+        toast.info(
+            val
+                ? (isKa ? 'გააქტიურდა ავტონომიური ლოკალური სწავლებადი AI რეჟიმი (ტექსტური მოთხოვნებისთვის)' : 'Sovereign Local Learning AI mode activated (for text queries)')
+                : (isKa ? 'გადაერთო ღრუბლოვან (Cloud First — Gemini 4) AI რეჟიმზე' : 'Switched to Cloud-First (Gemini 4) AI mode')
+        );
     };
 
     // Latest provenance record
@@ -367,8 +368,8 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                                 : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 border border-transparent'
                         }`}
                     >
-                        <Key className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span>{isKa ? '3. Gemini API & Cloud' : '3. Gemini API & Cloud'}</span>
+                        <Layers className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>{isKa ? '3. AI Router & სერვერი' : '3. AI Router & Gateway'}</span>
                     </button>
 
                     <button
@@ -381,7 +382,7 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                         }`}
                     >
                         <Server className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                        <span>{isKa ? '4. სერვერული ტოკენ-ჰაბი' : '4. Local Server Hub'}</span>
+                        <span>{isKa ? '4. ქსელი, Ollama & KB' : '4. Network, Ollama & KB'}</span>
                     </button>
                 </div>
 
@@ -630,27 +631,59 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                     {activeTab === 'billing' && (
                         <div className="space-y-6">
                             
-                            {/* USER QUOTA & BALANCE OVERVIEW */}
-                            <div className="p-5 rounded-2xl bg-gradient-to-r from-slate-950 via-indigo-950/40 to-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-4">
-                                <div className="space-y-1">
-                                    <span className="text-[10px] font-black uppercase tracking-wider text-indigo-400">
-                                        {isKa ? 'თქვენი AI ბალანსი' : 'Your Active AI Balance'}
-                                    </span>
-                                    <div className="flex items-baseline gap-2">
-                                        <span className="text-2xl font-black text-white font-mono">
-                                            {quota.isUnlimited ? '∞ UNLIMITED' : `${quota.aiCreditsBalance} CREDITS`}
+                            {/* VIRTUAL CREDIT WALLET & COMPANY POOLED QUOTA */}
+                            <div className="p-5 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-4">
+                                    <div className="space-y-1">
+                                        <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">
+                                            {creditWallet.walletType === 'company_pooled'
+                                                ? (isKa ? `კომპანიის საერთო საფულე (${creditWallet.ownerCode})` : `Company Pooled Quota (${creditWallet.ownerCode})`)
+                                                : (isKa ? `ინდივიდუალური ვირტუალური საფულე (${creditWallet.ownerCode})` : `Individual Virtual Wallet (${creditWallet.ownerCode})`)}
                                         </span>
-                                        <span className="text-xs text-slate-400">
-                                            ({freeRemaining} free queries left this month)
+                                        <div className="flex items-baseline gap-2.5 flex-wrap">
+                                            <span className="text-2xl font-black text-white font-mono tabular-nums">
+                                                {quota.isUnlimited ? '∞ UNLIMITED' : `${creditWallet.balanceCredits.toFixed(1)} CR`}
+                                            </span>
+                                            <span className="text-xs text-slate-400 font-mono tabular-nums">
+                                                {isKa
+                                                    ? `Free Tier დღიური ლიმიტი: ${creditWallet.dailyFreeUsed} / ${creditWallet.dailyFreeLimit}`
+                                                    : `Free Tier daily: ${creditWallet.dailyFreeUsed} / ${creditWallet.dailyFreeLimit}`}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400">
+                                            {isKa
+                                                ? 'სერვერი თვლის რეალურ ტოკენების ღირებულებას და მარჟის (Markup) მიხედვით ჩამოაჭრის კრედიტებს. Customer Feedback აგენტი უფასოა (0 კრედიტი).'
+                                                : 'Server computes real provider token costs with platform markup to deduct virtual credits. Customer Feedback Agent is always free (0 credits).'}
+                                        </p>
+                                    </div>
+
+                                    <div className="text-right space-y-1">
+                                        <span className="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-mono font-bold text-slate-200 border border-slate-700 inline-block">
+                                            {activeOrg?.name || currentUser?.name || creditWallet.ownerCode}
                                         </span>
+                                        <div className="text-[10px] font-mono text-slate-500">
+                                            {isKa ? 'მოდელი: Master Server Proxy' : 'Model: Master Server Proxy'}
+                                        </div>
                                     </div>
                                 </div>
 
-                                <div className="flex items-center gap-2">
-                                    <span className="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-mono font-bold text-slate-200 border border-slate-700">
-                                        Plan: {quota.subscriptionTier ? quota.subscriptionTier.toUpperCase() : 'FREE TIER'}
-                                    </span>
-                                </div>
+                                {creditWallet.walletType === 'company_pooled' && Object.keys(creditWallet.employeeUsage || {}).length > 0 && (
+                                    <div className="pt-3 border-t border-slate-800 space-y-2">
+                                        <div className="text-[11px] font-semibold text-slate-300">
+                                            {isKa ? 'თანამშრომლების AI მოხმარება (საერთო კვოტიდან)' : 'Per-Employee AI Consumption (Company Pool)'}
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            {Object.entries(creditWallet.employeeUsage).map(([uid, usage]) => (
+                                                <div key={uid} className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between text-xs">
+                                                    <span className="text-slate-200 truncate">{usage.userName}</span>
+                                                    <span className="font-mono text-indigo-300 tabular-nums shrink-0">
+                                                        {usage.creditsUsed.toFixed(1)} Cr · {usage.requestsCount} req
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
                             </div>
 
                             {/* SELECT SUBSCRIPTION OR PACK */}
@@ -890,82 +923,16 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                     )}
 
                     {/* ======================================================== */}
-                    {/* TAB 3: GEMINI API KEY & CLOUD SETUP                      */}
+                    {/* TAB 3: MULTI-PROVIDER AI ROUTER & SERVER MASTER VAULT    */}
+                    {/* (Zero user-facing API key inputs — Master keys on server)*/}
                     {/* ======================================================== */}
                     {activeTab === 'keys' && (
-                        <div className="space-y-6">
-                            
-                            <div className="p-5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-4">
-                                <div>
-                                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                                        <Key className="w-4 h-4 text-emerald-400" />
-                                        {isKa ? 'Google Gemini API გასაღების კონფიგურაცია' : 'Google Gemini API Key Credentials'}
-                                    </h3>
-                                    <p className="text-xs text-slate-400 mt-1">
-                                        {isKa
-                                            ? 'შეიყვანეთ თქვენი Google AI Studio-ს გასაღები (AIzaSy...). სისტემა ავტომატურად გაასუფთავებს ზედმეტ სიმბოლოებს.'
-                                            : 'Enter your custom Google AI Studio API key. The platform uses this key to query live Gemini 3.8 Flash models directly.'}
-                                    </p>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <div className="relative">
-                                        <input
-                                            type={showKey ? "text" : "password"}
-                                            value={apiKeyInput}
-                                            onChange={(e) => setApiKeyInput(e.target.value)}
-                                            placeholder="AIzaSy..."
-                                            className="w-full pl-3.5 pr-24 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                                        />
-                                        <div className="absolute right-2 top-2 flex items-center gap-1">
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowKey(!showKey)}
-                                                className="p-1 text-slate-400 hover:text-white cursor-pointer"
-                                                title={showKey ? 'Hide' : 'Show'}
-                                            >
-                                                {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <span className="text-[10px] text-slate-500">
-                                        Stored securely in server runtime & session memory. Never exposed publicly.
-                                    </span>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-3 pt-2">
-                                    <button
-                                        type="button"
-                                        onClick={handleSaveKey}
-                                        disabled={isSavingKey}
-                                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition-transform active:scale-95 disabled:opacity-50"
-                                    >
-                                        <Check className="w-4 h-4" />
-                                        <span>{isSavingKey ? (isKa ? 'ინახება...' : 'Saving...') : (isKa ? 'გასაღების შენახვა' : 'Save & Verify Key')}</span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={handleRunTest}
-                                        disabled={isTesting}
-                                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-2 cursor-pointer"
-                                    >
-                                        <RefreshCw className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
-                                        <span>{isKa ? 'შემოწმება' : 'Test Key'}</span>
-                                    </button>
-
-                                    <a
-                                        href="https://aistudio.google.com/apikey"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-2 ml-auto"
-                                    >
-                                        <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
-                                        <span>{isKa ? 'ახალი გასაღების მიღება (AI Studio)' : 'Get Free Key at Google AI Studio'}</span>
-                                    </a>
-                                </div>
-                            </div>
-                        </div>
+                        <AiRouterAndGodModePanel
+                            currentUser={currentUser}
+                            organizations={organizations}
+                            variant="console_compact"
+                            isKa={isKa}
+                        />
                     )}
 
                     {/* ======================================================== */}
@@ -1053,6 +1020,81 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                                     </div>
                                 </div>
 
+                                {/* Decoupled Network vs AI Engine + Private AI (Ollama) */}
+                                <div className="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <div className="text-xs font-bold text-white flex items-center gap-2">
+                                                <Cpu className="w-4 h-4 text-emerald-400" />
+                                                {isKa ? 'განცალკევებული არქიტექტურა: ქსელის რეჟიმი vs AI ძრავა' : 'Decoupled Architecture: Network Mode vs AI Engine'}
+                                            </div>
+                                            <p className="text-[11px] text-slate-400 mt-0.5">
+                                                {isKa
+                                                    ? 'მხარდაჭერილია 4 კომბინაცია (LAN + Cloud API, Cloud + Local Ollama, LAN + Ollama, Cloud + Cloud API).'
+                                                    : 'All 4 combinations supported independently (LAN + Cloud API, Cloud + Local Ollama, etc.).'}
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsPrivateOfferOpen(true)}
+                                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                                        >
+                                            {isKa ? 'Private AI (Local Ollama) შეთავაზება' : 'Private AI (Local Ollama) Offer'}
+                                        </button>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                                        <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
+                                            <span className="text-[10px] text-slate-400 uppercase block">{isKa ? 'ქსელის რეჟიმი' : 'Network Mode'}</span>
+                                            <span className="font-mono font-bold text-cyan-300">
+                                                {localServerConfig?.isLocalMode || localServerConfig?.networkMode === 'LAN' ? 'LAN (Local Server)' : 'CLOUD (Online)'}
+                                            </span>
+                                        </div>
+                                        <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
+                                            <span className="text-[10px] text-slate-400 uppercase block">{isKa ? 'AI ძრავა' : 'AI Engine'}</span>
+                                            <span className="font-mono font-bold text-emerald-300">
+                                                {localServerConfig?.aiEngine === 'LOCAL_OLLAMA'
+                                                    ? `Private Local Ollama (${localServerConfig?.ollamaModel || 'gemma2:9b'})`
+                                                    : 'Cloud Multi-Provider API'}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Zero-Lag Knowledge Base Status */}
+                                {(() => {
+                                    const orgKey = activeOrg?.id || currentUser?.currentOrgId || 'personal';
+                                    const kbRecords = getCompanyKnowledgeIndex(orgKey);
+                                    const synMeta = getSynthesisMeta(orgKey);
+                                    return (
+                                        <div className="p-4 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                                            <div className="space-y-0.5">
+                                                <div className="text-xs font-bold text-white flex items-center gap-2">
+                                                    <Database className="w-4 h-4 text-indigo-400" />
+                                                    {isKa ? 'Zero-Lag ცოდნის ბაზა (organizationId იზოლაცია)' : 'Zero-Lag Knowledge Base (Isolated by organizationId)'}
+                                                </div>
+                                                <p className="text-[11px] text-slate-400 font-mono tabular-nums">
+                                                    {kbRecords.length} {isKa ? 'მსუბუქი ინდექსი (1–2 KB)' : 'lightweight records'} · Off-Peak 02:00–05:00
+                                                    {synMeta.lastOffPeakRunAt ? ` · Last: ${new Date(synMeta.lastOffPeakRunAt).toLocaleTimeString()}` : ''}
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    markCompanySynthesisComplete(
+                                                        orgKey,
+                                                        isKa ? 'On-Demand აგრონომიული სინთეზი დასრულდა' : 'On-Demand synthesis completed'
+                                                    );
+                                                    setKbRefreshTick(kbRefreshTick + 1);
+                                                    toast.success(isKa ? '✅ On-Demand ღრმა აგრონომიული სინთეზი დასრულდა' : '✅ On-Demand agronomic synthesis complete');
+                                                }}
+                                                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                                            >
+                                                {isKa ? 'On-Demand სინთეზი' : 'Run On-Demand Synthesis'}
+                                            </button>
+                                        </div>
+                                    );
+                                })()}
+
                                 {/* Sovereign Mode Switch */}
                                 <div className="flex items-center justify-between pt-2 border-t border-slate-800">
                                     <span className="text-xs font-bold text-slate-300">
@@ -1071,6 +1113,30 @@ export const AiManagementConsoleModal: React.FC<AiManagementConsoleModalProps> =
                                     </button>
                                 </div>
                             </div>
+
+                            <PrivateAiOfferModal
+                                isOpen={isPrivateOfferOpen}
+                                onClose={() => setIsPrivateOfferOpen(false)}
+                                currentUser={currentUser}
+                                activeOrganization={activeOrg}
+                                networkMode={localServerConfig?.isLocalMode || localServerConfig?.networkMode === 'LAN' ? 'LAN' : 'CLOUD'}
+                                isKa={isKa}
+                                onRootDirectUnlock={
+                                    onUpdateLocalServerConfig && localServerConfig
+                                        ? (endpoint, model) => {
+                                              onUpdateLocalServerConfig({
+                                                  ...localServerConfig,
+                                                  aiEngine: 'LOCAL_OLLAMA',
+                                                  privateAiEnterpriseUnlocked: true,
+                                                  ollamaEndpoint: endpoint || 'http://127.0.0.1:11434',
+                                                  ollamaModel: model || 'gemma2:9b'
+                                              });
+                                              setIsPrivateOfferOpen(false);
+                                              toast.success(isKa ? 'Local Ollama AI ძრავა გააქტიურდა' : 'Local Ollama AI engine unlocked');
+                                          }
+                                        : undefined
+                                }
+                            />
                         </div>
                     )}
                 </div>

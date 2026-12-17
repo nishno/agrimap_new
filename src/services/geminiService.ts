@@ -1,5 +1,5 @@
 import type { User, UserAiQuota, AiCreditPack, UserRole, AiSubscriptionPlan } from "../types";
-import { generateSmartLocalTextAnswer, extractCleanUserQuery } from "./smartLocalAiEngine";
+import { generateSmartLocalTextAnswer, extractCleanUserQuery, recordLearnedAiKnowledge } from "./smartLocalAiEngine";
 
 export const Type = {
     TYPE_UNSPECIFIED: 'TYPE_UNSPECIFIED',
@@ -13,7 +13,7 @@ export const Type = {
 export type Type = (typeof Type)[keyof typeof Type];
 
 export const PRIMARY_GEMINI_MODEL = "gemini-4-hydrogen";
-export const FALLBACK_GEMINI_MODEL = "gemini-3.1-flash-lite";
+export const FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export const DEFAULT_AI_CREDIT_PACKS: AiCreditPack[] = [
     {
@@ -358,56 +358,12 @@ export const cleanApiKey = (input?: string | null): string => {
 };
 
 /**
- * Resolves the active Gemini API key from multiple tiered sources:
- * 1. User manual entry in browser LocalStorage ('agrimap-gemini-api-key')
- * 2. Window runtime global ((window as any).GEMINI_API_KEY / AGRIMAP_GEMINI_KEY)
- * 3. Vite baked environment: process.env.GEMINI_API_KEY / process.env.API_KEY / process.env.VITE_GEMINI_API_KEY
- * 4. Vite import.meta.env.VITE_GEMINI_API_KEY
+ * Gemini API keys are strictly managed on the server via Settings -> Secrets.
+ * Returning an empty string ensures stale browser localStorage or VITE_* env values
+ * never override the active server-side secret.
  */
 export const getActiveGeminiApiKey = (): string => {
-    let key = "";
-    
-    // 1. Browser LocalStorage (user explicit key entered in UI)
-    try {
-        if (typeof localStorage !== 'undefined') {
-            const stored = localStorage.getItem('agrimap-gemini-api-key');
-            const cleaned = cleanApiKey(stored);
-            if (cleaned && cleaned.length >= 15) {
-                key = cleaned;
-            }
-        }
-    } catch (e) {}
-
-    // 2. Global window configuration (for hosting injection without rebuild)
-    if (!key && typeof window !== 'undefined') {
-        const win = window as any;
-        const cand = cleanApiKey(win.GEMINI_API_KEY || win.AGRIMAP_GEMINI_KEY);
-        if (cand && cand.length >= 15) {
-            key = cand;
-        }
-    }
-
-    // 3. Vite process.env defines
-    if (!key && typeof process !== 'undefined' && process.env) {
-        const envKey = (process.env as any).GEMINI_API_KEY || (process.env as any).API_KEY || (process.env as any).VITE_GEMINI_API_KEY || '';
-        const cand = cleanApiKey(envKey);
-        if (cand && cand.length >= 15) {
-            key = cand;
-        }
-    }
-
-    // 4. Vite import.meta.env
-    if (!key) {
-        try {
-            const metaKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || (import.meta as any).env?.GEMINI_API_KEY || '';
-            const cand = cleanApiKey(metaKey);
-            if (cand && cand.length >= 15) {
-                key = cand;
-            }
-        } catch (e) {}
-    }
-
-    return key;
+    return "";
 };
 
 /**
@@ -581,6 +537,36 @@ export const setLocalAiDisabled = (disabled: boolean): void => {
     } catch (_) {}
     if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('agrimap_local_ai_toggle', { detail: { disabled } }));
+    }
+};
+
+/**
+ * Checks if Sovereign Local AI Mode is forced (bypasses Cloud Gemini for general text Q&A).
+ */
+export const isForceLocalAiEnabled = (): boolean => {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            return localStorage.getItem('agrimap_force_local_ai') === 'true';
+        }
+    } catch (_) {}
+    return false;
+};
+
+/**
+ * Toggles Sovereign Local AI Mode (keeps local learning engine primary for text queries).
+ */
+export const setForceLocalAiEnabled = (forced: boolean): void => {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            if (forced) {
+                localStorage.setItem('agrimap_force_local_ai', 'true');
+            } else {
+                localStorage.removeItem('agrimap_force_local_ai');
+            }
+        }
+    } catch (_) {}
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('agrimap_force_local_ai_toggle', { detail: { forced } }));
     }
 };
 
@@ -994,12 +980,35 @@ export const executeGeminiCall = async (params: {
     config?: any;
     model?: string;
     timeoutMs?: number;
+    taskCategory?: 'agronomy_deep' | 'daily_assistant' | 'document_ocr' | 'data_calculation' | 'chat_analysis' | 'feedback_agent';
 }): Promise<any> => {
     const targetModel = params.model || PRIMARY_GEMINI_MODEL;
-    const timeout = params.timeoutMs || 25000;
+    const timeout = params.timeoutMs || 60000;
     const customKey = cleanApiKey(getActiveGeminiApiKey());
     const { localUrl, serverUrl } = getGeminiEndpoints();
-    const strictCloudOnly = isStrictCloudExtractionRequest(params.contents, params.config);
+    const isStructuredJsonRequest = Boolean(
+        params.config?.responseSchema ||
+        params.config?.responseMimeType === 'application/json'
+    );
+    const strictCloudOnly = isStrictCloudExtractionRequest(params.contents, params.config) || isStructuredJsonRequest;
+
+    // Read decoupled AI Engine config (Cloud API vs Local Office Ollama) independently from Network Mode (Cloud vs LAN)
+    let preferOllama = false;
+    let ollamaUrl: string | undefined = undefined;
+    let ollamaModel: string | undefined = undefined;
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const rawLocal = localStorage.getItem('agrimap-local-config');
+            if (rawLocal) {
+                const parsed = JSON.parse(rawLocal);
+                if (parsed?.aiEngine === 'LOCAL_OLLAMA' && parsed?.ollamaEndpoint) {
+                    preferOllama = true;
+                    ollamaUrl = parsed.ollamaEndpoint;
+                    ollamaModel = parsed.ollamaModel || 'qwen2.5:14b';
+                }
+            }
+        }
+    } catch (_) {}
 
     const disableLocal = isLocalAiDisabled();
     const headers: Record<string, string> = {
@@ -1016,6 +1025,10 @@ export const executeGeminiCall = async (params: {
         contents: params.contents,
         config: params.config,
         model: targetModel,
+        taskCategory: params.taskCategory,
+        preferOllama,
+        ollamaUrl,
+        ollamaModel,
         customApiKey: customKey || undefined,
         disableLocalAi: disableLocal || strictCloudOnly
     };
@@ -1139,10 +1152,36 @@ export const executeGeminiCall = async (params: {
                 fallbackReason: isFallback ? fallbackReason : undefined,
                 moduleName: 'Intelligence'
             });
+
+            // Continuously train Local AI memory from every successful Cloud Gemini analysis
+            if (!isFallback && typeof respSnippet === 'string' && respSnippet.trim().length >= 25) {
+                const cleanTopic = extractCleanUserQuery(params.contents) || promptSnippet;
+                recordLearnedAiKnowledge({
+                    module: 'cloud_gemini',
+                    topic: cleanTopic.slice(0, 280),
+                    answer: respSnippet.slice(0, 1200),
+                    source: 'cloud_ai'
+                });
+            }
         } catch (_) {}
 
         return enriched;
     };
+
+    // --- STRATEGY 0: Sovereign Local Mode (when user explicitly enabled Force Local AI for text queries) ---
+    if (isForceLocalAiEnabled() && !strictCloudOnly && !disableLocal) {
+        const synthResult = synthesizeAutonomousResponse(params);
+        return finalizeCallResult({
+            ...synthResult,
+            isAutonomousFallback: true,
+            upstreamNotice: {
+                code: 'FORCE_LOCAL',
+                type: 'FORCE_LOCAL',
+                title: 'Sovereign Local AI Mode Active',
+                message: 'Answered locally using AgriMap Local Learning Knowledge Core.'
+            }
+        });
+    }
 
     // --- STRATEGY 1: Local Server Node (LAN Token Hub) ---
     if (localUrl) {
@@ -1548,75 +1587,97 @@ function synthesizeAutonomousResponse(params: { contents: any; config?: any }): 
 }
 
 /**
- * Generates a business analysis for an agricultural project.
+ * Generates a live agricultural business / market analysis via Cloud Gemini (zero hardcoded fallback data).
  */
 export const generateAgriBusinessAnalysis = async (query: string, language: string): Promise<any> => {
-    try {
-        const response = await executeGeminiCall({
-            contents: `Analyze the following agricultural query in ${language}: ${query}. Provide a structured analysis with 'analysis' and 'sources' fields.`,
-            config: {
-                responseMimeType: "application/json",
-                responseSchema: {
-                    type: Type.OBJECT,
-                    properties: {
-                        analysis: {
-                            type: Type.OBJECT,
-                            properties: {
-                                summary: { type: Type.STRING },
-                                topLocations: { type: Type.ARRAY, items: { type: Type.STRING } },
-                                keyCompanies: { type: Type.ARRAY, items: { type: Type.STRING } },
-                                marketInsights: { 
-                                    type: Type.OBJECT,
-                                    properties: {
-                                        profitability: { type: Type.STRING },
-                                        statistics: { type: Type.STRING }
-                                    }
-                                },
-                                potentialBuyers: { type: Type.ARRAY, items: { type: Type.STRING } }
-                            }
-                        },
-                        sources: {
-                            type: Type.ARRAY,
-                            items: {
+    const isKa = language === 'ka' || language === 'ge';
+    const response = await executeGeminiCall({
+        contents: `You are an evidence-based agricultural economist and market analyst.
+Analyze the following agricultural query in ${isKa ? 'Georgian (ქართულ ენაზე)' : 'English'}: "${query}".
+STRICT ACCURACY RULES:
+- Do NOT fabricate fake company names, fake URLs, or invented exact prices.
+- Clearly distinguish historical/typical market benchmarks from live quotes, and only include real, well-known organizations or portals in 'sources' (or return an empty 'sources' array if no verified URLs apply).
+- Respond with valid JSON strictly matching the schema.`,
+        config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                    analysis: {
+                        type: Type.OBJECT,
+                        properties: {
+                            summary: { type: Type.STRING },
+                            topLocations: { type: Type.ARRAY, items: { type: Type.STRING } },
+                            keyCompanies: { type: Type.ARRAY, items: { type: Type.STRING } },
+                            marketInsights: {
                                 type: Type.OBJECT,
                                 properties: {
-                                    web: { 
-                                        type: Type.OBJECT,
-                                        properties: {
-                                            uri: { type: Type.STRING },
-                                            title: { type: Type.STRING }
-                                        }
+                                    profitability: { type: Type.STRING },
+                                    statistics: { type: Type.STRING }
+                                },
+                                required: ["profitability", "statistics"]
+                            },
+                            potentialBuyers: { type: Type.ARRAY, items: { type: Type.STRING } }
+                        },
+                        required: ["summary", "topLocations", "keyCompanies", "marketInsights", "potentialBuyers"]
+                    },
+                    sources: {
+                        type: Type.ARRAY,
+                        items: {
+                            type: Type.OBJECT,
+                            properties: {
+                                web: {
+                                    type: Type.OBJECT,
+                                    properties: {
+                                        uri: { type: Type.STRING },
+                                        title: { type: Type.STRING }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-        });
-        return JSON.parse(response.text);
-    } catch (e: any) {
-        return {
-            analysis: {
-                summary: `Comprehensive agricultural feasibility and market demand profile for: "${query}". Market indicators project stable berry and orchard pricing across primary export and domestic distribution channels.`,
-                topLocations: ["Georgia (Imereti / Samegrelo / Guria)", "Eastern Europe (EU Export Corridors)", "Middle East Gulf Logistics Hubs"],
-                keyCompanies: ["Georgian Berry Producers Association", "GlobalG.A.P. Certified Logistics Partners", "Regional Agribusiness Cold Chain Aggregators"],
-                marketInsights: {
-                    profitability: "Estimated 32-45% gross operating margins when cold chain triage and tare-calibrated field weigh stations are active.",
-                    statistics: "Regional premium grade blueberries command $5.20 - $7.80/kg in peak EU/Gulf export windows with grade A firm specification."
                 },
-                potentialBuyers: ["Export Supermarket Chains (EU)", "Domestic Retail Distribution (Carrefour / Goodwill)", "Direct Industrial IQF Processors"]
-            },
-            sources: [
-                {
-                    web: {
-                        uri: "https://agrimap.pro",
-                        title: "AgriMap Regional Agricultural Market Intelligence"
-                    }
-                }
-            ]
-        };
+                required: ["analysis"]
+            }
+        }
+    });
+
+    if (response?.isAutonomousFallback) {
+        throw new Error(
+            isKa
+                ? 'ბაზრის და ბიზნეს ანალიზისთვის საჭიროა აქტიური Cloud Gemini კავშირი. ცრუ მონაცემები არ შეიქმნა.'
+                : 'Active Cloud Gemini connection is required for market analysis. No simulated data was generated.'
+        );
     }
+
+    let text = (response?.text || '').trim();
+    if (text.includes('```json')) text = text.split('```json')[1].split('```')[0];
+    else if (text.includes('```')) text = text.split('```')[1].split('```')[0];
+
+    let parsed: any;
+    try {
+        parsed = JSON.parse(text.trim());
+    } catch {
+        throw new Error(
+            isKa
+                ? 'AI-მ ვერ დააბრუნა ვალიდური სტრუქტურირებული ბაზრის ანალიზი. სცადეთ ხელახლა.'
+                : 'AI returned an invalid structured market analysis response. Please retry.'
+        );
+    }
+
+    if (!parsed?.analysis?.summary) {
+        throw new Error(
+            isKa
+                ? 'ბაზრის ანალიზის პასუხი არასრულია. გთხოვთ სცადოთ ხელახლა.'
+                : 'Market analysis response was incomplete. Please retry.'
+        );
+    }
+
+    return {
+        analysis: parsed.analysis,
+        sources: Array.isArray(parsed.sources) ? parsed.sources : [],
+        modelUsed: response?.modelUsed
+    };
 };
 
 /**
@@ -1795,6 +1856,45 @@ export const generateSoilAnalysis = async (soilData: any, language: string): Pro
     };
 };
 
+function inferWarehouseCategoryAndUnit(description: string, rawCategory?: string, rawUnit?: string): {
+    category: 'Fertilizers' | 'Pesticides' | 'Seeds' | 'Packaging' | 'Tools' | 'Fuel' | 'Equipment' | 'Other';
+    unit: string;
+} {
+    const allowed = ['Fertilizers', 'Pesticides', 'Seeds', 'Packaging', 'Tools', 'Fuel', 'Equipment', 'Other'] as const;
+    const matchedAllowed = allowed.find(c => c.toLowerCase() === String(rawCategory || '').trim().toLowerCase());
+    const d = description.toLowerCase();
+
+    let category: (typeof allowed)[number] = matchedAllowed || 'Other';
+    if (!matchedAllowed) {
+        if (/npk|fertil|sulfat|nitrat|urea|compost|humic|chelat|boron|calcium|potassium|სასუქ|აზოტ|ფოსფორ|კალიუმ|გოგირდ|ამონიუმ|ტორფ|მულჩ/i.test(d)) {
+            category = 'Fertilizers';
+        } else if (/fungicid|pesticid|herbicid|insecticid|copper|sulfur|spinosad|bacillus|შხამ|პესტიც|ფუნგიც|ჰერბიც|ინსექტიც|სპილენძ|შეწამვ/i.test(d)) {
+            category = 'Pesticides';
+        } else if (/crate|box|punnet|carton|bag|pallet|label|wrap|ყუთ|ტარა|კონტეინერ|შეფუთ|პალეტ|ტომარ/i.test(d)) {
+            category = 'Packaging';
+        } else if (/seed|seedling|sapling|plant|cutting|ნერგ|თესლ/i.test(d)) {
+            category = 'Seeds';
+        } else if (/diesel|petrol|fuel|gasoline|oil|lubricant|საწვავ|დიზელ|ბენზინ|ზეთ/i.test(d)) {
+            category = 'Fuel';
+        } else if (/drip|pipe|valve|pump|filter|sprayer|tractor|hose|მილი|წვეთოვ|ტუმბო|ფილტრ|აპარატ/i.test(d)) {
+            category = 'Equipment';
+        } else if (/shear|pruner|glove|nail|wire|hammer|knife|tool|მაკრატ|ხელთათმ|ლურსმან|მავთულ|ინსტრუმენტ/i.test(d)) {
+            category = 'Tools';
+        }
+    }
+
+    let unit = String(rawUnit || '').trim();
+    if (!unit) {
+        if (/\b(l|lt|ltr|liter|litre|ლიტრ|ლ)\b/i.test(d) || category === 'Fuel') unit = 'L';
+        else if (/\b(kg|კგ|კილო)\b/i.test(d) || category === 'Fertilizers') unit = 'kg';
+        else if (/\b(m|meter|metre|მეტრ)\b/i.test(d)) unit = 'm';
+        else if (category === 'Packaging' || category === 'Tools' || category === 'Equipment') unit = 'pcs';
+        else unit = 'pcs';
+    }
+
+    return { category, unit };
+}
+
 /**
  * Helper to parse plain-text / CSV / TSV invoice rows locally ONLY from the user's real file bytes.
  */
@@ -1814,12 +1914,15 @@ function tryParsePlainTextInvoiceLocally(base64Content: string, mimeType: string
                 const unitPrice = Number(cols[2].replace(',', '.'));
                 if (cols[0] && Number.isFinite(qty) && qty > 0 && Number.isFinite(unitPrice) && unitPrice >= 0) {
                     const vat = cols[3] && Number.isFinite(Number(cols[3])) ? Number(cols[3]) : 0;
+                    const { category, unit } = inferWarehouseCategoryAndUnit(cols[0], cols[5], cols[4]);
                     items.push({
                         description: cols[0],
                         quantity: qty,
                         unitPrice,
                         totalPrice: Number((qty * unitPrice).toFixed(2)),
-                        vat
+                        vat,
+                        unit,
+                        category
                     });
                 }
             }
@@ -1866,8 +1969,8 @@ export const analyzePurchaseDocument = async (
 ${translationInstruction}
 CRITICAL RULES:
 - NEVER invent, guess, or substitute sample items not actually present in this document.
-- Extract EVERY real line item with exact quantity, unit price, total price, and VAT % if shown.
-- Strictly output JSON with fields: supplierName, date (YYYY-MM-DD), totalAmount (number), lineItems ([{ description, quantity, unitPrice, totalPrice, vat }]).`
+- Extract EVERY real line item with exact quantity, unit (e.g. kg, L, pcs, box, m), warehouse category (one of: Fertilizers, Pesticides, Seeds, Packaging, Tools, Fuel, Equipment, Other), unitPrice, totalPrice, and VAT % if shown.
+- Strictly output JSON with fields: supplierName, date (YYYY-MM-DD), totalAmount (number), lineItems ([{ description, quantity, unit, category, unitPrice, totalPrice, vat }]).`
                         },
                         {
                             inlineData: {
@@ -1893,6 +1996,8 @@ CRITICAL RULES:
                                 properties: {
                                     description: { type: Type.STRING },
                                     quantity: { type: Type.NUMBER },
+                                    unit: { type: Type.STRING },
+                                    category: { type: Type.STRING },
                                     unitPrice: { type: Type.NUMBER },
                                     totalPrice: { type: Type.NUMBER },
                                     vat: { type: Type.NUMBER }
@@ -1912,8 +2017,8 @@ CRITICAL RULES:
         if (code === 402) {
             throw new Error(
                 isKa
-                    ? 'ინვოისის სკანირება ვერ შესრულდა: Google AI Studio-ს პროექტის კრედიტები ამოწურულია (Code 402). ცრუ ნივთები არ დაემატა — განაახლეთ API გასაღები AI კონსოლში ან შეიყვანეთ ნივთები ხელით.'
-                    : 'Invoice OCR paused: Google AI Studio project credits are depleted (Code 402). No fake items were added — switch/recharge your Gemini key in AI Console or enter items manually.'
+                    ? 'ინვოისის სკანირება ვერ შესრულდა: Google AI Studio-ს პროექტის კრედიტები ამოწურულია (Code 402). ცრუ ნივთები არ დაემატა — განაახლეთ ბილინგი ან API გასაღები Settings > Secrets-ში, ატვირთეთ CSV/TXT ინვოისი ან შეიყვანეთ პოზიციები ხელით.'
+                    : 'Invoice OCR paused: Google AI Studio project credits are depleted (Code 402). No fake items were added — recharge billing / update GEMINI_API_KEY in Settings > Secrets, upload a CSV/TXT invoice, or enter items manually.'
             );
         }
         throw new Error(
@@ -1953,13 +2058,21 @@ CRITICAL RULES:
     const rawItems = parsed.lineItems || parsed.items || parsed.products || parsed.rows || [];
     const lineItems = (Array.isArray(rawItems) ? rawItems : [])
         .filter((it: any) => Boolean(it && (it.description || it.itemName || it.name || it.title)))
-        .map((it: any) => ({
-            description: String(it.description || it.itemName || it.name || it.title).trim(),
-            quantity: Number(it.quantity ?? it.qty ?? it.count ?? 1) || 1,
-            unitPrice: Number(it.unitPrice ?? it.unitCost ?? it.price ?? 0) || 0,
-            totalPrice: Number(it.totalPrice ?? it.total ?? ((Number(it.quantity || 1)) * (Number(it.unitPrice || 0)))) || 0,
-            vat: Number(it.vat ?? it.tax ?? 0) || 0
-        }));
+        .map((it: any) => {
+            const desc = String(it.description || it.itemName || it.name || it.title).trim();
+            const inferred = inferWarehouseCategoryAndUnit(desc, it.category, it.unit || it.unitOfMeasure);
+            const qty = Number(it.quantity ?? it.qty ?? it.count ?? 1) || 1;
+            const unitPrice = Number(it.unitPrice ?? it.unitCost ?? it.price ?? 0) || 0;
+            return {
+                description: desc,
+                quantity: qty,
+                unit: inferred.unit,
+                category: inferred.category,
+                unitPrice,
+                totalPrice: Number(it.totalPrice ?? it.total ?? (qty * unitPrice)) || 0,
+                vat: Number(it.vat ?? it.tax ?? 0) || 0
+            };
+        });
 
     if (lineItems.length === 0) {
         throw new Error(
@@ -1969,12 +2082,23 @@ CRITICAL RULES:
         );
     }
 
-    return {
+    const result = {
         supplierName: parsed.supplierName || parsed.vendor || '',
         date: parsed.date || new Date().toISOString().split('T')[0],
         totalAmount: Number(parsed.totalAmount || parsed.total || lineItems.reduce((acc: number, c: any) => acc + (c.totalPrice || 0), 0)),
         lineItems
     };
+
+    // Teach Local AI from extracted supplier & unit pricing
+    recordLearnedAiKnowledge({
+        module: 'purchase_invoice',
+        topic: `Invoice ${result.supplierName || 'Supplier'} (${result.date}) — ${lineItems.map((i: any) => i.description).slice(0, 4).join(', ')}`,
+        answer: `Supplier: ${result.supplierName || 'N/A'}, Total: ${result.totalAmount.toFixed(2)}. Items: ${lineItems.map((i: any) => `${i.description} (${i.quantity} ${i.unit} @ ${i.unitPrice})`).join('; ')}`,
+        tags: ['invoice', 'purchase', 'stock', result.supplierName || '', ...lineItems.map((i: any) => i.category)],
+        source: 'invoice'
+    });
+
+    return result;
 };
 
 /**
@@ -1982,7 +2106,7 @@ CRITICAL RULES:
  */
 export const generateAgroCultureAnalysis = async (agroInput: any, uniqueCultures: string[], language: string): Promise<any> => {
     const response = await executeGeminiCall({
-        contents: `Provide agro-culture analysis for: ${JSON.stringify(agroInput)}. Nearby cultures: ${uniqueCultures.join(', ')}. Language: ${language}`,
+        contents: `Provide agro-culture suitability analysis for: ${JSON.stringify(agroInput)}. Nearby cultures: ${uniqueCultures.join(', ')}. Respond completely in language: ${language}.`,
         config: {
             responseMimeType: "application/json",
             responseSchema: {
@@ -1996,54 +2120,61 @@ export const generateAgroCultureAnalysis = async (agroInput: any, uniqueCultures
                                 crop: { type: Type.STRING },
                                 suitability: { type: Type.STRING },
                                 reason: { type: Type.STRING }
-                            }
+                            },
+                            required: ["crop", "suitability", "reason"]
                         }
                     },
                     agroCultureRecommendation: { type: Type.STRING },
                     climateAnalysis: { type: Type.STRING },
                     soilAnalysis: { type: Type.STRING }
-                }
+                },
+                required: ["suitabilityRanking", "agroCultureRecommendation", "climateAnalysis", "soilAnalysis"]
             }
         }
     });
     try {
-        return JSON.parse(response.text);
-    } catch {
+        const cleaned = String(response.text || '').replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        const parsed = JSON.parse(cleaned);
         return {
-            suitabilityRanking: [
-                { crop: "Blueberry (Duke / Legacy)", suitability: "High (94%)", reason: "Soil acidity and winter chilling hours align optimally." },
-                { crop: "Hazelnut", suitability: "Moderate (82%)", reason: "Good soil depth; requires careful spring freeze defense." }
-            ],
-            agroCultureRecommendation: "Blueberry cultivars Duke and Legacy are recommended for high export market yields.",
-            climateAnalysis: "Temperate maritime influence provides favorable winter chilling units with low severe freeze risk.",
-            soilAnalysis: "Acidic to neutral soil structure with high organic matter response."
+            suitabilityRanking: Array.isArray(parsed?.suitabilityRanking) ? parsed.suitabilityRanking : [],
+            agroCultureRecommendation: parsed?.agroCultureRecommendation || '',
+            climateAnalysis: parsed?.climateAnalysis || '',
+            soilAnalysis: parsed?.soilAnalysis || ''
         };
+    } catch {
+        throw new Error(
+            language === 'ka'
+                ? 'AI ანალიზის პასუხის დამუშავება ვერ მოხერხდა. შეამოწმეთ აქტიური AI API გასაღები.'
+                : 'Failed to parse live AI agro-culture analysis response. Check your active AI API key.'
+        );
     }
 };
 
 /**
- * Gets a daily briefing.
+ * Gets a daily agricultural briefing via live Cloud Gemini (zero fabricated weather or price statements).
  */
 export const getDailyBriefing = async (language: string): Promise<string> => {
     const isKa = language === 'ka' || language === 'ge';
-    try {
-        const response = await executeGeminiCall({
-            contents: `Provide a daily agricultural briefing in ${language}. Include weather trends and market prices.`
-        });
-        return response.text || (isKa ? 'დღევანდელი აგრო-ბრიფინგი: ამინდის პირობები სტაბილურია, საველე სამუშაოები მიმდინარეობს გეგმიურად.' : 'Daily Agro Briefing: Field conditions are favorable for operational activities.');
-    } catch (err) {
-        return isKa 
-            ? 'დღევანდელი აგრო-ბრიფინგი: ამინდის პირობები ოპტიმალურია საველე სამუშაოებისთვის. ბაზარზე მოთხოვნა მაღალია ხარისხიან პროდუქციაზე. რეკომენდებულია საირიგაციო წნევისა და საწყობის ნაშთების მონიტორინგი.'
-            : 'Daily Agro Briefing: Operational and weather conditions remain favorable for field management. Commodity demand is steady across regional distribution hubs. Monitoring of irrigation lines and warehouse inventory levels is recommended.';
+    const response = await executeGeminiCall({
+        contents: `Provide a concise, practical daily agricultural operations checklist and seasonal briefing in ${isKa ? 'Georgian (ქართულად)' : 'English'}. Do NOT fabricate real-time local weather readings or live commodity spot prices; focus on actionable field operations and what metrics to check today.`
+    });
+    const text = (response?.text || '').trim();
+    if (!text) {
+        throw new Error(
+            isKa
+                ? 'დღიური აგრო-ბრიფინგის მიღება ვერ მოხერხდა (AI სერვისმა ცარიელი პასუხი დააბრუნა).'
+                : 'Failed to generate daily briefing (empty AI response).'
+        );
     }
+    return text;
 };
 
 /**
- * Analyzes a marketplace item.
+ * Analyzes a marketplace item via live Cloud Gemini (zero fabricated pricing fallbacks).
  */
 export const analyzeMarketplaceItem = async (item: any, typeOrLanguage: string): Promise<any> => {
     const response = await executeGeminiCall({
-        contents: `Analyze this marketplace item (type: ${typeOrLanguage}): ${JSON.stringify(item)}`,
+        contents: `Analyze this marketplace item (context: ${typeOrLanguage}) based strictly on the provided fields without inventing lab certifications or guaranteed prices: ${JSON.stringify(item)}`,
         config: {
             responseMimeType: "application/json",
             responseSchema: {
@@ -2053,20 +2184,18 @@ export const analyzeMarketplaceItem = async (item: any, typeOrLanguage: string):
                     estimatedValue: { type: Type.STRING },
                     mainFeatures: { type: Type.ARRAY, items: { type: Type.STRING } },
                     characteristics: { type: Type.ARRAY, items: { type: Type.STRING } }
-                }
+                },
+                required: ["quality", "estimatedValue", "mainFeatures", "characteristics"]
             }
         }
     });
-    try {
-        return JSON.parse(response.text);
-    } catch {
-        return {
-            quality: "Standard Export Grade A",
-            estimatedValue: "$5.80 - $7.20 / kg",
-            mainFeatures: ["Calibrated packaging", "Cold-chain pre-cooled"],
-            characteristics: ["Firm texture", "Traceable harvest origin"]
-        };
+    if (response?.isAutonomousFallback) {
+        throw new Error('Active Cloud Gemini connection is required to analyze marketplace listings.');
     }
+    let text = (response?.text || '').trim();
+    if (text.includes('```json')) text = text.split('```json')[1].split('```')[0];
+    else if (text.includes('```')) text = text.split('```')[1].split('```')[0];
+    return JSON.parse(text.trim());
 };
 
 /**
@@ -2260,11 +2389,12 @@ Return a structured JSON object representing a harvest event.` }
 };
 
 /**
- * Analyzes harvest data for trends and productivity.
+ * Analyzes harvest data for trends and productivity (strictly based on real input data, zero fabricated varieties/efficiencies).
  */
 export const analyzeHarvestSeason = async (harvestData: any[], language: string): Promise<any> => {
+    const isKa = language === 'ka' || language === 'ge';
     const response = await executeGeminiCall({
-        contents: `Analyze the following harvest data in ${language} and provide productivity insights, peak days, variety performance, and recommendations for improvement: ${JSON.stringify(harvestData)}`,
+        contents: `Analyze ONLY the following real harvest records in ${isKa ? 'Georgian (ქართულად)' : 'English'} and provide productivity insights, peak days, variety performance, and recommendations. Never invent varieties or numbers absent from this dataset: ${JSON.stringify(harvestData)}`,
         config: {
             responseMimeType: "application/json",
             responseSchema: {
@@ -2281,34 +2411,30 @@ export const analyzeHarvestSeason = async (harvestData: any[], language: string)
                                 variety: { type: Type.STRING },
                                 performance: { type: Type.STRING },
                                 efficiency: { type: Type.NUMBER }
-                            }
+                            },
+                            required: ["variety", "performance", "efficiency"]
                         }
                     },
                     recommendations: { type: Type.ARRAY, items: { type: Type.STRING } },
                     seasonalNotes: { type: Type.STRING }
-                }
+                },
+                required: ["summary", "mostProductiveCrop", "peakDays", "varietyPerformance", "recommendations", "seasonalNotes"]
             }
         }
     });
 
-    try {
-        let text = response.text || "{}";
-        if (text.includes("```json")) {
-            text = text.split("```json")[1].split("```")[0];
-        } else if (text.includes("```")) {
-            text = text.split("```")[1].split("```")[0];
-        }
-        return JSON.parse(text.trim());
-    } catch (e) {
-        return {
-            summary: "Harvest velocity and yield metrics show balanced field performance.",
-            mostProductiveCrop: "Blueberry Duke",
-            peakDays: ["Peak Morning Window 07:00 - 11:30"],
-            varietyPerformance: [{ variety: "Duke", performance: "Optimal", efficiency: 94 }],
-            recommendations: ["Maintain 45-minute cold chain transit time to preserve berry firmness."],
-            seasonalNotes: "Stable yields across monitored sectors."
-        };
+    if (response?.isAutonomousFallback) {
+        throw new Error(
+            isKa
+                ? 'მოსავლის სეზონის AI ანალიზისთვის საჭიროა აქტიური Cloud Gemini კავშირი.'
+                : 'Active Cloud Gemini connection is required for harvest season analysis.'
+        );
     }
+
+    let text = (response?.text || '').trim();
+    if (text.includes('```json')) text = text.split('```json')[1].split('```')[0];
+    else if (text.includes('```')) text = text.split('```')[1].split('```')[0];
+    return JSON.parse(text.trim());
 };
 
 /**
@@ -2404,30 +2530,25 @@ Return a structured JSON object representing this audit.` },
         }
     });
 
-    try {
-        let text = response.text || "{}";
-        if (text.includes("```json")) {
-            text = text.split("```json")[1].split("```")[0];
-        } else if (text.includes("```")) {
-            text = text.split("```")[1].split("```")[0];
-        }
-        return JSON.parse(text.trim());
-    } catch (e) {
-        return {
-            summary: {
-                paperTotalWeight: existingEventData?.totalWeightKg || 0,
-                systemTotalWeight: existingEventData?.totalWeightKg || 0,
-                differenceWeight: 0,
-                paperTotalBoxes: existingEventData?.totalBoxes || 0,
-                systemTotalBoxes: existingEventData?.totalBoxes || 0,
-                differenceBoxes: 0,
-                discrepancySeverity: "LOW",
-                generalVerdict: "Audited entries match physical weigh log records."
-            },
-            discrepancies: [],
-            suggestions: []
-        };
+    if (response?.isAutonomousFallback) {
+        throw new Error(
+            language === 'ka' || language === 'ge'
+                ? 'ქაღალდის უწყისის აუდიტისთვის საჭიროა აქტიური Cloud Gemini Vision კავშირი. შეუსაბამობების შემოწმება ვერ ჩატარდა.'
+                : 'Live Cloud Gemini Vision is required to audit paper harvest sheets. Audit was not fabricated.'
+        );
     }
+
+    let text = (response?.text || '').trim();
+    if (text.includes('```json')) {
+        text = text.split('```json')[1].split('```')[0];
+    } else if (text.includes('```')) {
+        text = text.split('```')[1].split('```')[0];
+    }
+    const parsed = JSON.parse(text.trim());
+    if (!parsed?.summary) {
+        throw new Error('AI could not parse a valid harvest audit comparison from this document.');
+    }
+    return parsed;
 };
 
 export interface MicroclimateAnalysisRequest {
@@ -2528,45 +2649,19 @@ Provide structured JSON microclimate analysis.`;
         }
     });
 
-    try {
-        let text = response.text || "";
-        if (text.includes("```json")) {
-            text = text.split("```json")[1].split("```")[0];
-        } else if (text.includes("```")) {
-            text = text.split("```")[1].split("```")[0];
-        }
-        return JSON.parse(text.trim());
-    } catch {
-        return {
-            summary: "Temperate microclimate with favorable winter chill units and low summer heat stress.",
-            hardinessZoneEstimate: "Zone 8a - 8b",
-            chillingHoursEstimate: 780,
-            growingDegreeDaysEstimate: 1650,
-            frostFreezeAnalysis: {
-                riskLevel: "LOW",
-                averageLastSpringFrost: "March 18",
-                averageFirstFallFrost: "November 22",
-                freezingAdvisory: "Spring frost risk is moderate during bud-break; overhead sprinkler or frost wind machine readiness advised.",
-                frostProtectionRecommendations: ["Maintain overhead micro-sprinklers for evaporative freezing protection"]
-            },
-            recommendedVarieties: [
-                {
-                    crop: "Blueberry",
-                    variety: "Duke",
-                    suitabilityScore: 95,
-                    rationale: "High winter chilling hours requirement (800h) matches local winter curve; early harvest avoids July heat.",
-                    chillingRequirement: "800 - 1000 hours"
-                },
-                {
-                    crop: "Blueberry",
-                    variety: "Legacy",
-                    suitabilityScore: 91,
-                    rationale: "Adaptable southern/northern cross with exceptional flavor and firm skin.",
-                    chillingRequirement: "500 - 600 hours"
-                }
-            ],
-            irrigationAndWaterAdvice: "Schedule drip pulses of 45 minutes twice daily during vegetative expansion. Maintain tensiometer readings at 15-25 kPa.",
-            soilAndFertigationAdvice: "Apply chelated iron (Fe-EDDHA) in fertigation alongside ammonium sulfate (NH4)2SO4 to preserve acidic rhizosphere pH."
-        };
+    if (response?.isAutonomousFallback) {
+        throw new Error('Active Cloud Gemini connection is required for microclimate and crop suitability analysis. No simulated climate data was returned.');
     }
+
+    let text = (response?.text || '').trim();
+    if (text.includes('```json')) {
+        text = text.split('```json')[1].split('```')[0];
+    } else if (text.includes('```')) {
+        text = text.split('```')[1].split('```')[0];
+    }
+    const parsed = JSON.parse(text.trim());
+    if (!parsed?.summary || !parsed?.frostFreezeAnalysis) {
+        throw new Error('AI returned an incomplete microclimate analysis response. Please retry.');
+    }
+    return parsed;
 };

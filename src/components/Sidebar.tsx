@@ -15,6 +15,8 @@ import { useAppTheme } from '../contexts/ThemeContext';
 import ContextualStatusEngine from './ContextualStatusEngine';
 import { APP_VERSION_CODE, APP_VERSION_NAME, APP_CLASSIC_VERSION_NAME, UiVersionMode, getUiVersionMode, setUiVersionMode } from '../utils/version';
 import { isUserOwnerOrRoot } from '../data/rootManualSopData';
+import { loadFeedbackTickets } from '../services/aiGovernanceService';
+import { canAccessFeedbackAgentHub } from '../utils/feedbackAccess';
 
 
 interface SidebarProps {
@@ -36,7 +38,8 @@ const NavItem: React.FC<{
   locked?: boolean; 
   currentUser: User | null;
   isDark?: boolean;
-}> = ({ icon, label, active, onClick, locked, currentUser, isDark }) => (
+  badgeCount?: number;
+}> = ({ icon, label, active, onClick, locked, currentUser, isDark, badgeCount }) => (
   <button
     onClick={locked ? undefined : onClick}
     data-active={active ? "true" : "false"}
@@ -60,8 +63,16 @@ const NavItem: React.FC<{
         : isDark ? 'text-slate-500 group-hover:text-emerald-400' : 'text-gray-400 group-hover:text-indigo-600'
     }`}>{icon}</div>
     <span className="text-xs font-bold tracking-tight flex-grow truncate">{label}</span>
-    {active && (
-      <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-sm flex-shrink-0" />
+    {typeof badgeCount === 'number' && badgeCount > 0 && (
+      <span
+        className="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-mono font-bold tabular-nums leading-none flex-shrink-0"
+        title="Open Feedback AI Agent tickets"
+      >
+        {badgeCount}
+      </span>
+    )}
+    {active && !(typeof badgeCount === 'number' && badgeCount > 0) && (
+      <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-sm flex-shrink-0" />
     )}
     {currentUser?.roles?.includes('ROOT_SUPER_ADMIN') && !active && (
       <PencilIcon size={12} className="text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
@@ -86,6 +97,36 @@ const Sidebar: React.FC<SidebarProps> = ({
   const [copiedType, setCopiedType] = useState<'phone' | 'email' | null>(null);
   const isRoot = currentUser?.roles?.includes('ROOT_SUPER_ADMIN');
   const [uiVersionMode, setUiVersionModeState] = useState<UiVersionMode>(getUiVersionMode());
+  const [openFeedbackTicketsCount, setOpenFeedbackTicketsCount] = useState(0);
+
+  const canSeeFeedbackCount = React.useMemo(
+    () => canAccessFeedbackAgentHub({ currentUser, isRoot, memberships }),
+    [currentUser, isRoot, memberships]
+  );
+
+  React.useEffect(() => {
+    if (!canSeeFeedbackCount) {
+      setOpenFeedbackTicketsCount(0);
+      return;
+    }
+    let cancelled = false;
+    const refreshTicketsCount = async () => {
+      try {
+        const list = await loadFeedbackTickets();
+        if (!cancelled) {
+          setOpenFeedbackTicketsCount(list.filter((t) => t.status === 'open').length);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    refreshTicketsCount();
+    window.addEventListener('agrimap_feedback_tickets_updated', refreshTicketsCount);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('agrimap_feedback_tickets_updated', refreshTicketsCount);
+    };
+  }, [canSeeFeedbackCount]);
 
   React.useEffect(() => {
     const handleVersionChange = (e: any) => {
@@ -177,6 +218,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => onSetAppMode(item.mode)}
                 currentUser={currentUser}
                 isDark={isDark}
+                badgeCount={item.mode === 'tools' ? openFeedbackTicketsCount : undefined}
               />
             );
           })}

@@ -96,18 +96,35 @@ export default defineConfig(() => {
         })
       ],
       optimizeDeps: {
+        noDiscovery: true,
         include: [
           'react',
           'react-dom',
+          'react-dom/client',
+          'react/jsx-runtime',
+          'react/jsx-dev-runtime',
           'leaflet',
+          'leaflet-editable',
           'react-leaflet',
           '@turf/turf',
           'firebase/app',
           'firebase/auth',
           'firebase/firestore',
           'lucide-react',
-          '@google/genai',
-          'd3'
+          'd3',
+          'clsx',
+          'tailwind-merge',
+          'framer-motion',
+          'motion/react',
+          'sonner',
+          'qrcode',
+          'jsqr',
+          'exifr',
+          'pako',
+          'jspdf',
+          'pptxgenjs',
+          'react-markdown',
+          'three'
         ]
       },
       build: {
@@ -142,6 +159,7 @@ export default defineConfig(() => {
         global: 'globalThis',
       },
       resolve: {
+        dedupe: ['react', 'react-dom'],
         alias: {
           '@': path.resolve(__dirname, './src'),
         }

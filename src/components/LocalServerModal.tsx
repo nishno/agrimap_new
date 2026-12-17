@@ -13,10 +13,12 @@ import {
     ChevronUpIcon, 
     DocumentTextIcon 
 } from './Icons';
-import { LocalServerConfig } from '../types';
+import { LocalServerConfig, User, Organization } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 import NetworkDiscoveryTool from './NetworkDiscoveryTool';
+import PrivateAiOfferModal from './PrivateAiOfferModal';
+import type { AiExecutionEngine, OllamaModelOption } from '../types/aiGovernance';
 
 interface LocalServerModalProps {
     isOpen: boolean;
@@ -24,6 +26,9 @@ interface LocalServerModalProps {
     config: LocalServerConfig;
     onSave: (config: LocalServerConfig) => void;
     onPushToCloud?: () => Promise<void>;
+    currentUser?: User | null;
+    activeOrganization?: Organization | null;
+    isKa?: boolean;
 }
 
 const TEMPLATE_CODE = `/**
@@ -270,7 +275,16 @@ const startServer = () => {
 
 startServer();`;
 
-const LocalServerModal: React.FC<LocalServerModalProps> = ({ isOpen, onClose, config, onSave, onPushToCloud }) => {
+const LocalServerModal: React.FC<LocalServerModalProps> = ({
+    isOpen,
+    onClose,
+    config,
+    onSave,
+    onPushToCloud,
+    currentUser = null,
+    activeOrganization = null,
+    isKa = true
+}) => {
     const [localIp, setLocalIp] = useState(config.serverIp || '127.0.0.1');
     const [serverPort, setServerPort] = useState(config.serverPort || 3000);
     const [isLocalMode, setIsLocalMode] = useState(config.isLocalMode);
@@ -278,7 +292,14 @@ const LocalServerModal: React.FC<LocalServerModalProps> = ({ isOpen, onClose, co
     const [authPort, setAuthPort] = useState(config.authPort || 9099);
     const [autoDiscovery, setAutoDiscovery] = useState(config.autoDiscovery);
     const [dataFolder, setDataFolder] = useState(config.dataFolder || '');
-    
+
+    // Decoupled AI Engine state (independent from CLOUD vs LAN transport)
+    const [aiEngine, setAiEngine] = useState<AiExecutionEngine>(config.aiEngine || 'CLOUD_API');
+    const [ollamaEndpoint, setOllamaEndpoint] = useState(config.ollamaEndpoint || 'http://192.168.1.100:11434');
+    const [ollamaModel, setOllamaModel] = useState<OllamaModelOption>(config.ollamaModel || 'qwen2.5:14b');
+    const [privateAiUnlocked, setPrivateAiUnlocked] = useState<boolean>(Boolean(config.privateAiEnterpriseUnlocked));
+    const [isPrivateAiOfferOpen, setIsPrivateAiOfferOpen] = useState(false);
+
     const [saveStatus, setSaveStatus] = useState<string | null>(null);
     const [isPinging, setIsPinging] = useState(false);
     const [pingStatus, setPingStatus] = useState<'idle' | 'success' | 'error'>('idle');
@@ -295,6 +316,10 @@ const LocalServerModal: React.FC<LocalServerModalProps> = ({ isOpen, onClose, co
             setFirestorePort(config.firestorePort || 8080);
             setAuthPort(config.authPort || 9099);
             setDataFolder(config.dataFolder || '');
+            setAiEngine(config.aiEngine || 'CLOUD_API');
+            setOllamaEndpoint(config.ollamaEndpoint || 'http://192.168.1.100:11434');
+            setOllamaModel(config.ollamaModel || 'qwen2.5:14b');
+            setPrivateAiUnlocked(Boolean(config.privateAiEnterpriseUnlocked));
             setPingStatus('idle');
         }
     }, [isOpen, config]);
@@ -474,7 +499,12 @@ const LocalServerModal: React.FC<LocalServerModalProps> = ({ isOpen, onClose, co
             firestorePort,
             authPort,
             autoDiscovery,
-            dataFolder
+            dataFolder,
+            networkMode: isLocalMode ? 'LAN' : 'CLOUD',
+            aiEngine,
+            ollamaEndpoint,
+            ollamaModel,
+            privateAiEnterpriseUnlocked: privateAiUnlocked
         });
         setSaveStatus('Config Updated');
         setTimeout(() => {
@@ -513,24 +543,118 @@ const LocalServerModal: React.FC<LocalServerModalProps> = ({ isOpen, onClose, co
                 {/* Main Scroll Content */}
                 <div className="p-8 space-y-8 overflow-y-auto flex-1 max-h-[60vh] pr-4">
                     <div className="space-y-4">
-                        {/* Activate Mode Checkbox */}
-                        <label className="flex items-center justify-between p-6 bg-slate-50 rounded-3xl border-2 border-slate-100 cursor-pointer hover:border-indigo-200 transition-all">
-                            <div className="flex items-center gap-4">
-                                <div className={`p-3 rounded-2xl ${isLocalMode ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-200 text-slate-400'}`}>
-                                    <LaptopIcon size={24} />
-                                </div>
-                                <div>
-                                    <p className="text-sm font-black text-slate-800 uppercase tracking-tight">Activate Local Mode</p>
-                                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">Redirect all traffic to LAN server</p>
+                        {/* Decoupled 2-Axis Switcher: Network Mode (CLOUD vs LAN) & AI Engine (Cloud API vs Local Ollama) */}
+                        <div className="p-5 bg-slate-50 rounded-3xl border border-slate-200 space-y-4">
+                            <div>
+                                <p className="text-xs font-bold text-slate-900">
+                                    {isKa ? '1. ქსელური რეჟიმი (მონაცემთა სინქრონიზაცია)' : '1. Network Mode (Data Transport)'}
+                                </p>
+                                <p className="text-[11px] text-slate-500 mt-0.5">
+                                    {isKa
+                                        ? 'სრულად გამიჯნულია AI ძრავისგან — აირჩიეთ CLOUD ან LAN დამოუკიდებლად.'
+                                        : 'Completely independent from your AI engine — choose CLOUD or LAN freely.'}
+                                </p>
+                                <div className="grid grid-cols-2 gap-2 mt-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsLocalMode(false)}
+                                        className={`py-2.5 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                                            !isLocalMode
+                                                ? 'bg-slate-900 text-white border-slate-900'
+                                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        CLOUD (Firebase + Web)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsLocalMode(true)}
+                                        className={`py-2.5 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                                            isLocalMode
+                                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        LAN (ოფისის სერვერი)
+                                    </button>
                                 </div>
                             </div>
-                            <input 
-                                type="checkbox" 
-                                checked={isLocalMode} 
-                                onChange={e => setIsLocalMode(e.target.checked)}
-                                className="w-6 h-6 rounded-lg text-indigo-600 border-2 border-slate-200 focus:ring-indigo-500"
-                            />
-                        </label>
+
+                            <div className="pt-3 border-t border-slate-200">
+                                <p className="text-xs font-bold text-slate-900">
+                                    {isKa ? '2. AI ძრავის არჩევანი (დამოუკიდებელი ქსელისგან)' : '2. AI Execution Engine (Decoupled from Network)'}
+                                </p>
+                                <p className="text-[11px] text-slate-500 mt-0.5">
+                                    {isKa
+                                        ? 'შესაძლებელია LAN + Cloud API ან Cloud + ოფისის ლოკალური Ollama.'
+                                        : 'Run LAN + Cloud API, or Cloud + Local Office Ollama (Gemma 2 / Qwen 2.5 / Llama 3.2 Vision).'}
+                                </p>
+                                <div className="grid grid-cols-2 gap-2 mt-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setAiEngine('CLOUD_API')}
+                                        className={`py-2.5 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                                            aiEngine === 'CLOUD_API'
+                                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        Cloud API (Multi-Provider)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (privateAiUnlocked) {
+                                                setAiEngine('LOCAL_OLLAMA');
+                                            } else {
+                                                setIsPrivateAiOfferOpen(true);
+                                            }
+                                        }}
+                                        className={`py-2.5 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                                            aiEngine === 'LOCAL_OLLAMA'
+                                                ? 'bg-amber-600 text-white border-amber-600'
+                                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        Local Ollama (Private AI)
+                                    </button>
+                                </div>
+
+                                {aiEngine === 'LOCAL_OLLAMA' && privateAiUnlocked && (
+                                    <div className="mt-3 p-3.5 rounded-xl bg-white border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Ollama Server URL</label>
+                                            <input
+                                                type="text"
+                                                value={ollamaEndpoint}
+                                                onChange={(e) => setOllamaEndpoint(e.target.value)}
+                                                placeholder="http://192.168.1.100:11434"
+                                                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-800"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Ollama Model</label>
+                                            <select
+                                                value={ollamaModel}
+                                                onChange={(e) => setOllamaModel(e.target.value as OllamaModelOption)}
+                                                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800"
+                                            >
+                                                <option value="qwen2.5:14b">Qwen 2.5 (14B)</option>
+                                                <option value="gemma2:9b">Gemma 2 (9B)</option>
+                                                <option value="llama3.2-vision:11b">Llama 3.2 Vision (11B)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                )}
+
+                                <p className="text-[11px] font-mono text-slate-500 mt-2.5">
+                                    {isKa ? 'აქტიური კომბინაცია:' : 'Active Topology:'}{' '}
+                                    <strong className="text-slate-800">
+                                        {isLocalMode ? 'LAN' : 'CLOUD'} + {aiEngine === 'LOCAL_OLLAMA' ? `Local Ollama (${ollamaModel})` : 'Cloud Multi-Provider API'}
+                                    </strong>
+                                </p>
+                            </div>
+                        </div>
 
                         {/* Local Network Discovery & Health Test Tool */}
                         <NetworkDiscoveryTool 
@@ -774,6 +898,21 @@ const LocalServerModal: React.FC<LocalServerModalProps> = ({ isOpen, onClose, co
                     </button>
                 </div>
             </motion.div>
+            <PrivateAiOfferModal
+                isOpen={isPrivateAiOfferOpen}
+                onClose={() => setIsPrivateAiOfferOpen(false)}
+                currentUser={currentUser}
+                activeOrganization={activeOrganization}
+                networkMode={isLocalMode ? 'LAN' : 'CLOUD'}
+                isKa={isKa}
+                onRootDirectUnlock={(endpoint, model) => {
+                    setPrivateAiUnlocked(true);
+                    setOllamaEndpoint(endpoint);
+                    setOllamaModel(model);
+                    setAiEngine('LOCAL_OLLAMA');
+                    toast.success(isKa ? 'ლოკალური Ollama ძრავი გააქტიურდა (Root Override)' : 'Local Ollama engine unlocked (Root Override)');
+                }}
+            />
         </div>
     );
 };

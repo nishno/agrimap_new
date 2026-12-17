@@ -122,12 +122,13 @@ const PurchasesList: React.FC<StockViewProps> = (props) => {
             newOrderItems.forEach(item => {
                 if (!item.addToStock) return;
 
-                // Find existing item by ID or Name
+                // Find existing item by real ID or Name (never treat 'new-item' as a real ID)
                 let existingItemIndex = -1;
                 let itemIdToTx = '';
-                if (item.inventoryItemId) {
+                if (item.inventoryItemId && item.inventoryItemId !== 'new-item') {
                     existingItemIndex = updatedItems.findIndex(i => i.id === item.inventoryItemId);
-                } else if (item.itemName) {
+                }
+                if (existingItemIndex === -1 && item.itemName) {
                     existingItemIndex = updatedItems.findIndex(i => i.name.toLowerCase() === item.itemName?.toLowerCase());
                 }
 
@@ -138,18 +139,20 @@ const PurchasesList: React.FC<StockViewProps> = (props) => {
                     updatedItems[existingItemIndex] = {
                         ...existingItem,
                         currentStock: (existingItem.currentStock || 0) + item.quantity,
-                        unitCost: item.unitCost // Update with latest cost
+                        unitCost: item.unitCost > 0 ? item.unitCost : existingItem.unitCost
                     };
                 } else if (item.itemName) {
-                    // Create new inventory item
+                    // Create new inventory item with real extracted category & unit
                     itemIdToTx = `item-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
                     const newItem: InventoryItem = {
                         id: itemIdToTx,
                         name: item.itemName,
-                        category: 'Seeds', 
-                        unitOfMeasure: 'kg',
+                        sku: item.barcode,
+                        description: item.description,
+                        category: ((item as any).category as any) || 'Other',
+                        unitOfMeasure: (item as any).unit || 'pcs',
                         currentStock: item.quantity,
-                        minStockThreshold: 10,
+                        minStockThreshold: 5,
                         unitCost: item.unitCost,
                         location: 'Central Warehouse'
                     };

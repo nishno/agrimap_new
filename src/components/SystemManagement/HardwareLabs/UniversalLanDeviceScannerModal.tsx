@@ -148,64 +148,47 @@ export const UniversalLanDeviceScannerModal: React.FC<UniversalLanDeviceScannerM
     // Multi-Select and Device Management State
     const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
 
-    // Purge fake 192.168.1.x devices and return clean user devices
+    // REAL DEVICES ONLY — purge legacy fabricated 192.168.1.x and hardcoded fake NVR presets
     const getInitialDevices = (): DiscoveredLanDevice[] => {
         const saved = safeStorage.getItem('agrimap_lan_all_discovered_devices');
         if (saved) {
             try {
                 const parsed = JSON.parse(saved);
                 if (Array.isArray(parsed)) {
-                    // Purge non-existent 192.168.1.x mock items
-                    const cleansed = parsed.filter((d: DiscoveredLanDevice) => d && d.ip && !d.ip.startsWith('192.168.1.'));
-                    if (cleansed.length > 0) return cleansed;
+                    const cleansed = parsed.filter((d: DiscoveredLanDevice) => {
+                        if (!d || !d.ip) return false;
+                        if (d.ip.startsWith('192.168.1.') && ['Main Gate & Weighing Scale', 'North Blueberry Field Block A'].some(n => JSON.stringify(d).includes(n))) {
+                            return false;
+                        }
+                        if (d.id === 'dev-hik-nvr-244' && JSON.stringify(d).includes('Htmc2009')) {
+                            return false;
+                        }
+                        return true;
+                    });
+                    if (cleansed.length !== parsed.length) {
+                        safeStorage.setItem('agrimap_lan_all_discovered_devices', JSON.stringify(cleansed));
+                    }
+                    return cleansed;
                 }
-            } catch (e) {}
-        }
-
-        // Default to user's real Hikvision 4K NVR at 192.168.10.244
-        return [
-            {
-                id: 'dev-hik-nvr-244',
-                alias: 'Field Station Hikvision 4K NVR',
-                category: 'NVR',
-                brand: 'Hikvision',
-                model: 'DS-7716NI-I4 / 16P (16-Channel 4K AcuSense)',
-                ip: '192.168.10.244',
-                httpPort: 80,
-                rtspPort: 554,
-                telemetryPort: 8000,
-                mac: 'BC:54:51:A4:10:24',
-                subnetMask: '255.255.255.0',
-                gateway: '192.168.10.1',
-                protocol: 'HIKVISION_ISAPI_SADP / RTSP_OVER_WEBRTC',
-                firmwareVersion: 'V4.74.015 build 240520',
-                pingMs: 3,
-                activationStatus: 'ACTIVATED',
-                lastSeen: 'Live Now',
-                isVerified: true,
-                channelsCount: 16,
-                channels: Array.from({ length: 16 }, (_, idx) => {
-                    const ch = idx + 1;
-                    const chPrefix = `${ch}01`;
-                    return {
-                        channel: ch,
-                        name: ch === 1 ? 'Main Gate & Weighing Scale' :
-                              ch === 2 ? 'North Blueberry Field Block A' :
-                              ch === 3 ? 'Cold Storage & Logistics Shed' :
-                              ch === 4 ? 'Central Irrigation Station (25x PTZ)' :
-                              `Field Camera Channel ${ch}`,
-                        model: ch === 4 ? 'Hikvision 25x Laser Speed Dome' : 'Hikvision 4K AcuSense ColorVu',
-                        ip: '192.168.10.244',
-                        rtspUrl: `rtsp://admin:Htmc2009@192.168.10.244:554/Streaming/Channels/${chPrefix}`,
-                        resolution: '3840x2160 (4K 25fps)',
-                        status: 'ONLINE',
-                        isNightVision: true,
-                        isPtz: ch === 4
-                    };
-                })
+            } catch {
+                // ignore
             }
-        ];
+        }
+        return [];
     };
+
+    const isCloudHttpsHost =
+        typeof window !== 'undefined' &&
+        window.location.protocol === 'https:' &&
+        !['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+    const [lanBlockReason, setLanBlockReason] = useState<string | null>(
+        isCloudHttpsHost
+            ? (isKa
+                ? 'ეს აპლიკაცია მუშაობს Cloud HTTPS სერვერზე — ბრაუზერის უსაფრთხოება (Mixed Content / Private Network Access) ბლოკავს პირდაპირ ლოკალურ LAN სკანირებას (http://192.168.x.x). რეალური კამერების, NVR-ის ან Modbus/IoT სენსორების საპოვნელად საჭიროა ლოკალურ ქსელში გაშვებული Bridge აგენტი (go2rtc / Local Node Bridge) ან VPN/Public HTTPS მისამართი.'
+                : 'This app is hosted on Cloud HTTPS — browser security (Mixed Content & Private Network Access) blocks direct private LAN scanning (http://192.168.x.x). To discover real local cameras, NVRs, or Modbus/IoT sensors, run a local LAN Bridge (go2rtc / local agent on a farm PC/Raspberry Pi) or connect via VPN/HTTPS.')
+            : null
+    );
 
     const [devices, setDevices] = useState<DiscoveredLanDevice[]>(getInitialDevices);
 
@@ -389,12 +372,22 @@ export const UniversalLanDeviceScannerModal: React.FC<UniversalLanDeviceScannerM
         );
     };
 
-    // Real Probing Routine for Network Scan Across User Subnet
+    // Honest Probing Routine — NEVER fabricates ONLINE devices when browser blocks private LAN access
     const handleStartLanScan = async () => {
         if (isScanning) {
             stopScanRef.current = true;
             setIsScanning(false);
-            setScanPhaseText('Scan stopped by user');
+            setScanPhaseText(isKa ? 'სკანირება შეჩერდა' : 'Scan stopped by user');
+            return;
+        }
+
+        if (isCloudHttpsHost) {
+            const honestMsg = isKa
+                ? 'პირდაპირი LAN სკანირება დაბლოკილია: ბრაუზერი Cloud HTTPS გვერდიდან (Mixed Content / Private Network Access) არ უშვებს http://192.168.x.x მოთხოვნებს და Cloud სერვერი ვერ ხედავს თქვენს ლოკალურ როუტერს. რეალური კამერების დასაკავშირებლად გაუშვით ლოკალური Bridge (go2rtc) ფერმის კომპიუტერზე/Raspberry Pi-ზე ან დაამატეთ კამერა ხელით VPN/Public HTTPS მისამართით.'
+                : 'Direct LAN scan blocked by browser security: a Cloud HTTPS web app cannot probe private http://192.168.x.x devices (Mixed Content / Private Network Access), and the remote cloud server cannot reach your local router. To connect real cameras/NVRs, run a local LAN Bridge (go2rtc) on a farm PC/Raspberry Pi or add a VPN/Public HTTPS endpoint manually.';
+            setLanBlockReason(honestMsg);
+            setScanPhaseText(isKa ? 'დაბლოკილია Cloud HTTPS უსაფრთხოებით — ყალბი მოწყობილობები არ ემატება.' : 'Blocked by Cloud HTTPS security — no fake devices added.');
+            toast.error(honestMsg, { duration: 8000 });
             return;
         }
 
@@ -414,9 +407,9 @@ export const UniversalLanDeviceScannerModal: React.FC<UniversalLanDeviceScannerM
         }
 
         const portsToScan = selectedPorts.length > 0 ? selectedPorts : [80, 2006, 8000];
-        setScanPhaseText(`Broadcasting probes across ${base}.1 - ${base}.254 on ports [${portsToScan.join(', ')}]...`);
+        setScanPhaseText(`Probing real hosts across ${base}.1 - ${base}.254 on ports [${portsToScan.join(', ')}]...`);
 
-        // Real fetch probe with timeout
+        // Honest fetch probe: ONLY marks online when fetch genuinely resolves (never on fast error/block)
         const probeHost = async (ip: string, port: number): Promise<{ online: boolean; latency: number }> => {
             const start = performance.now();
             const controller = new AbortController();
@@ -431,16 +424,9 @@ export const UniversalLanDeviceScannerModal: React.FC<UniversalLanDeviceScannerM
                 clearTimeout(timer);
                 const latency = Math.max(1, Math.round(performance.now() - start));
                 return { online: true, latency };
-            } catch (err: any) {
+            } catch {
                 clearTimeout(timer);
                 const latency = Math.max(1, Math.round(performance.now() - start));
-                if (err.name === 'AbortError') {
-                    return { online: false, latency };
-                }
-                // Rapid rejection (<480ms) in Chrome indicates an active host responded or refused connection
-                if (latency < 480) {
-                    return { online: true, latency };
-                }
                 return { online: false, latency };
             }
         };
@@ -925,6 +911,19 @@ export const UniversalLanDeviceScannerModal: React.FC<UniversalLanDeviceScannerM
                         </button>
                     </div>
                 </div>
+
+                {/* Honest Cloud HTTPS / Private LAN Constraint Notice */}
+                {lanBlockReason && (
+                    <div className="mx-4 mt-3 p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 flex items-start gap-3">
+                        <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                        <div className="text-xs leading-relaxed">
+                            <div className="font-bold text-amber-900">
+                                {isKa ? 'რეალური ქსელის შეზღუდვა (Cloud HTTPS → ლოკალური LAN)' : 'Real Network Constraint (Cloud HTTPS → Private LAN)'}
+                            </div>
+                            <p className="mt-0.5 text-amber-900/90">{lanBlockReason}</p>
+                        </div>
+                    </div>
+                )}
 
                 {/* Subnet Configuration & Live Scanner Trigger Bar */}
                 <div className="p-4 bg-[#EEF3EA]/60 border-b border-[#D8E3D4] space-y-3">

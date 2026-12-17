@@ -46,108 +46,48 @@ export const SoilSensorsLab: React.FC<SoilSensorsLabProps> = ({
 }) => {
     const [activeTab, setActiveTab] = useState<'soil_probes' | 'water_valves' | 'calibration' | 'rules'>('soil_probes');
 
-    // Soil Stations
+    // Soil Stations (REAL ONLY — no fabricated ONLINE probes)
     const [stations, setStations] = useState<SoilStation[]>(() => {
         const saved = safeStorage.getItem('agrimap_soil_stations');
         if (saved) {
-            try { return JSON.parse(saved); } catch (e) {}
-        }
-        return [
-            {
-                id: 'soil-01',
-                name: 'Block A Blueberry Root Zone Probe #1',
-                locationName: 'North Plantation Row 8',
-                protocol: 'RS485_MODBUS_RTU',
-                slaveId: 1,
-                depthCm: 15,
-                soilPh: 5.1,
-                soilEcDsm: 1.42,
-                moisturePct: 34.2,
-                soilTempC: 16.8,
-                nitrogenMgKg: 42,
-                phosphorusMgKg: 28,
-                potassiumMgKg: 110,
-                status: 'ONLINE',
-                lastReadingTime: 'Just now'
-            },
-            {
-                id: 'soil-02',
-                name: 'Block A Sub-Root Soil Bank #2',
-                locationName: 'North Plantation Row 8',
-                protocol: 'RS485_MODBUS_RTU',
-                slaveId: 2,
-                depthCm: 35,
-                soilPh: 5.3,
-                soilEcDsm: 1.15,
-                moisturePct: 38.5,
-                soilTempC: 15.4,
-                nitrogenMgKg: 35,
-                phosphorusMgKg: 22,
-                potassiumMgKg: 95,
-                status: 'ONLINE',
-                lastReadingTime: 'Just now'
-            },
-            {
-                id: 'soil-03',
-                name: 'Block B Orchard Soil Probe #3',
-                locationName: 'Hazelnut & Fruit Block',
-                protocol: 'LORAWAN',
-                slaveId: 3,
-                depthCm: 20,
-                soilPh: 6.2,
-                soilEcDsm: 1.05,
-                moisturePct: 27.8,
-                soilTempC: 17.1,
-                nitrogenMgKg: 55,
-                phosphorusMgKg: 34,
-                potassiumMgKg: 140,
-                status: 'ONLINE',
-                lastReadingTime: '3m ago'
+            try {
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed)) {
+                    const realOnly = parsed.filter(
+                        (s: SoilStation) => !['soil-01', 'soil-02', 'soil-03'].includes(s?.id)
+                    );
+                    if (realOnly.length !== parsed.length) {
+                        safeStorage.setItem('agrimap_soil_stations', JSON.stringify(realOnly));
+                    }
+                    return realOnly;
+                }
+            } catch {
+                // ignore
             }
-        ];
+        }
+        return [];
     });
 
-    // Irrigation & Water Valves
+    // Irrigation & Water Valves (REAL ONLY — no fabricated default valves)
     const [valves, setValves] = useState<IrrigationValve[]>(() => {
         const saved = safeStorage.getItem('agrimap_irrigation_valves');
         if (saved) {
-            try { return JSON.parse(saved); } catch (e) {}
-        }
-        return [
-            {
-                id: 'valve-01',
-                name: 'Solenoid Valve 1: Block A Drip Line',
-                blockName: 'Blueberry Block A',
-                valveState: 'CLOSED',
-                flowRateLmin: 44.0,
-                linePressureBar: 3.2,
-                autoTriggerEnabled: true,
-                moistureCutoffPct: 26,
-                durationMinutes: 45
-            },
-            {
-                id: 'valve-02',
-                name: 'Solenoid Valve 2: Block B Micro-Sprinklers',
-                blockName: 'Hazelnut Block B',
-                valveState: 'CLOSED',
-                flowRateLmin: 82.0,
-                linePressureBar: 3.5,
-                autoTriggerEnabled: true,
-                moistureCutoffPct: 24,
-                durationMinutes: 60
-            },
-            {
-                id: 'valve-03',
-                name: 'Fertigation Venturi Injection Doser',
-                blockName: 'Pump Station Master Fertigation',
-                valveState: 'CLOSED',
-                flowRateLmin: 3.2,
-                linePressureBar: 4.1,
-                autoTriggerEnabled: false,
-                moistureCutoffPct: 20,
-                durationMinutes: 30
+            try {
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed)) {
+                    const realOnly = parsed.filter(
+                        (v: IrrigationValve) => !['valve-01', 'valve-02', 'valve-03'].includes(v?.id)
+                    );
+                    if (realOnly.length !== parsed.length) {
+                        safeStorage.setItem('agrimap_irrigation_valves', JSON.stringify(realOnly));
+                    }
+                    return realOnly;
+                }
+            } catch {
+                // ignore
             }
-        ];
+        }
+        return [];
     });
 
     const [mainPumpActive, setMainPumpActive] = useState(false);

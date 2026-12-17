@@ -254,15 +254,97 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
         });
     }, [comprehensiveLedger, ledgerFilterType, searchQuery]);
 
-    // Handle Order save
+    // Handle Order save (including automatic Warehouse Stock Intake when saved as 'Received')
     const handleSaveOrder = (order: PurchaseOrder) => {
-        const isExisting = purchaseOrders.some(o => o.id === order.id);
-        let updated: PurchaseOrder[];
-        if (isExisting) {
-            updated = purchaseOrders.map(o => o.id === order.id ? order : o);
-        } else {
-            updated = [order, ...purchaseOrders];
+        const previousOrder = purchaseOrders.find(o => o.id === order.id);
+        const wasAlreadyReceived = previousOrder?.status === 'Received';
+        const isNowReceived = order.status === 'Received';
+
+        if (isNowReceived && !wasAlreadyReceived && Array.isArray(order.items) && order.items.length > 0) {
+            let updatedItems = [...inventoryItems];
+            const newTxs: StockTransaction[] = [];
+            const now = new Date().toISOString();
+            const destinationName = isKa ? 'მთავარი საწყობი' : 'Main Warehouse';
+            let receivedLinesCount = 0;
+
+            order.items.forEach(orderItem => {
+                if (orderItem.addToStock === false) return;
+                const qty = Number(orderItem.quantity) || 0;
+                if (qty <= 0) return;
+
+                const validExplicitId = orderItem.inventoryItemId && orderItem.inventoryItemId !== 'new-item' ? orderItem.inventoryItemId : '';
+                const normalizedName = String(orderItem.itemName || '').trim().toLowerCase();
+
+                let destIndex = updatedItems.findIndex(i =>
+                    !i.subStockId && (
+                        (validExplicitId && i.id === validExplicitId) ||
+                        (normalizedName && (i.name || '').trim().toLowerCase() === normalizedName)
+                    )
+                );
+
+                // Fallback: match across all stock locations if explicit ID exists
+                if (destIndex === -1 && validExplicitId) {
+                    destIndex = updatedItems.findIndex(i => i.id === validExplicitId);
+                }
+
+                let itemId = '';
+                if (destIndex !== -1) {
+                    const current = updatedItems[destIndex];
+                    itemId = current.id;
+                    updatedItems[destIndex] = {
+                        ...current,
+                        currentStock: Number(((current.currentStock || 0) + qty).toFixed(3)),
+                        unitCost: Number(orderItem.unitCost) > 0 ? Number(orderItem.unitCost) : current.unitCost
+                    };
+                } else {
+                    itemId = `item-po-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+                    const newItem: InventoryItem = {
+                        id: itemId,
+                        name: orderItem.itemName || (isKa ? 'მიღებული მასალა' : 'Received Material'),
+                        sku: orderItem.barcode,
+                        description: orderItem.description,
+                        category: ((orderItem as any).category as any) || 'Other',
+                        unitOfMeasure: (orderItem as any).unit || 'pcs',
+                        currentStock: qty,
+                        minStockThreshold: 5,
+                        unitCost: Number(orderItem.unitCost) || 0,
+                        location: destinationName
+                    };
+                    updatedItems.push(newItem);
+                }
+
+                receivedLinesCount++;
+                newTxs.push({
+                    id: `tx-po-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    organizationId: (order as any).organizationId || '',
+                    date: now,
+                    itemId,
+                    type: 'ADDITION',
+                    quantity: qty,
+                    sourceModule: 'MANUAL',
+                    reason: isKa
+                        ? `შესყიდვის ინვოისით მიღება (${order.supplierName || order.id})`
+                        : `Received via Purchase Order (${order.supplierName || order.id})`
+                });
+            });
+
+            if (receivedLinesCount > 0) {
+                onSetInventoryItems(updatedItems);
+                if (newTxs.length > 0) {
+                    onSetStockTransactions([...newTxs, ...stockTransactions]);
+                }
+                toast.success(
+                    isKa
+                        ? `✅ ${receivedLinesCount} მასალა წარმატებით მიღებულია საწყობში!`
+                        : `✅ ${receivedLinesCount} material(s) received into Warehouse Stock!`
+                );
+            }
         }
+
+        const isExisting = Boolean(previousOrder);
+        const updated = isExisting
+            ? purchaseOrders.map(o => o.id === order.id ? order : o)
+            : [order, ...purchaseOrders];
         onSetPurchaseOrders(updated);
         setIsOrderModalOpen(false);
     };
@@ -291,17 +373,19 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
             const qty = Number(orderItem.quantity) || 0;
             if (qty <= 0) return;
 
+            const validExplicitId = orderItem.inventoryItemId && orderItem.inventoryItemId !== 'new-item' ? orderItem.inventoryItemId : '';
+
             // Find matching item in that destination
             let destIndex = -1;
             if (receiveDestStockId === 'main') {
                 destIndex = updatedItems.findIndex(i => 
                     !i.subStockId && 
-                    (i.id === orderItem.inventoryItemId || (orderItem.itemName && i.name.toLowerCase() === orderItem.itemName.toLowerCase()))
+                    ((validExplicitId && i.id === validExplicitId) || (orderItem.itemName && i.name.toLowerCase() === orderItem.itemName.toLowerCase()))
                 );
             } else {
                 destIndex = updatedItems.findIndex(i => 
                     i.subStockId === receiveDestStockId && 
-                    (i.id === orderItem.inventoryItemId || (orderItem.itemName && i.name.toLowerCase() === orderItem.itemName.toLowerCase()))
+                    ((validExplicitId && i.id === validExplicitId) || (orderItem.itemName && i.name.toLowerCase() === orderItem.itemName.toLowerCase()))
                 );
             }
 
@@ -320,8 +404,8 @@ export const OrdersSection: React.FC<OrdersSectionProps> = ({
                     id: itemId,
                     name: orderItem.itemName || 'Received Item',
                     sku: orderItem.barcode,
-                    category: (orderItem.category as any) || 'Other',
-                    unitOfMeasure: 'pcs',
+                    category: ((orderItem as any).category as any) || 'Other',
+                    unitOfMeasure: (orderItem as any).unit || 'pcs',
                     currentStock: qty,
                     minStockThreshold: 5,
                     unitCost: orderItem.unitCost || 0,

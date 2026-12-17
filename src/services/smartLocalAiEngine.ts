@@ -1,9 +1,237 @@
 /**
- * Context-aware Local Intelligence Engine for AgriMap Pro.
- * Ensures every distinct question across agronomy, market pricing, HR/recruitment,
- * partners, accounting, GIS, harvest, stock, and SOPs receives an accurate,
- * question-specific response — never repeating the same static boilerplate.
+ * Context-aware Local Learning Intelligence Engine for AgriMap Pro.
+ * Learns continuously from entered farm data and completed Cloud/Module AI analyses,
+ * querying persisted knowledge + live workspace telemetry + bilingual agronomic benchmarks.
  */
+
+export interface LearnedAiKnowledgeEntry {
+    id: string;
+    module: string;
+    topic: string;
+    answer: string;
+    tags: string[];
+    source: 'cloud_ai' | 'user_data' | 'clinical' | 'invoice' | 'cross_module' | 'agro_analysis';
+    timestamp: string;
+    hitCount: number;
+}
+
+const LOCAL_LEARNING_STORAGE_KEY = 'agrimap_local_ai_learned_memory_v1';
+const GOD_AI_MODULE_RECORDS_KEY = 'agrimap_god_ai_module_records_v1';
+const CLINICAL_RECORDS_KEY = 'agrimap_clinical_records_v1';
+
+const STOP_WORDS = new Set([
+    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'what', 'how', 'are', 'you', 'our', 'can', 'about',
+    'და', 'არის', 'რა', 'როგორ', 'რომ', 'თუ', 'ან', 'ეს', 'მე', 'ჩემი', 'შესახებ', 'უნდა', 'მაქვს', 'მინდა'
+]);
+
+function tokenizeText(input: string): string[] {
+    if (!input) return [];
+    return input
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .split(/\s+/)
+        .map(w => w.trim())
+        .filter(w => w.length >= 2 && !STOP_WORDS.has(w));
+}
+
+export function getLearnedAiKnowledge(): LearnedAiKnowledgeEntry[] {
+    try {
+        if (typeof localStorage === 'undefined') return [];
+        const raw = localStorage.getItem(LOCAL_LEARNING_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+export function recordLearnedAiKnowledge(input: {
+    module: string;
+    topic: string;
+    answer: string;
+    tags?: string[];
+    source?: LearnedAiKnowledgeEntry['source'];
+}): LearnedAiKnowledgeEntry | null {
+    try {
+        if (typeof localStorage === 'undefined') return null;
+        const cleanTopic = String(input.topic || '').trim().slice(0, 320);
+        const cleanAnswer = String(input.answer || '').trim().slice(0, 1400);
+        if (!cleanTopic || !cleanAnswer || cleanAnswer.length < 15) return null;
+
+        const existing = getLearnedAiKnowledge();
+        const topicLower = cleanTopic.toLowerCase();
+        const duplicate = existing.find(e =>
+            e.module === input.module &&
+            (e.topic.toLowerCase() === topicLower || e.answer.slice(0, 120) === cleanAnswer.slice(0, 120))
+        );
+
+        const derivedTags = Array.from(new Set([
+            ...(input.tags || []).map(t => String(t).toLowerCase().trim()).filter(Boolean),
+            ...tokenizeText(cleanTopic).slice(0, 10)
+        ])).slice(0, 16);
+
+        if (duplicate) {
+            duplicate.answer = cleanAnswer;
+            duplicate.timestamp = new Date().toISOString();
+            duplicate.hitCount = (duplicate.hitCount || 1) + 1;
+            duplicate.tags = Array.from(new Set([...duplicate.tags, ...derivedTags])).slice(0, 16);
+            localStorage.setItem(LOCAL_LEARNING_STORAGE_KEY, JSON.stringify(existing.slice(0, 300)));
+            return duplicate;
+        }
+
+        const entry: LearnedAiKnowledgeEntry = {
+            id: `learn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            module: input.module || 'general',
+            topic: cleanTopic,
+            answer: cleanAnswer,
+            tags: derivedTags,
+            source: input.source || 'cloud_ai',
+            timestamp: new Date().toISOString(),
+            hitCount: 1
+        };
+        const updated = [entry, ...existing].slice(0, 300);
+        localStorage.setItem(LOCAL_LEARNING_STORAGE_KEY, JSON.stringify(updated));
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('agrimap:local_ai_learned', { detail: entry }));
+        }
+        return entry;
+    } catch {
+        return null;
+    }
+}
+
+export function searchLearnedAiKnowledge(query: string, limit: number = 3): Array<{
+    score: number;
+    module: string;
+    topic: string;
+    answer: string;
+    timestamp: string;
+    origin: string;
+}> {
+    const queryTokens = tokenizeText(query);
+    if (queryTokens.length === 0) return [];
+
+    const candidates: Array<{
+        score: number;
+        module: string;
+        topic: string;
+        answer: string;
+        timestamp: string;
+        origin: string;
+    }> = [];
+
+    const scoreCandidate = (haystack: string, tags: string[] = []): number => {
+        const lower = haystack.toLowerCase();
+        let hits = 0;
+        for (const tok of queryTokens) {
+            if (tags.includes(tok)) {
+                hits += 2.2;
+            } else if (lower.includes(tok)) {
+                hits += 1.2;
+            }
+        }
+        return hits / Math.max(1, Math.sqrt(queryTokens.length));
+    };
+
+    // 1. Direct Learned AI Knowledge Store
+    for (const item of getLearnedAiKnowledge()) {
+        const s = scoreCandidate(`${item.topic} ${item.answer} ${item.module}`, item.tags);
+        if (s >= 1.1) {
+            candidates.push({
+                score: s + Math.min(0.4, (item.hitCount || 1) * 0.05),
+                module: item.module,
+                topic: item.topic,
+                answer: item.answer,
+                timestamp: item.timestamp,
+                origin: item.source
+            });
+        }
+    }
+
+    // 2. God AI Module Records
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const rawMod = localStorage.getItem(GOD_AI_MODULE_RECORDS_KEY);
+            if (rawMod) {
+                const records = JSON.parse(rawMod);
+                if (Array.isArray(records)) {
+                    for (const rec of records.slice(0, 120)) {
+                        const text = `${rec.summary || ''} ${rec.recommendation || ''}`.trim();
+                        if (!text) continue;
+                        const s = scoreCandidate(`${rec.module || ''} ${text}`);
+                        if (s >= 1.15) {
+                            candidates.push({
+                                score: s,
+                                module: rec.module || 'god_ai',
+                                topic: String(rec.summary || 'Farm AI Insight').slice(0, 120),
+                                answer: rec.recommendation ? `${rec.summary}\n${rec.recommendation}` : String(rec.summary),
+                                timestamp: rec.timestamp || new Date().toISOString(),
+                                origin: 'god_ai_module'
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    } catch {}
+
+    // 3. Clinical Diagnosis Archive
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const rawClin = localStorage.getItem(CLINICAL_RECORDS_KEY);
+            if (rawClin) {
+                const records = JSON.parse(rawClin);
+                if (Array.isArray(records)) {
+                    for (const rec of records.slice(0, 100)) {
+                        const text = `${rec.sectorName || ''} ${rec.aiDetectedIssue || ''} ${rec.agronomistFinalDiagnosis || ''} ${rec.prescribedMedication || ''} ${rec.agronomistNotes || ''}`.trim();
+                        if (!text) continue;
+                        const s = scoreCandidate(text);
+                        if (s >= 1.15) {
+                            candidates.push({
+                                score: s + 0.2,
+                                module: 'clinical_agronomy',
+                                topic: `${rec.sectorName || 'Sector'} — ${rec.agronomistFinalDiagnosis || rec.aiDetectedIssue || 'Diagnosis'}`,
+                                answer: `${rec.agronomistFinalDiagnosis || rec.aiDetectedIssue || ''}${rec.prescribedMedication ? ` | პრეპარატი/Rx: ${rec.prescribedMedication} (${rec.dosage || ''})` : ''}${rec.agronomistNotes ? ` | ${rec.agronomistNotes}` : ''}`,
+                                timestamp: rec.createdAt || new Date().toISOString(),
+                                origin: 'clinical_archive'
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    } catch {}
+
+    return candidates
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+}
+
+export function getLocalLearningStats(): {
+    learnedEntriesCount: number;
+    moduleRecordsCount: number;
+    clinicalRecordsCount: number;
+    totalKnowledgePoints: number;
+} {
+    const learnedEntriesCount = getLearnedAiKnowledge().length;
+    let moduleRecordsCount = 0;
+    let clinicalRecordsCount = 0;
+    try {
+        if (typeof localStorage !== 'undefined') {
+            const m = localStorage.getItem(GOD_AI_MODULE_RECORDS_KEY);
+            if (m) moduleRecordsCount = (JSON.parse(m) || []).length;
+            const c = localStorage.getItem(CLINICAL_RECORDS_KEY);
+            if (c) clinicalRecordsCount = (JSON.parse(c) || []).length;
+        }
+    } catch {}
+    return {
+        learnedEntriesCount,
+        moduleRecordsCount,
+        clinicalRecordsCount,
+        totalKnowledgePoints: learnedEntriesCount + moduleRecordsCount + clinicalRecordsCount
+    };
+}
 
 export interface CropBenchmarkInfo {
     key: string;
@@ -299,12 +527,74 @@ export function extractCleanUserQuery(contents: any): string {
 
 export function generateSmartLocalTextAnswer(
     userQuery: string,
-    options?: { forceLanguage?: 'en' | 'ka' }
+    options?: {
+        forceLanguage?: 'en' | 'ka';
+        workspaceContext?: {
+            sectors?: any[];
+            tasks?: any[];
+            inventoryItems?: any[];
+            harvestEntries?: any[];
+            purchaseOrders?: any[];
+            nutritionPlans?: any[];
+            organizationName?: string;
+        };
+    }
 ): { text: string; action: any } {
     const q = (userQuery || '').trim();
     const queryLower = q.toLowerCase();
     const isKa = options?.forceLanguage ? options.forceLanguage === 'ka' : /[\u10A0-\u10FF]/.test(q);
     const detectedCrop = detectCropFromQuery(q);
+    const ctx = options?.workspaceContext;
+    const learnedMatches = searchLearnedAiKnowledge(q, 2);
+    const learningStats = getLocalLearningStats();
+
+    // Helper: append learned farm memory note if relevant
+    const formatLearnedBlock = (): string => {
+        if (learnedMatches.length === 0) return '';
+        const bullets = learnedMatches
+            .map(m => `• **[${m.module}] ${m.topic}**: ${m.answer.slice(0, 260)}${m.answer.length > 260 ? '…' : ''}`)
+            .join('\n');
+        return isKa
+            ? `\n\n🧠 **თქვენი ფერმის ნასწავლი AI მეხსიერებიდან (${learningStats.totalKnowledgePoints} ჩანაწერი)**:\n${bullets}`
+            : `\n\n🧠 **From Your Farm's Learned AI Memory (${learningStats.totalKnowledgePoints} records)**:\n${bullets}`;
+    };
+
+    // Helper: live workspace snapshot for data-backed queries
+    const buildWorkspaceSnapshot = (): string => {
+        if (!ctx) return '';
+        const parts: string[] = [];
+        if (Array.isArray(ctx.sectors) && ctx.sectors.length > 0) {
+            const totalHa = ctx.sectors.reduce((s, f) => s + Number(f?.areaHectares || f?.area || 0), 0);
+            parts.push(isKa
+                ? `• **პლანტაცია / სექტორები**: ${ctx.sectors.length} სექტორი (${totalHa.toFixed(2)} ჰა)`
+                : `• **Plantation Sectors**: ${ctx.sectors.length} sectors (${totalHa.toFixed(2)} ha)`);
+        }
+        if (Array.isArray(ctx.inventoryItems) && ctx.inventoryItems.length > 0) {
+            const lowStock = ctx.inventoryItems.filter((i: any) => Number(i.quantity || 0) <= Number(i.minThreshold ?? i.reorderLevel ?? 5));
+            parts.push(isKa
+                ? `• **საწყობი**: ${ctx.inventoryItems.length} დასახელება${lowStock.length > 0 ? ` (⚠️ დაბალი ნაშთი: ${lowStock.slice(0, 4).map((i: any) => i.name).join(', ')})` : ' (ნაშთები ნორმაშია)'}`
+                : `• **Warehouse**: ${ctx.inventoryItems.length} SKUs${lowStock.length > 0 ? ` (⚠️ Low stock: ${lowStock.slice(0, 4).map((i: any) => i.name).join(', ')})` : ' (stock levels healthy)'}`);
+        }
+        if (Array.isArray(ctx.tasks) && ctx.tasks.length > 0) {
+            const openTasks = ctx.tasks.filter((t: any) => t.status !== 'completed' && t.status !== 'Completed');
+            parts.push(isKa
+                ? `• **სამუშაო დავალებები**: ${ctx.tasks.length} სულ (${openTasks.length} აქტიური/მიმდინარე)`
+                : `• **Work Assignments**: ${ctx.tasks.length} total (${openTasks.length} active/open)`);
+        }
+        if (Array.isArray(ctx.harvestEntries) && ctx.harvestEntries.length > 0) {
+            const totalKg = ctx.harvestEntries.reduce((s, h: any) => s + Number(h.netWeightKg ?? h.weightKg ?? h.weight ?? 0), 0);
+            parts.push(isKa
+                ? `• **მოსავალი**: ${ctx.harvestEntries.length} ჩანაწერი, ჯამში ${totalKg.toFixed(1)} კგ`
+                : `• **Harvest**: ${ctx.harvestEntries.length} logs, ${totalKg.toFixed(1)} kg total`);
+        }
+        if (Array.isArray(ctx.purchaseOrders) && ctx.purchaseOrders.length > 0) {
+            const totalSpend = ctx.purchaseOrders.reduce((s, po: any) => s + Number(po.totalCost ?? po.totalAmount ?? 0), 0);
+            parts.push(isKa
+                ? `• **შესყიდვები**: ${ctx.purchaseOrders.length} შეკვეთა (${totalSpend.toFixed(0)} ₾)`
+                : `• **Purchases**: ${ctx.purchaseOrders.length} orders (${totalSpend.toFixed(0)} GEL)`);
+        }
+        return parts.length > 0 ? parts.join('\n') : '';
+    };
 
     // 1. Sector removal
     if (
@@ -544,20 +834,62 @@ export function generateSmartLocalTextAnswer(
         };
     }
 
-    // 17. Contextual Personalized Answer (never a generic repeated boilerplate)
+    // 17. High-confidence Learned Memory / Farm Data Answer (before falling back to general router)
+    const workspaceSnapshot = buildWorkspaceSnapshot();
+    const learnedBlock = formatLearnedBlock();
+    if (learnedMatches.length > 0 && learnedMatches[0].score >= 1.5) {
+        const top = learnedMatches[0];
+        return {
+            text: isKa
+                ? `🧠 **ლოკალური AI პასუხი (ნასწავლი ფერმის მონაცემებიდან — ${top.module})**:\n\n` +
+                  `**${top.topic}**\n${top.answer}` +
+                  (learnedMatches.length > 1 ? `\n\n📌 *დამატებითი ნასწავლი ჩანაწერი*: ${learnedMatches[1].topic} — ${learnedMatches[1].answer.slice(0, 180)}` : '') +
+                  (workspaceSnapshot ? `\n\n📊 **მიმდინარე ფერმის მდგომარეობა**:\n${workspaceSnapshot}` : '') +
+                  `\n\n[ACTION:ai:AI ანალიტიკოსი] [ACTION:dashboard:მთავარი დაფა]`
+                : `🧠 **Local AI Answer (From Learned Farm Knowledge — ${top.module})**:\n\n` +
+                  `**${top.topic}**\n${top.answer}` +
+                  (learnedMatches.length > 1 ? `\n\n📌 *Related learned insight*: ${learnedMatches[1].topic} — ${learnedMatches[1].answer.slice(0, 180)}` : '') +
+                  (workspaceSnapshot ? `\n\n📊 **Live Farm Snapshot**:\n${workspaceSnapshot}` : '') +
+                  `\n\n[ACTION:ai:Open AI Analyst] [ACTION:dashboard:Dashboard]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 18. Farm Status / My Data Summary Query
+    if (
+        workspaceSnapshot &&
+        (queryLower.includes('status') || queryLower.includes('summary') || queryLower.includes('my farm') ||
+         queryLower.includes('მდგომარეობ') || queryLower.includes('სტატისტიკ') || queryLower.includes('ჩემი ფერმ') ||
+         queryLower.includes('მონაცემ') || queryLower.includes('შეჯამებ') || queryLower.includes('ანგარიშ'))
+    ) {
+        return {
+            text: isKa
+                ? `📊 **თქვენი ფერმის რეალური მონაცემების შეჯამება${ctx?.organizationName ? ` (${ctx.organizationName})` : ''}**:\n\n${workspaceSnapshot}${learnedBlock}\n\n[ACTION:ai:AI ანალიტიკოსი] [ACTION:stock:საწყობი] [ACTION:accounting:ფინანსები]`
+                : `📊 **Live Farm Data Summary${ctx?.organizationName ? ` (${ctx.organizationName})` : ''}**:\n\n${workspaceSnapshot}${learnedBlock}\n\n[ACTION:ai:AI Analyst] [ACTION:stock:Warehouse] [ACTION:accounting:Finance]`,
+            action: { type: 'none' }
+        };
+    }
+
+    // 19. Contextual Personalized Answer with Learned Memory & Workspace Snapshot
     const snippet = q.length > 120 ? `${q.slice(0, 120)}…` : q;
     return {
         text: isKa
-            ? `🤖 **AgriMap AI ანალიზი — "${snippet}"**:\n\n` +
-              `თქვენი მოთხოვნის ზუსტი შესრულებისთვის შეგიძლიათ პირდაპირ გამოიყენოთ შესაბამისი სპეციალიზებული AI ინსტრუმენტი:\n` +
-              `- **მუშახელის, გასხვლის, კრეფის ან პარტნიორების ძიება** (შიდა პროფილები + HR ისტორია + ვებ-ძიება): გახსენით **კომუნიკატორი → AI Finder**.\n` +
-              `- **კულტურების ფასები და ბაზრის ანალიზი** (შიდა პლანტაციები + გლობალური ფასები): გახსენით **აგრო-მარკეტი → AI ანალიტიკოსი**.\n` +
-              `- **ნებისმიერი მოდულის ნაბიჯ-ნაბიჯ ინსტრუქცია**: იხილეთ **ვიზუალური SOP გზამკვლევი**.\n\n[ACTION:community:კომუნიკატორის AI] [ACTION:marketplace:მარკეტის AI] [ACTION:guide:SOP გზამკვლევი]`
-            : `🤖 **AgriMap AI Analysis — "${snippet}"**:\n\n` +
-              `For live data-backed results tailored to this request, launch the specialized module AI:\n` +
-              `- **Find Workers, Pruning/Harvest Crews, or Partners** (ranks internal profiles, HR payroll history, busy-until dates & web listings): open **Communicator → AI Finder**.\n` +
-              `- **Crop Prices & Market Valuation** (analyzes internal plantations, marketplace listings & global prices): open **Marketplace → AI Analyst**.\n` +
-              `- **Step-by-Step Operations**: open the **Visual SOP Manual**.\n\n[ACTION:community:Communicator AI] [ACTION:marketplace:Marketplace AI] [ACTION:guide:Visual SOP Guide]`,
+            ? `🤖 **AgriMap ლოკალური AI — "${snippet}"**:\n\n` +
+              (workspaceSnapshot ? `${workspaceSnapshot}\n\n` : '') +
+              `ლოკალური AI იყენებს თქვენს შეყვანილ მონაცემებსა და დაგროვილ ანალიზებს (${learningStats.totalKnowledgePoints} ცოდნის ერთეული). სპეციალიზებული შედეგისთვის შეგიძლიათ გახსნათ:\n` +
+              `- **მუშახელის, გასხვლის, კრეფის ან პარტნიორების ძიება**: **კომუნიკატორი → AI Finder**.\n` +
+              `- **კულტურების ფასები და ბაზრის ანალიზი**: **აგრო-მარკეტი → AI ანალიტიკოსი**.\n` +
+              `- **კროს-მოდულური აუდიტი და კლინიკური დიაგნოსტიკა**: **AI აგრო ანალიტიკოსი**.` +
+              learnedBlock +
+              `\n\n[ACTION:ai:AI ანალიტიკოსი] [ACTION:community:კომუნიკატორის AI] [ACTION:marketplace:მარკეტის AI]`
+            : `🤖 **AgriMap Local AI — "${snippet}"**:\n\n` +
+              (workspaceSnapshot ? `${workspaceSnapshot}\n\n` : '') +
+              `Local AI learns from your entered farm data and completed analyses (${learningStats.totalKnowledgePoints} knowledge records). For deeper module actions:\n` +
+              `- **Workers, Pruning/Harvest Crews & Partners**: **Communicator → AI Finder**.\n` +
+              `- **Crop Prices & Market Valuation**: **Marketplace → AI Analyst**.\n` +
+              `- **Cross-Module Audit & Clinical Diagnostics**: **AI Agro Analyst**.` +
+              learnedBlock +
+              `\n\n[ACTION:ai:AI Analyst] [ACTION:community:Communicator AI] [ACTION:marketplace:Marketplace AI]`,
         action: { type: 'none' }
     };
 }

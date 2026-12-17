@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
-import { GripHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
+import { GripHorizontal, ChevronDown, ChevronUp, Sun, Moon } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { useAppTheme } from '../../contexts/ThemeContext';
 
 interface FloatingLabsSwitcherProps {
     labTab: string;
@@ -12,6 +13,7 @@ export const FloatingLabsSwitcher: React.FC<FloatingLabsSwitcherProps> = ({
     onSelectLabTab
 }) => {
     const { language } = useLanguage();
+    const { isDark, toggleDarkLight } = useAppTheme();
     const isKa = language === 'ka';
     const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
     const [isMinimized, setIsMinimized] = useState<boolean>(false);
@@ -136,25 +138,24 @@ export const FloatingLabsSwitcher: React.FC<FloatingLabsSwitcherProps> = ({
                 🔌 {isKa ? 'აპარატურა & მოწყობილობები' : 'Hardware & Devices'}
             </button>
             <button
-                onClick={() => onSelectLabTab('theme')}
-                data-active="false"
-                className="px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider bg-white/90 text-[#2D4536] border border-[#D3DFCE] hover:bg-[#8b5cf6] hover:text-white hover:border-[#8b5cf6] flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
-            >
-                🎨 {isKa ? 'თემების სტუდია' : 'Theme Studio'}
-            </button>
-            <button
-                onClick={() => onSelectLabTab('letters')}
-                data-active="false"
-                className="px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider bg-white/90 text-[#2D4536] border border-[#D3DFCE] hover:bg-[#d97706] hover:text-white hover:border-[#d97706] flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
-            >
-                🔤 {isKa ? 'შრიფტი & მენიუს ფერები' : 'Letters & Menu Colors'}
-            </button>
-            <button
                 onClick={() => onSelectLabTab('analytics')}
-                data-active="false"
+                data-active={labTab === 'analytics' ? 'true' : 'false'}
                 className="px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider bg-white/90 text-[#2D4536] border border-[#D3DFCE] hover:bg-[#16a34a] hover:text-white hover:border-[#16a34a] flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
             >
                 🧠 {isKa ? 'ინტელექტი' : 'Intelligence'}
+            </button>
+            <button
+                type="button"
+                onClick={toggleDarkLight}
+                title={isKa ? 'ნათელი / მუქი რეჟიმის გადართვა' : 'Switch Light / Dark mode'}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs border ${
+                    isDark
+                        ? 'bg-slate-900 text-amber-300 border-slate-700 hover:bg-slate-800'
+                        : 'bg-white/90 text-slate-800 border-[#D3DFCE] hover:bg-slate-900 hover:text-white'
+                }`}
+            >
+                {isDark ? <Sun size={14} /> : <Moon size={14} />}
+                <span>{isDark ? (isKa ? 'ნათელი' : 'Light') : (isKa ? 'მუქი' : 'Dark')}</span>
             </button>
 
             <button

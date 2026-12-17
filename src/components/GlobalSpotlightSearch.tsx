@@ -324,10 +324,10 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
             },
             {
                 mode: 'labs',
-                title: 'Labs & Theme Color Studio',
-                subtitle: 'Customize color palettes, dark/light themes, accent tones, and experimental UI layouts',
+                title: 'Labs & Hardware Sandbox',
+                subtitle: 'Hardware sensors, IoT fleet map, intelligence analytics & Dark/Light mode toggle',
                 icon: <Palette className="w-4 h-4 text-pink-400" />,
-                keywords: ['labs', 'theme', 'color', 'palette', 'studio', 'dark', 'light', 'styling', 'appearance', 'customization']
+                keywords: ['labs', 'hardware', 'iot', 'dark', 'light', 'theme', 'mode', 'devices', 'analytics']
             },
             {
                 mode: 'guide',

@@ -1,7 +1,7 @@
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { toast } from 'sonner';
-import type { Role, Permission, Employee, EmployeeGroup, Machinery, PaymentType, ThemeSettings, User, UserRole, UploadedDocument, PlantDiseaseAnalysis, ForumPost, PlantationFeature, Membership, Organization, SubscriptionRequest, WorkAssignment, HarvestEvent, HarvestEntry, DailyLogEntry, Alert } from '../types';
+import type { Role, Permission, Employee, EmployeeGroup, Machinery, PaymentType, ThemeSettings, User, UserRole, UploadedDocument, PlantDiseaseAnalysis, ForumPost, PlantationFeature, Membership, Organization, SubscriptionRequest, WorkAssignment, HarvestEvent, HarvestEntry, DailyLogEntry, Alert, SoilAnalysisResult, NutritionPlan, PlanExecution } from '../types';
 import { ALL_PERMISSIONS, PAYMENT_TYPES } from '../types';
 import * as d3 from 'd3';
 import { db, updateDoc, doc, deleteDoc, auth } from '../firebase';
@@ -33,14 +33,18 @@ import ScannedIdCardModal from './ScannedIdCardModal';
 import { findMatchingEmployee } from '../utils/employeeMatching';
 import type { MapComponentProps } from './MapComponent';
 import { GoogleSheetsModal, GoogleSheetsModuleType } from './GoogleSheetsModal';
-import { FileSpreadsheet, ChevronLeft, ChevronRight } from 'lucide-react';
+import { FileSpreadsheet, ChevronLeft, ChevronRight, Bot } from 'lucide-react';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
 import { finalFirebaseConfig as firebaseConfig } from '../firebase'; 
 import DailyLogManager from './SystemManagement/DailyLogManager'; 
 import { TeamHubManager } from './TeamHubManager';
+import { AiPlantTissueAnalysisPanel } from './AiPlantTissueAnalysisPanel';
+import { FeedbackAiAgentHub } from './FeedbackAiAgentHub';
+import { loadFeedbackTickets } from '../services/aiGovernanceService';
+import { canAccessFeedbackAgentHub } from '../utils/feedbackAccess';
 
-export type ToolsTab = 'ai_tools' | 'system' | 'logs' | 'super_admin' | 'root';
+export type ToolsTab = 'ai_tools' | 'system' | 'logs' | 'super_admin' | 'feedback_agent' | 'root';
 
 export interface ToolsViewProps {
     roles: Role[];
@@ -108,6 +112,12 @@ export interface ToolsViewProps {
     onConsumeInitialTab?: () => void;
     renderLogsView?: () => React.ReactNode;
     renderSuperAdminView?: () => React.ReactNode;
+    soilAnalysisResult?: SoilAnalysisResult | null;
+    nutritionPlans?: NutritionPlan[];
+    planExecutions?: PlanExecution[];
+    installedDevices?: any[];
+    onNavigateMode?: (mode: any) => void;
+    onOpenFeedbackAgent?: () => void;
 }
 
 const ToolsView: React.FC<ToolsViewProps> = (props) => {
@@ -123,14 +133,51 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
     const { language } = useLanguage();
     const isKa = language === 'ka';
     const canSeeSuperAdmin = Boolean((isSystemAdmin || props.isRoot) && renderSuperAdminView);
+    const canSeeFeedbackAgentHub = useMemo(
+        () =>
+            canAccessFeedbackAgentHub({
+                currentUser: props.currentUser,
+                isSystemAdmin,
+                isRoot: props.isRoot,
+                memberships: props.memberships
+            }),
+        [props.currentUser, isSystemAdmin, props.isRoot, props.memberships]
+    );
+
+    const [openFeedbackCount, setOpenFeedbackCount] = useState(0);
+
+    useEffect(() => {
+        if (!canSeeFeedbackAgentHub) {
+            setOpenFeedbackCount(0);
+            return;
+        }
+        let cancelled = false;
+        const refreshCount = async () => {
+            try {
+                const list = await loadFeedbackTickets();
+                if (!cancelled) {
+                    setOpenFeedbackCount(list.filter((t) => t.status === 'open').length);
+                }
+            } catch {
+                // ignore
+            }
+        };
+        refreshCount();
+        window.addEventListener('agrimap_feedback_tickets_updated', refreshCount);
+        return () => {
+            cancelled = true;
+            window.removeEventListener('agrimap_feedback_tickets_updated', refreshCount);
+        };
+    }, [canSeeFeedbackAgentHub]);
 
     const resolveSafeTab = useCallback((tab?: ToolsTab | null): ToolsTab => {
         if (!tab) return 'ai_tools';
         if (tab === 'super_admin' && !canSeeSuperAdmin) return 'ai_tools';
+        if (tab === 'feedback_agent' && !canSeeFeedbackAgentHub) return 'ai_tools';
         if (tab === 'root' && !props.isRoot) return 'ai_tools';
         if (tab === 'logs' && !renderLogsView) return 'ai_tools';
         return tab;
-    }, [canSeeSuperAdmin, props.isRoot, renderLogsView]);
+    }, [canSeeSuperAdmin, canSeeFeedbackAgentHub, props.isRoot, renderLogsView]);
 
     const [activeTab, setActiveTab] = useState<ToolsTab>(() => resolveSafeTab(initialTab));
 
@@ -140,6 +187,17 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
             onConsumeInitialTab?.();
         }
     }, [initialTab, onConsumeInitialTab, resolveSafeTab]);
+
+    useEffect(() => {
+        const handleOpenToolsTab = (e: Event) => {
+            const tab = (e as CustomEvent).detail as ToolsTab | undefined;
+            if (tab) {
+                setActiveTab(resolveSafeTab(tab));
+            }
+        };
+        window.addEventListener('agrimap_open_tools_tab', handleOpenToolsTab);
+        return () => window.removeEventListener('agrimap_open_tools_tab', handleOpenToolsTab);
+    }, [resolveSafeTab]);
 
     // Horizontal tab scroll arrows
     const toolsTabsRef = useRef<HTMLDivElement>(null);
@@ -251,6 +309,22 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
                                 <span>{isKa ? 'სუპერ ადმინი' : 'Super Admin'}</span>
                             </button>
                         )}
+                        {canSeeFeedbackAgentHub && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveTab('feedback_agent')}
+                                data-active={activeTab === 'feedback_agent' ? "true" : "false"}
+                                className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${activeTab === 'feedback_agent' ? 'bg-slate-900 text-white shadow-md' : 'text-emerald-800 hover:bg-emerald-50'}`}
+                            >
+                                <Bot className="w-3.5 h-3.5" />
+                                <span>{isKa ? 'Feedback AI აგენტი' : 'Feedback AI Agent'}</span>
+                                {openFeedbackCount > 0 && (
+                                    <span className={`ml-0.5 px-1.5 py-0.2 rounded-md text-[10px] font-mono tabular-nums ${activeTab === 'feedback_agent' ? 'bg-emerald-500 text-white' : 'bg-rose-600 text-white'}`}>
+                                        {openFeedbackCount}
+                                    </span>
+                                )}
+                            </button>
+                        )}
                         {props.isRoot && (
                             <button
                                 type="button"
@@ -289,6 +363,13 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
                         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
                             {renderSuperAdminView()}
                         </div>
+                    )}
+                    {activeTab === 'feedback_agent' && canSeeFeedbackAgentHub && (
+                        <FeedbackAiAgentHub
+                            currentUser={props.currentUser}
+                            onNavigateMode={props.onNavigateMode}
+                            onOpenFeedbackModal={props.onOpenFeedbackAgent}
+                        />
                     )}
                     {activeTab === 'root' && props.isRoot && <RootAuthorityManager users={props.users} onSetUsers={props.onSetUsers} organizations={props.organizations} onSetOrganizations={props.onSetOrganizations} onDeleteOrganization={props.onDeleteOrganization} subscriptionRequests={props.subscriptionRequests} memberships={props.memberships} />}
                 </div>
@@ -2155,7 +2236,25 @@ const AiToolsManager: React.FC<ToolsViewProps> = (props) => {
     };
 
     return (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+        <div className="space-y-8">
+            {/* Featured AI Plant Tissue Analysis Workspace (Multi-Camera Leaf Diagnostics & Yield Prediction) */}
+            <AiPlantTissueAnalysisPanel
+                orgId={props.activeOrgId || 'personal'}
+                currentUser={props.currentUser || null}
+                installedDevices={props.installedDevices || []}
+                plantationFeatures={props.plantationFeatures || []}
+                soilAnalysisResult={props.soilAnalysisResult}
+                nutritionPlans={props.nutritionPlans || []}
+                planExecutions={props.planExecutions || []}
+                workAssignments={props.workAssignments || []}
+                dailyLogs={props.dailyLogs || []}
+                harvestEvents={props.harvestEvents || []}
+                harvestEntries={props.harvestEntries || []}
+                variant="inline"
+                theme="light"
+            />
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             {/* Doc Analysis */}
             <div className="bg-white p-8 rounded-[2.5rem] shadow-sm border border-slate-100 space-y-6">
                 <div className="flex items-center gap-4 mb-2">
@@ -2321,6 +2420,7 @@ const AiToolsManager: React.FC<ToolsViewProps> = (props) => {
                     </div>
                 )}
             </div>
+        </div>
         </div>
     );
 };
