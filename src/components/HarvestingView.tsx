@@ -13,7 +13,7 @@ import { HarvestReconciliationModal } from './HarvestReconciliationModal';
 import HarvestMethodSelector from './Harvesting/HarvestMethodSelector';
 import HarvestEventHistoryModal from './Harvesting/HarvestEventHistoryModal';
 import ShareHarvestEventModal from './Harvesting/ShareHarvestEventModal';
-import { PresenceEngine } from '../../new_engine/PresenceEngine';
+import { PresenceEngine } from '../new_engine/realtime/PresenceEngine';
 import { calculateNetDurationHours, calculatePickerEarnings } from './HarvestingStats';
 import { toast } from 'sonner';
 
@@ -530,8 +530,8 @@ const HarvestingView: React.FC<HarvestingViewProps> = (props) => {
                     hardwareDevices={props.hardwareDevices} 
                 />
             ) : (
-                <main className="flex-1 bg-white overflow-y-auto p-4 md:p-8 safe-area-bottom">
-                    <div className="max-w-7xl mx-auto space-y-6">
+                <main className="flex-1 bg-white overflow-y-auto overflow-x-hidden p-4 md:p-8 safe-area-bottom">
+                    <div className="max-w-7xl mx-auto space-y-6 min-w-0">
                         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-200 pb-4">
                             <div className="min-w-0">
                                 <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight uppercase truncate">{t('hv.title')}</h1>
@@ -586,11 +586,11 @@ const HarvestingView: React.FC<HarvestingViewProps> = (props) => {
                         </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex bg-slate-100 p-1 rounded-xl w-full sm:w-auto border border-slate-200/80">
-                        <button onClick={() => setViewMode('active')} className={`flex-1 sm:flex-initial py-1.5 px-3.5 text-xs font-bold uppercase tracking-wider rounded-lg transition-all whitespace-nowrap cursor-pointer ${viewMode === 'active' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'}`}>
+                    <div className="flex bg-slate-100 p-1 rounded-xl w-full sm:w-auto min-w-0 border border-slate-200/80">
+                        <button onClick={() => setViewMode('active')} className={`flex-1 sm:flex-initial min-w-0 py-1.5 px-2 sm:px-3.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider rounded-lg transition-all truncate cursor-pointer ${viewMode === 'active' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'}`}>
                             {t('hv.active_ops')} ({activeEvents.length})
                         </button>
-                        <button onClick={() => setViewMode('history')} className={`flex-1 sm:flex-initial py-1.5 px-3.5 text-xs font-bold uppercase tracking-wider rounded-lg transition-all whitespace-nowrap cursor-pointer ${viewMode === 'history' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'}`}>
+                        <button onClick={() => setViewMode('history')} className={`flex-1 sm:flex-initial min-w-0 py-1.5 px-2 sm:px-3.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider rounded-lg transition-all truncate cursor-pointer ${viewMode === 'history' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'}`}>
                             {t('hv.historical_data')} ({historicalEvents.length})
                         </button>
                     </div>

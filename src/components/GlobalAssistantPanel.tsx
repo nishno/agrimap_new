@@ -868,10 +868,10 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
             ref={commsContainerRef}
             style={{
                 position: 'fixed',
-                ...(commsPos ? { left: `${commsPos.x}px`, top: `${commsPos.y}px` } : { right: '16px', bottom: '80px' }),
+                ...(commsPos ? { left: `${commsPos.x}px`, top: `${commsPos.y}px` } : {}),
                 zIndex: 8500
             }}
-            className="select-none pointer-events-auto"
+            className={`select-none pointer-events-auto ${!commsPos ? 'right-3 sm:right-4 bottom-24 lg:bottom-20' : ''}`}
           >
             <div className="relative group/dots">
               <button
@@ -886,7 +886,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                     toggleDockMinimized(false);
                   }
                 }}
-                className="w-12 h-12 rounded-full bg-[#FAFBF8] hover:bg-white text-stone-800 hover:text-emerald-700 border-2 border-[#D8E3D4] hover:border-emerald-500 shadow-2xl flex items-center justify-center transition-all transform hover:scale-110 active:scale-95 cursor-pointer relative"
+                className="w-12 h-12 rounded-full bg-[#FAFBF8] hover:bg-white text-stone-800 hover:text-emerald-700 border-2 border-[#D8E3D4] hover:border-emerald-500 shadow-2xl flex items-center justify-center transition-all transform hover:scale-110 active:scale-95 cursor-pointer relative touch-none"
                 title={isKa ? "ხელსაწყოების პანელის გაშლა (დააჭირეთ გასაშლელად)" : "Expand Floating Tools (Click to expand)"}
               >
                 <MoreHorizontal className="w-6 h-6 transition-transform group-hover/dots:scale-110 text-emerald-800" />
@@ -912,10 +912,10 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
             ref={commsContainerRef}
             style={{
                 position: 'fixed',
-                ...(commsPos ? { left: `${commsPos.x}px`, top: `${commsPos.y}px` } : { right: '14px', bottom: '20px' }),
+                ...(commsPos ? { left: `${commsPos.x}px`, top: `${commsPos.y}px` } : {}),
                 zIndex: 8500
             }}
-            className="select-none pointer-events-auto max-h-[calc(100vh-1.5rem)]"
+            className={`select-none pointer-events-auto max-h-[calc(100dvh-7rem)] lg:max-h-[calc(100vh-1.5rem)] ${!commsPos ? 'right-3 sm:right-3.5 bottom-24 lg:bottom-5' : ''}`}
           >
             <div className="flex flex-col items-center gap-1.5 group">
                 {/* Piece 0: Drag Handle, Minimize to ..., Alignment Correction, & Hide Tool */}
@@ -926,7 +926,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                         onPointerDown={handleCommsPointerDown}
                         onPointerMove={handleCommsPointerMove}
                         onPointerUp={handleCommsPointerUp}
-                        className="p-1 text-stone-400 hover:text-stone-800 rounded-full transition-all cursor-move flex items-center justify-center"
+                        className="p-1 text-stone-400 hover:text-stone-800 rounded-full transition-all cursor-move flex items-center justify-center touch-none"
                         title={isKa ? "გადაადგილება ეკრანზე" : "Drag to reposition floating tools"}
                     >
                         <GripHorizontal size={13} />

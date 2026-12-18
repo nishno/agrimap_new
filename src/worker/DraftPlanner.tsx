@@ -146,7 +146,7 @@ export const DraftPlanner: React.FC<DraftPlannerProps> = ({
                     onGenerateSeedlings={() => {}}
                     onReparentFeature={() => {}}
                     crops={[]}
-                    onAddLayer={handleAddLayer}
+                    onAddLayer={async (name, isFolder) => handleAddLayer(name, isFolder)}
                     onGenerateIrrigation={() => {}}
                     onSendCommand={() => {}}
                     canUndo={false}

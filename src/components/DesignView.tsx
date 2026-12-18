@@ -337,7 +337,7 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
         <div 
             onDragOver={(e) => e.preventDefault()}
             onDrop={onDropToRoot}
-            className={`fixed sm:absolute top-0 sm:top-6 left-0 sm:left-6 bottom-0 sm:bottom-6 w-full sm:w-80 bg-[#0a1224]/95 backdrop-blur-xl sm:border sm:border-white/10 sm:rounded-[2.5rem] shadow-[0_32px_64px_rgba(0,0,0,0.5)] z-[2000] flex flex-col overflow-hidden text-white animate-slide-right transition-all duration-300 ${isPanelMinimized ? '-translate-x-[calc(100%-48px)]' : ''}`}
+            className={`fixed sm:absolute top-14 sm:top-6 left-0 sm:left-6 bottom-20 sm:bottom-6 w-full sm:w-80 bg-[#0a1224]/95 backdrop-blur-xl sm:border sm:border-white/10 sm:rounded-[2.5rem] shadow-[0_32px_64px_rgba(0,0,0,0.5)] z-[2000] flex flex-col overflow-hidden text-white animate-slide-right transition-all duration-300 ${isPanelMinimized ? '-translate-x-[calc(100%-48px)]' : ''}`}
         >
             <button 
                 onClick={() => setIsPanelMinimized(!isPanelMinimized)}

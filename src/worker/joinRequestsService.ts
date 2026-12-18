@@ -278,12 +278,12 @@ export async function approveJoinRequestTransactional({
                     email: request.userEmail || '',
                     phone: '',
                     idNumber: '',
-                    employeeType: 'Local Worker',
+                    employeeType: 'Permanent',
                     roleId: 'role-employee',
                     role: 'Employee',
                     paymentType: 'daily',
                     paymentRate: 0,
-                    accountType: 'Global',
+                    accountType: 'Bank Account',
                     status: 'active',
                     joinedAt: nowIso
                 };

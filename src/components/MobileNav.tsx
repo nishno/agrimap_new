@@ -1,5 +1,5 @@
 
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { 
   HomeIcon, BellIcon, BriefcaseIcon, AcademicCapIcon,
   BuildingStorefrontIcon, PencilIcon, BeakerIcon, ArchiveBoxIcon, 
@@ -30,8 +30,19 @@ const MobileNav: React.FC<MobileNavProps> = ({
   const { t, language } = useLanguage();
   const isKa = language === 'ka';
   const scrollRef = useRef<HTMLDivElement>(null);
+  const activeBtnRef = useRef<HTMLButtonElement | null>(null);
   const hasManagementTools = canUseManagementTools(currentUser, activeOrg?.id ?? null, memberships);
   const isDraftPlannerUser = canUseDraftPlanner(currentUser, memberships);
+
+  useEffect(() => {
+    if (activeBtnRef.current && scrollRef.current) {
+      activeBtnRef.current.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+    }
+  }, [appMode]);
 
   const allItems: { mode: AppMode, icon: React.ReactNode, label: string }[] = [
     { mode: 'dashboard', icon: <HomeIcon className="h-5 w-5" />, label: t('nav.dashboard') },
@@ -53,11 +64,16 @@ const MobileNav: React.FC<MobileNavProps> = ({
   ];
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-xl border-t border-slate-100 z-[3000] pb-safe shadow-[0_-8px_30px_rgba(0,0,0,0.08)]">
+    <nav
+      role="navigation"
+      aria-label={isKa ? 'მობილური ნავიგაცია' : 'Mobile Navigation'}
+      className="lg:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-xl border-t border-slate-100 z-[3000] pb-safe shadow-[0_-8px_30px_rgba(0,0,0,0.08)]"
+    >
       {/* Scrollable Container */}
       <div 
         ref={scrollRef}
-        className="flex items-center space-x-1 overflow-x-auto custom-scrollbar-hide px-4 py-3 scroll-smooth"
+        className="flex items-center space-x-1 overflow-x-auto custom-scrollbar-hide pl-3 pr-14 py-2.5 scroll-smooth touch-pan-x"
+        style={{ WebkitOverflowScrolling: 'touch' }}
       >
         {allItems.map((item) => {
           const hasAccess = checkPermission(item.mode);
@@ -73,8 +89,12 @@ const MobileNav: React.FC<MobileNavProps> = ({
           return (
             <button
               key={item.mode}
+              ref={active ? activeBtnRef : undefined}
+              type="button"
+              data-mobile-nav-mode={item.mode}
+              aria-current={active ? 'page' : undefined}
               onClick={() => hasAccess && onSetAppMode(item.mode)}
-              className={`flex-shrink-0 flex flex-col items-center justify-center min-w-[70px] sm:min-w-[78px] md:min-w-[88px] h-14 rounded-2xl transition-all duration-200 relative ${
+              className={`flex-shrink-0 flex flex-col items-center justify-center min-w-[70px] sm:min-w-[78px] md:min-w-[88px] h-14 rounded-2xl transition-all duration-200 relative touch-manipulation select-none ${
                 active 
                   ? 'bg-indigo-600 shadow-lg shadow-indigo-200 text-white' 
                   : isHelp
@@ -100,9 +120,9 @@ const MobileNav: React.FC<MobileNavProps> = ({
         })}
       </div>
       
-      {/* Subtle Scroll Indicator for Tablet */}
-      <div className="hidden sm:flex absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-white/80 to-transparent pointer-events-none items-center justify-end px-1">
-        <div className="w-1 h-8 bg-slate-200/50 rounded-full" />
+      {/* Subtle Scroll Indicator for Mobile & Tablet */}
+      <div className="flex absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-white/90 to-transparent pointer-events-none items-center justify-end px-1">
+        <div className="w-1 h-8 bg-slate-200/60 rounded-full" />
       </div>
 
       <style>{`

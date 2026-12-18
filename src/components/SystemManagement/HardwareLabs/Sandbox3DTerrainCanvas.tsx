@@ -1623,18 +1623,84 @@ export const Sandbox3DTerrainCanvas: React.FC<Sandbox3DTerrainCanvasProps> = ({
         sphericalRef.current.radius = Math.max(40, Math.min(650, sphericalRef.current.radius + e.deltaY * 0.4));
     };
 
+    const pinchDistRef = useRef<number | null>(null);
+    const lastTouchPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+    const handleTouchStart = (e: React.TouchEvent) => {
+        if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinchDistRef.current = Math.hypot(dx, dy);
+            isDraggingRef.current = false;
+            return;
+        }
+        if (e.touches.length === 1) {
+            const t = e.touches[0];
+            pinchDistRef.current = null;
+            lastTouchPosRef.current = { x: t.clientX, y: t.clientY };
+            handleMouseDown({
+                clientX: t.clientX,
+                clientY: t.clientY,
+                shiftKey: false,
+            } as unknown as React.MouseEvent);
+        }
+    };
+
+    const handleTouchMove = (e: React.TouchEvent) => {
+        if (e.touches.length === 2 && viewMode === 'orbit') {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            if (pinchDistRef.current !== null) {
+                const delta = pinchDistRef.current - dist;
+                sphericalRef.current.radius = Math.max(40, Math.min(650, sphericalRef.current.radius + delta * 0.8));
+            }
+            pinchDistRef.current = dist;
+            return;
+        }
+        if (e.touches.length === 1) {
+            const t = e.touches[0];
+            lastTouchPosRef.current = { x: t.clientX, y: t.clientY };
+            handleMouseMove({
+                clientX: t.clientX,
+                clientY: t.clientY,
+                shiftKey: false,
+            } as unknown as React.MouseEvent);
+        }
+    };
+
+    const handleTouchEnd = (e: React.TouchEvent) => {
+        if (e.touches.length === 0) {
+            const wasPinch = pinchDistRef.current !== null;
+            pinchDistRef.current = null;
+            if (!wasPinch) {
+                handleMouseUp({
+                    clientX: lastTouchPosRef.current.x,
+                    clientY: lastTouchPosRef.current.y,
+                    shiftKey: false,
+                } as unknown as React.MouseEvent);
+            } else {
+                isDraggingRef.current = false;
+            }
+        }
+    };
+
     return (
         <div className="relative w-full h-full min-h-[420px] bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl select-none">
             {/* Three.js Canvas Container */}
             <div 
                 ref={containerRef}
                 style={{ cursor: isAddingSlopePoint3D ? 'crosshair' : isDraggingRef.current ? 'grabbing' : 'grab' }}
-                className="w-full h-full"
+                className="w-full h-full touch-none"
                 onMouseDown={handleMouseDown}
                 onMouseMove={handleMouseMove}
                 onMouseUp={handleMouseUp}
                 onMouseLeave={() => { isDraggingRef.current = false; }}
                 onWheel={handleWheel}
+                onTouchStart={handleTouchStart}
+                onTouchMove={handleTouchMove}
+                onTouchEnd={handleTouchEnd}
+                onTouchCancel={() => { isDraggingRef.current = false; pinchDistRef.current = null; }}
             />
 
             {/* TOP BAR: 2D/3D Mode Switcher & View Modes */}

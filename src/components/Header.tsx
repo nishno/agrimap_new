@@ -593,7 +593,7 @@ const Header: React.FC<HeaderProps> = ({
                 onWheel={handleMiddleWheel}
                 onMouseDown={handleBarMouseDown}
                 onClickCapture={handleBarClickCapture}
-                className={`flex-1 flex items-center justify-start gap-1 xl:gap-1.5 overflow-x-auto custom-scrollbar-hide flex-nowrap min-w-0 py-1 select-none ${
+                className={`flex-1 flex items-center justify-start gap-1 xl:gap-1.5 overflow-x-auto custom-scrollbar-hide flex-nowrap min-w-0 py-1 select-none touch-pan-x ${
                     isOverflowing
                         ? isDraggingBar
                             ? 'cursor-grabbing'

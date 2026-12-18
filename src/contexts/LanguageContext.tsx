@@ -2,7 +2,7 @@
 import React, { createContext, useContext, useState } from 'react';
 import { translations, Language } from '../translations';
 import { safeStorage } from '../services/storageService';
-import { translateUi, setUiLanguage } from '../i18n/runtime';
+import { translateUi, setUiLanguage, subscribeI18nReady, ensureLanguageDictionary, getI18nRevision } from '../i18n/runtime';
 
 
 import { defaultBillingCurrency } from '../billing/locale';
@@ -19,6 +19,7 @@ interface LanguageContextType {
   setCurrency: (c: Currency) => void;
   formatCurrency: (amount: number) => string;
   t: (key: string, params?: Record<string, string | number>) => string;
+  i18nRevision?: number;
 }
 
 const GLOBAL_CONTEXT_KEY = '__AGRIMAP_LANGUAGE_CONTEXT__';
@@ -63,11 +64,16 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   });
 
+  const [i18nRevision, setI18nRevision] = useState<number>(() => getI18nRevision());
+
   setUiLanguage(language);
   React.useEffect(() => {
+    const unsub = subscribeI18nReady(() => setI18nRevision(getI18nRevision()));
+    void ensureLanguageDictionary(language);
     if (typeof document !== 'undefined') {
       document.documentElement.lang = language;
     }
+    return unsub;
   }, [language]);
 
   const setLanguage = (lang: Language) => {
@@ -178,7 +184,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, region, setRegion, currency, setCurrency, formatCurrency, t }}>
+    <LanguageContext.Provider value={{ language, setLanguage, region, setRegion, currency, setCurrency, formatCurrency, t, i18nRevision }}>
       {children}
     </LanguageContext.Provider>
   );

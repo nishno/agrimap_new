@@ -1234,6 +1234,7 @@ export interface RecipeTankConfig {
 
 export interface NutritionPlan {
     id: string;
+    organizationId?: string;
     name: string;
     elements: PlanElement[];
     purpose: NutritionPlanPurpose;

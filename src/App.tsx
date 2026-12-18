@@ -23,9 +23,9 @@ const LogsView = React.lazy(() => import('./components/LogsView'));
 const ProfileView = React.lazy(() => import('./components/ProfileView'));
 const HelpAndGuideView = React.lazy(() => import('./components/HelpAndGuideView'));
 import LoginModal from './components/LoginModal';
-import RegistrationModal from './components/RegistrationModal';
+const RegistrationModal = React.lazy(() => import('./components/RegistrationModal'));
 import PostRegistrationChoiceModal from './components/PostRegistrationChoiceModal';
-import LocalServerModal from './components/LocalServerModal';
+const LocalServerModal = React.lazy(() => import('./components/LocalServerModal'));
 const AiBalanceTopUpModal = React.lazy(() => import('./components/AiBalanceTopUpModal'));
 const AiKeyDiagnosticsModal = React.lazy(() => import('./components/AiKeyDiagnosticsModal').then(m => ({ default: m.AiKeyDiagnosticsModal })));
 const AiManagementConsoleModal = React.lazy(() => import('./components/AiManagementConsoleModal').then(m => ({ default: m.AiManagementConsoleModal })));
@@ -35,7 +35,7 @@ import { SmartOfflineDisconnectModal, ReSyncNotificationPrompt } from './compone
 import TicketManager from './components/TicketManager';
 import { generateAgriBusinessAnalysis, analyzePlantDisease, generateDocumentComparison, generateSoilAnalysis } from './services/geminiService';
 const DataStateAuditor = React.lazy(() => import('./components/SystemManagement/DataStateAuditor'));
-import { SyncConflictModal } from './components/SystemManagement/SyncConflictModal';
+const SyncConflictModal = React.lazy(() => import('./components/SystemManagement/SyncConflictModal').then(m => ({ default: m.SyncConflictModal })));
 const HardwareLabs = React.lazy(() => import('./components/SystemManagement/HardwareLabs'));
 const ExternalModuleModal = React.lazy(() => import('./components/ExternalModuleModal').then(m => ({ default: m.ExternalModuleModal })));
 import { ExternalBridgeSettingsModal } from './components/ExternalBridgeSettingsModal';
@@ -43,7 +43,7 @@ import { launchExternalModule, openExternalBridgeSettings, type PreparedBridgeSe
 import type { DeviceRegistryRecord, ExternalModuleId, ExternalTelemetryReturn } from './types/hardwareContract';
 import { FloatingLabsSwitcher } from './components/SystemManagement/FloatingLabsSwitcher';
 const RootAdminView = React.lazy(() => import('./components/RootAdminView'));
-import { MapComponentProps } from './components/MapComponent';
+import type { MapComponentProps } from './components/MapComponent';
 import { safeStorage } from './services/storageService';
 import { initGlobalHardwareScannerListener } from './utils/hardwareScannerBus';
 import { resolveCompanyTicketOrJoin } from './utils/companyTicketActions';
@@ -52,7 +52,7 @@ import { ArrowLeft, Sun, Moon } from 'lucide-react';
 import { checkModuleAccess, canUseManagementTools, canUseDraftPlanner, JoinRequest, User, Organization, Membership, AppMode, SystemLog, InventoryItem, InventoryTransaction, HarvestEvent, HarvestEntry, Pallet, HarvestLog, Account, Transaction, Role, Employee, DailyLogEntry, WorkAssignment, Machinery, EmployeeGroup, ForumPost, Listing, Bid, Review, Alert, Project, ProjectData, PlantationFeature, Layer, AreaPlantationFeature, NutritionPlan, PlanExecution, DashboardWidget, ActiveDrawingTool, FeatureType, LinePlantationFeature, SeedlingPlantationFeature, VarietyRule, AiReport, SoilAnalysisResult, UploadedDocument, PlantDiseaseAnalysis, SoilData, AnalysisResult, GroundingSource, AssistantMessage, NotePlantationFeature, Permission, ALL_PERMISSIONS, Supplier, PurchaseOrder, OperationalLog, Note, UserRole, OrganizationTicket, WorkExperience, Crop, isValidCoordinate, LocalServerConfig, MaterialUsed, AssignedVehicle, StockTransaction, HarvestedProduce } from './types';
 const MyWorkView = React.lazy(() => import('./components/MyWorkView'));
 const DraftPlanner = React.lazy(() => import('./worker/DraftPlanner'));
-import { CreateOrganizationModal } from './components/CreateOrganizationModal';
+const CreateOrganizationModal = React.lazy(() => import('./components/CreateOrganizationModal').then(m => ({ default: m.CreateOrganizationModal })));
 import { useJoinRequests, approveJoinRequestTransactional, declineJoinRequest } from './worker/joinRequestsService';
 import { useLanguage } from './contexts/LanguageContext';
 import { Toaster, toast } from 'sonner';
@@ -71,15 +71,16 @@ import { useFirebaseData } from './hooks/useFirebaseData';
 import { FirebaseDataProvider, useFirebaseDataContext } from './contexts/FirebaseDataContext';
 import { GlobalDataInterceptorProvider } from './contexts/GlobalDataInterceptorContext';
 import { useAiAssistant } from './hooks/useAiAssistant';
-import GlobalAssistantPanel from './components/GlobalAssistantPanel';
+const GlobalAssistantPanel = React.lazy(() => import('./components/GlobalAssistantPanel'));
 import { getSavedDashboardLayout, saveDashboardLayout } from './utils/dashboardLayoutStorage';
-import FloatingCommunicationHub, { LiveMapShowcase } from './components/FloatingCommunicationHub';
+import type { LiveMapShowcase } from './components/FloatingCommunicationHub';
+const FloatingCommunicationHub = React.lazy(() => import('./components/FloatingCommunicationHub'));
 import LiveMapShowcaseOverlay from './components/LiveMapShowcaseOverlay';
 import { useProjectManagement } from './hooks/useProjectManagement';
 import { handleFirestoreError, sanitizeFeatureForFirestore, sanitizeOrganizationForFirestore, testFirebaseConnection, sanitizeObject } from './lib/firebaseUtils';
 const AdvancedAnalytics = React.lazy(() => import('./features/AdvancedAnalytics').then(m => ({ default: m.AdvancedAnalytics })));
 import { ThemeProvider, useAppTheme } from './contexts/ThemeContext';
-import GlobalSpotlightSearch from './components/GlobalSpotlightSearch';
+const GlobalSpotlightSearch = React.lazy(() => import('./components/GlobalSpotlightSearch'));
 
 import { USE_FIREBASE } from './config';
 import { LockClosedIcon } from './components/Icons';
@@ -7874,76 +7875,82 @@ const App: React.FC = () => {
 
                 <div className="pointer-events-none z-[8500]">
                     <div className="pointer-events-auto">
-                        <GlobalAssistantPanel 
-                            messages={assistantMessages}
-                            onSendCommand={(cmd) => handleSendCommand(cmd, {
-                                onAddTask: handleAddTask,
-                                onAddNote: handleAddNote,
-                                onAddReminder: handleAddReminder,
-                                harvestEntries: harvestEntries || [],
-                                workAssignments: workAssignments || [],
-                                inventoryItems: inventoryItems || [],
-                                notes: notes || [],
-                                setAppMode: setAppMode,
-                                activeOrgId: activeOrgId,
-                                activeOrgName: activeOrg?.name,
-                                isSystemAdmin: isSystemAdmin,
-                                currentUser: currentUser,
-                                organizations: organizations || [],
-                                plantationFeatures: currentOrgFeatures || plantationFeatures || [],
-                                employees: employees || [],
-                                machinery: machinery || [],
-                                nutritionPlans: nutritionPlans || [],
-                                assistantMode: assistantMode
-                            })}
-                            isLoading={isAssistantLoading}
-                            activeModuleName={appMode ? appMode.charAt(0).toUpperCase() + appMode.slice(1) : 'Dashboard'}
-                            notes={notes || []}
-                            onAddNote={handleAddNote}
-                            onDeleteNote={handleDeleteNote}
-                            onDeleteMultipleNotes={handleDeleteMultipleNotes}
-                            activeOrgId={activeOrgId}
-                            activeOrgName={activeOrg?.name}
-                            currentUser={currentUser}
-                            isSystemAdmin={isSystemAdmin}
-                            isRoot={isRoot}
-                            activeOrgRole={memberships.find(m => m.organizationId === activeOrgId)?.role}
-                            onOpenChat={handleOpenChatHub}
-                            onOpenMeet={handleOpenMeetHub}
-                            currentAiMode={assistantMode}
-                            onSetAiMode={setAssistantMode}
-                            organizations={organizations || []}
-                            workAssignments={workAssignments || []}
-                            harvestEntries={harvestEntries || []}
-                            plantationFeatures={currentOrgFeatures || plantationFeatures || []}
-                            employees={employees || []}
-                            machinery={machinery || []}
-                            nutritionPlans={nutritionPlans || []}
-                            onNavigateToTasks={() => setAppMode('tasks' as any)}
-                            onNavigateMode={(mode) => setAppMode(mode as any)}
-                            onAddTask={canManageActiveOrg ? handleAddTask : undefined}
-                            onAddNutritionPlan={canManageActiveOrg ? handleUpsertNutritionPlan : undefined}
-                            onOpenFeedbackAgent={currentUser ? () => setIsFeedbackAgentOpen(true) : undefined}
-                        />
+                        <React.Suspense fallback={null}>
+                            <GlobalAssistantPanel 
+                                messages={assistantMessages}
+                                onSendCommand={(cmd) => handleSendCommand(cmd, {
+                                    onAddTask: handleAddTask,
+                                    onAddNote: handleAddNote,
+                                    onAddReminder: handleAddReminder,
+                                    harvestEntries: harvestEntries || [],
+                                    workAssignments: workAssignments || [],
+                                    inventoryItems: inventoryItems || [],
+                                    notes: notes || [],
+                                    setAppMode: setAppMode,
+                                    activeOrgId: activeOrgId,
+                                    activeOrgName: activeOrg?.name,
+                                    isSystemAdmin: isSystemAdmin,
+                                    currentUser: currentUser,
+                                    organizations: organizations || [],
+                                    plantationFeatures: currentOrgFeatures || plantationFeatures || [],
+                                    employees: employees || [],
+                                    machinery: machinery || [],
+                                    nutritionPlans: nutritionPlans || [],
+                                    assistantMode: assistantMode
+                                })}
+                                isLoading={isAssistantLoading}
+                                activeModuleName={appMode ? appMode.charAt(0).toUpperCase() + appMode.slice(1) : 'Dashboard'}
+                                notes={notes || []}
+                                onAddNote={handleAddNote}
+                                onDeleteNote={handleDeleteNote}
+                                onDeleteMultipleNotes={handleDeleteMultipleNotes}
+                                activeOrgId={activeOrgId}
+                                activeOrgName={activeOrg?.name}
+                                currentUser={currentUser}
+                                isSystemAdmin={isSystemAdmin}
+                                isRoot={isRoot}
+                                activeOrgRole={memberships.find(m => m.organizationId === activeOrgId)?.role}
+                                onOpenChat={handleOpenChatHub}
+                                onOpenMeet={handleOpenMeetHub}
+                                currentAiMode={assistantMode}
+                                onSetAiMode={setAssistantMode}
+                                organizations={organizations || []}
+                                workAssignments={workAssignments || []}
+                                harvestEntries={harvestEntries || []}
+                                plantationFeatures={currentOrgFeatures || plantationFeatures || []}
+                                employees={employees || []}
+                                machinery={machinery || []}
+                                nutritionPlans={nutritionPlans || []}
+                                onNavigateToTasks={() => setAppMode('tasks' as any)}
+                                onNavigateMode={(mode) => setAppMode(mode as any)}
+                                onAddTask={canManageActiveOrg ? handleAddTask : undefined}
+                                onAddNutritionPlan={canManageActiveOrg ? handleUpsertNutritionPlan : undefined}
+                                onOpenFeedbackAgent={currentUser ? () => setIsFeedbackAgentOpen(true) : undefined}
+                            />
+                        </React.Suspense>
                     </div>
                 </div>
 
                 {/* Floating Collaborative Communication & Video Hub */}
-                <FloatingCommunicationHub
-                    isOpen={isCommunicationHubOpen}
-                    onClose={() => setIsCommunicationHubOpen(false)}
-                    currentUser={currentUser}
-                    initialTab={communicationHubInitialTab}
-                    employees={employees}
-                    organizations={organizations}
-                    allUsers={allUsers}
-                    plantationFeatures={currentOrgFeatures}
-                    activeMapCenter={mapCenter}
-                    onStartMapDrawShowcase={handleStartMapDrawShowcase}
-                    activeShowcases={liveMapShowcases}
-                    onAddShowcase={handleAddShowcase}
-                    onClearShowcases={handleClearShowcases}
-                />
+                {isCommunicationHubOpen && (
+                    <React.Suspense fallback={null}>
+                        <FloatingCommunicationHub
+                            isOpen={isCommunicationHubOpen}
+                            onClose={() => setIsCommunicationHubOpen(false)}
+                            currentUser={currentUser}
+                            initialTab={communicationHubInitialTab}
+                            employees={employees}
+                            organizations={organizations}
+                            allUsers={allUsers}
+                            plantationFeatures={currentOrgFeatures}
+                            activeMapCenter={mapCenter}
+                            onStartMapDrawShowcase={handleStartMapDrawShowcase}
+                            activeShowcases={liveMapShowcases}
+                            onAddShowcase={handleAddShowcase}
+                            onClearShowcases={handleClearShowcases}
+                        />
+                    </React.Suspense>
+                )}
 
                 {/* Live Interactive Map Drawing Showcase Overlay */}
                 <LiveMapShowcaseOverlay 
@@ -8092,15 +8099,19 @@ const App: React.FC = () => {
                     />
                 </React.Suspense>
             )}
-            <SyncConflictModal 
-                isOpen={isSyncConflictModalOpen} 
-                onClose={() => setIsSyncConflictModalOpen(false)} 
-                onPushToCloud={handlePushToFirestore} 
-                onOpenDetailedAuditor={() => {
-                    setIsSyncConflictModalOpen(false);
-                    setIsDataStateAuditorOpen(true);
-                }}
-            />
+            {isSyncConflictModalOpen && (
+                <React.Suspense fallback={null}>
+                    <SyncConflictModal 
+                        isOpen={isSyncConflictModalOpen} 
+                        onClose={() => setIsSyncConflictModalOpen(false)} 
+                        onPushToCloud={handlePushToFirestore} 
+                        onOpenDetailedAuditor={() => {
+                            setIsSyncConflictModalOpen(false);
+                            setIsDataStateAuditorOpen(true);
+                        }}
+                    />
+                </React.Suspense>
+            )}
             <LoginModal 
                 isOpen={isLoginModalOpen} 
                 onClose={() => setIsLoginModalOpen(false)} 
@@ -8109,38 +8120,46 @@ const App: React.FC = () => {
                 onEmailLogin={handleEmailLogin}
                 onResetPassword={handleResetPassword}
             />
-            <RegistrationModal 
-                isOpen={isRegisterModalOpen} 
-                onClose={() => setIsRegisterModalOpen(false)} 
-                onRegister={handleRegister} 
-                onGoogleLogin={handleGoogleLogin}
-                onAddPost={handleAddPost}
-                organizations={discoverableOrganizations}
-                currentUser={currentUser}
-                onAddOrg={handleAddOrg}
-            />
-            <CreateOrganizationModal
-                isOpen={isDraftCreateOrgModalOpen}
-                onClose={() => setIsDraftCreateOrgModalOpen(false)}
-                user={currentUser}
-                organizations={organizations}
-                memberships={memberships}
-                onAddOrg={(org, mem, selectedCrops) => {
-                    handleAddOrg(org, mem, selectedCrops);
-                    setIsDraftCreateOrgModalOpen(false);
-                }}
-                onDeleteOrganization={handleDeleteOrganization}
-                onToggleCancelOrg={handleToggleCancelOrg}
-                onSwitchOrg={handleSwitchOrg}
-                onUpdateUser={handleUpdateUser}
-                onStartMapRegistration={(regData) => {
-                    setIsDraftCreateOrgModalOpen(false);
-                    setPendingOrgData(regData);
-                    setAppMode('design');
-                    setActiveDrawingTool({ tool: 'boundary', color: '#16a34a' });
-                    setIsRegisteringOnMap(true);
-                }}
-            />
+            {isRegisterModalOpen && (
+                <React.Suspense fallback={null}>
+                    <RegistrationModal 
+                        isOpen={isRegisterModalOpen} 
+                        onClose={() => setIsRegisterModalOpen(false)} 
+                        onRegister={handleRegister} 
+                        onGoogleLogin={handleGoogleLogin}
+                        onAddPost={handleAddPost}
+                        organizations={discoverableOrganizations}
+                        currentUser={currentUser}
+                        onAddOrg={handleAddOrg}
+                    />
+                </React.Suspense>
+            )}
+            {isDraftCreateOrgModalOpen && (
+                <React.Suspense fallback={null}>
+                    <CreateOrganizationModal
+                        isOpen={isDraftCreateOrgModalOpen}
+                        onClose={() => setIsDraftCreateOrgModalOpen(false)}
+                        user={currentUser}
+                        organizations={organizations}
+                        memberships={memberships}
+                        onAddOrg={(org, mem, selectedCrops) => {
+                            handleAddOrg(org, mem, selectedCrops);
+                            setIsDraftCreateOrgModalOpen(false);
+                        }}
+                        onDeleteOrganization={handleDeleteOrganization}
+                        onToggleCancelOrg={handleToggleCancelOrg}
+                        onSwitchOrg={handleSwitchOrg}
+                        onUpdateUser={handleUpdateUser}
+                        onStartMapRegistration={(regData) => {
+                            setIsDraftCreateOrgModalOpen(false);
+                            setPendingOrgData(regData);
+                            setAppMode('design');
+                            setActiveDrawingTool({ tool: 'boundary', color: '#16a34a' });
+                            setIsRegisteringOnMap(true);
+                        }}
+                    />
+                </React.Suspense>
+            )}
             
             <TicketManager 
                 isOpen={isTicketManagerOpen}
@@ -8165,20 +8184,24 @@ const App: React.FC = () => {
                 onClose={() => setIsSaveModalOpen(false)} 
                 onSave={handleSaveProject} 
             />
-            <LocalServerModal 
-                isOpen={isLocalServerModalOpen}
-                onClose={() => setIsLocalServerModalOpen(false)}
-                config={localServerConfig}
-                onSave={(newConfig) => {
-                    setLocalServerConfig(newConfig);
-                    localStorage.setItem('agrimap-local-config', JSON.stringify(newConfig));
-                    toast.success("Network & AI Engine settings saved");
-                }}
-                onPushToCloud={handlePushToCloud}
-                currentUser={currentUser}
-                activeOrganization={organizations.find(o => o.id === activeOrgId) || null}
-                isKa={language === 'ka'}
-            />
+            {isLocalServerModalOpen && (
+                <React.Suspense fallback={null}>
+                    <LocalServerModal 
+                        isOpen={isLocalServerModalOpen}
+                        onClose={() => setIsLocalServerModalOpen(false)}
+                        config={localServerConfig}
+                        onSave={(newConfig) => {
+                            setLocalServerConfig(newConfig);
+                            localStorage.setItem('agrimap-local-config', JSON.stringify(newConfig));
+                            toast.success("Network & AI Engine settings saved");
+                        }}
+                        onPushToCloud={handlePushToCloud}
+                        currentUser={currentUser}
+                        activeOrganization={organizations.find(o => o.id === activeOrgId) || null}
+                        isKa={language === 'ka'}
+                    />
+                </React.Suspense>
+            )}
             <SmartOfflineDisconnectModal 
                 isOpen={showSmartDisconnectModal}
                 onClose={() => setShowSmartDisconnectModal(false)}
@@ -8214,50 +8237,54 @@ const App: React.FC = () => {
                     }
                 }}
             />
-            <GlobalSpotlightSearch 
-                isOpen={isSpotlightOpen}
-                onClose={() => setIsSpotlightOpen(false)}
-                appMode={appMode}
-                onSetAppMode={setAppMode}
-                currentUser={currentUser}
-                plantationFeatures={plantationFeatures}
-                employees={employees}
-                workAssignments={workAssignments}
-                inventoryItems={inventoryItems}
-                harvestEntries={harvestEntries}
-                organizations={organizations}
-                allUsers={allUsers}
-                machinery={machinery}
-                notes={notes}
-                onOpenTicketManager={() => setIsTicketManagerOpen(true)}
-                onOpenProfile={() => setAppMode('profile')}
-                onOpenNotifications={() => setIsNotificationHubOpen(true)}
-                onOpenSaveProject={() => setIsSaveModalOpen(true)}
-                onOpenProjects={() => setIsProjectManagerOpen(true)}
-                onOpenHelp={() => setAppMode('guide')}
-                onOpenChat={handleOpenChatHub}
-                onOpenMeet={handleOpenMeetHub}
-                onOpenLocalServerConfig={() => setIsLocalServerModalOpen(true)}
-                onOpenThemeStudio={() => {
-                    toggleDarkLight();
-                }}
-                onToggleOffline={handleToggleOffline}
-                isManualOffline={isManualOffline}
-                onPushToCloud={handlePushToFirestore}
-                pendingSyncCount={pendingSyncCount}
-                onOpenDataAuditor={() => setIsDataStateAuditorOpen(true)}
-                onOpenHomepage={() => setAppMode('dashboard')}
-                onSetMapCenter={(center) => setMapCenter(center)}
-                onSetMapZoom={(zoom) => setMapZoom(zoom)}
-                onSelectFeatureId={(id) => {
-                    setSelectedFeatureIds([id]);
-                    setHighlightedFeatureIds([id]);
-                }}
-                onOpenVoiceNotes={() => {
-                    setAppMode('tools');
-                }}
-                onStartMapDrawShowcase={handleStartMapDrawShowcase}
-            />
+            {isSpotlightOpen && (
+                <React.Suspense fallback={null}>
+                    <GlobalSpotlightSearch 
+                        isOpen={isSpotlightOpen}
+                        onClose={() => setIsSpotlightOpen(false)}
+                        appMode={appMode}
+                        onSetAppMode={setAppMode}
+                        currentUser={currentUser}
+                        plantationFeatures={plantationFeatures}
+                        employees={employees}
+                        workAssignments={workAssignments}
+                        inventoryItems={inventoryItems}
+                        harvestEntries={harvestEntries}
+                        organizations={organizations}
+                        allUsers={allUsers}
+                        machinery={machinery}
+                        notes={notes}
+                        onOpenTicketManager={() => setIsTicketManagerOpen(true)}
+                        onOpenProfile={() => setAppMode('profile')}
+                        onOpenNotifications={() => setIsNotificationHubOpen(true)}
+                        onOpenSaveProject={() => setIsSaveModalOpen(true)}
+                        onOpenProjects={() => setIsProjectManagerOpen(true)}
+                        onOpenHelp={() => setAppMode('guide')}
+                        onOpenChat={handleOpenChatHub}
+                        onOpenMeet={handleOpenMeetHub}
+                        onOpenLocalServerConfig={() => setIsLocalServerModalOpen(true)}
+                        onOpenThemeStudio={() => {
+                            toggleDarkLight();
+                        }}
+                        onToggleOffline={handleToggleOffline}
+                        isManualOffline={isManualOffline}
+                        onPushToCloud={handlePushToFirestore}
+                        pendingSyncCount={pendingSyncCount}
+                        onOpenDataAuditor={() => setIsDataStateAuditorOpen(true)}
+                        onOpenHomepage={() => setAppMode('dashboard')}
+                        onSetMapCenter={(center) => setMapCenter(center)}
+                        onSetMapZoom={(zoom) => setMapZoom(zoom)}
+                        onSelectFeatureId={(id) => {
+                            setSelectedFeatureIds([id]);
+                            setHighlightedFeatureIds([id]);
+                        }}
+                        onOpenVoiceNotes={() => {
+                            setAppMode('tools');
+                        }}
+                        onStartMapDrawShowcase={handleStartMapDrawShowcase}
+                    />
+                </React.Suspense>
+            )}
             <FieldManagerModal 
                 isOpen={isProjectManagerOpen} 
                 onClose={() => setIsProjectManagerOpen(false)} 

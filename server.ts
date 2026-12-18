@@ -1156,15 +1156,26 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     if (!['https:', 'http:'].includes(parsed.protocol)) {
       return { ok: false, error: 'Only http:// and https:// webhook URLs are allowed.' };
     }
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === '169.254.169.254' ||
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const isPrivateOrLoopback =
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
       host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80:') ||
       host === 'metadata.google.internal' ||
       host === 'metadata' ||
-      host === '100.100.100.200'
-    ) {
-      return { ok: false, error: 'Blocked internal metadata host for security.' };
+      host === '100.100.100.200';
+    if (isPrivateOrLoopback) {
+      return { ok: false, error: 'Blocked internal, loopback, or private network host for security.' };
     }
     return { ok: true, url: parsed };
   };

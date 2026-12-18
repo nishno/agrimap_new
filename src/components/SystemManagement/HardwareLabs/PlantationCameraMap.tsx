@@ -148,6 +148,7 @@ export const PlantationCameraMap: React.FC<PlantationCameraMapProps> = ({
     const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const [isPanning, setIsPanning] = useState(false);
     const [startPan, setStartPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+    const touchPinchRef = useRef<{ dist: number; zoom: number } | null>(null);
 
     // Layer toggles
     const [showAllCones, setShowAllCones] = useState(true);
@@ -863,7 +864,7 @@ export const PlantationCameraMap: React.FC<PlantationCameraMapProps> = ({
             ) : (
                 /* VECTOR CAD SVG MODE */
                 <div 
-                    className="relative w-full h-[460px] bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl select-none"
+                    className="relative w-full h-[460px] bg-slate-950 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl select-none touch-none"
                     style={{ cursor: toolMode === 'add_camera' ? 'crosshair' : 'default' }}
                     onMouseDown={(e) => {
                         if (e.button === 0 && e.shiftKey) {
@@ -881,6 +882,39 @@ export const PlantationCameraMap: React.FC<PlantationCameraMapProps> = ({
                     }}
                     onMouseUp={() => setIsPanning(false)}
                     onMouseLeave={() => setIsPanning(false)}
+                    onTouchStart={(e) => {
+                        if (e.touches.length === 2) {
+                            const dx = e.touches[0].clientX - e.touches[1].clientX;
+                            const dy = e.touches[0].clientY - e.touches[1].clientY;
+                            touchPinchRef.current = { dist: Math.hypot(dx, dy), zoom: zoomLevel };
+                            setIsPanning(false);
+                        } else if (e.touches.length === 1 && toolMode !== 'add_camera') {
+                            touchPinchRef.current = null;
+                            setIsPanning(true);
+                            setStartPan({
+                                x: e.touches[0].clientX - panOffset.x,
+                                y: e.touches[0].clientY - panOffset.y
+                            });
+                        }
+                    }}
+                    onTouchMove={(e) => {
+                        if (e.touches.length === 2 && touchPinchRef.current) {
+                            const dx = e.touches[0].clientX - e.touches[1].clientX;
+                            const dy = e.touches[0].clientY - e.touches[1].clientY;
+                            const dist = Math.hypot(dx, dy);
+                            const scale = dist / (touchPinchRef.current.dist || 1);
+                            setZoomLevel(Math.max(0.4, Math.min(4, Number((touchPinchRef.current.zoom * scale).toFixed(2)))));
+                        } else if (e.touches.length === 1 && isPanning) {
+                            setPanOffset({
+                                x: e.touches[0].clientX - startPan.x,
+                                y: e.touches[0].clientY - startPan.y
+                            });
+                        }
+                    }}
+                    onTouchEnd={() => {
+                        setIsPanning(false);
+                        touchPinchRef.current = null;
+                    }}
                 >
                     <svg
                         ref={svgRef}

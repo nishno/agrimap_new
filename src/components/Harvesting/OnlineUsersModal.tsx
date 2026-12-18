@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PresenceUser } from '../../../new_engine/types';
+import { PresenceUser } from '../../new_engine/realtime/types';
 import { XIcon } from '../Icons';
 import { Users, Wifi, Shield, Activity, Clock, CheckCircle2, Search, Smartphone } from 'lucide-react';
 

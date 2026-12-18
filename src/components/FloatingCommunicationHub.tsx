@@ -549,7 +549,7 @@ export const FloatingCommunicationHub: React.FC<FloatingCommunicationHubProps> =
         return (
             <div 
                 id="floating-communication-minimized-pill"
-                className="fixed bottom-6 left-6 z-[9500] bg-slate-900/95 text-white backdrop-blur-md rounded-2xl shadow-2xl border border-slate-700/60 p-2.5 flex items-center gap-3 animate-in fade-in slide-in-from-bottom-4 duration-200 cursor-pointer hover:bg-slate-800 transition-all select-none"
+                className="fixed bottom-24 lg:bottom-6 left-3 sm:left-6 z-[9500] bg-slate-900/95 text-white backdrop-blur-md rounded-2xl shadow-2xl border border-slate-700/60 p-2.5 flex items-center gap-3 animate-in fade-in slide-in-from-bottom-4 duration-200 cursor-pointer hover:bg-slate-800 transition-all select-none"
                 onClick={() => setIsMinimized(false)}
             >
                 <div className="flex items-center gap-2">

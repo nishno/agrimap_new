@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { PresenceEngine } from '../../new_engine/PresenceEngine';
-import { PresenceUser } from '../../new_engine/types';
+import { PresenceEngine } from '../new_engine/realtime/PresenceEngine';
+import { PresenceUser } from '../new_engine/realtime/types';
 import { Users, Eye, CheckCircle2, ShieldCheck } from 'lucide-react';
 
 export interface ActiveUserSession {

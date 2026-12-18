@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { HarvestEvent, HarvestEntry, Employee } from '../../types';
-import { WorkerLog } from '../../../new_engine/WorkerLogBridge';
-import { DeltaLogEntry } from '../../../new_engine/types';
+import { WorkerLog } from '../../new_engine/realtime/WorkerLogBridge';
+import { DeltaLogEntry } from '../../new_engine/realtime/types';
 import { XIcon } from '../Icons';
 import { History, RotateCcw, Clock, ShieldCheck, UserCheck, AlertCircle, Search, User, FileText, Scale, Trash2, RefreshCw, Filter, Tag } from 'lucide-react';
 import { toast } from 'sonner';
