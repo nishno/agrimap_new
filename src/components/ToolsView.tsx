@@ -33,7 +33,7 @@ import ScannedIdCardModal from './ScannedIdCardModal';
 import { findMatchingEmployee } from '../utils/employeeMatching';
 import type { MapComponentProps } from './MapComponent';
 import { GoogleSheetsModal, GoogleSheetsModuleType } from './GoogleSheetsModal';
-import { FileSpreadsheet, ChevronLeft, ChevronRight, Bot } from 'lucide-react';
+import { FileSpreadsheet, ChevronLeft, ChevronRight, Bot, CloudRain } from 'lucide-react';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
 import { finalFirebaseConfig as firebaseConfig } from '../firebase'; 
@@ -44,7 +44,11 @@ import { FeedbackAiAgentHub } from './FeedbackAiAgentHub';
 import { loadFeedbackTickets } from '../services/aiGovernanceService';
 import { canAccessFeedbackAgentHub } from '../utils/feedbackAccess';
 
-export type ToolsTab = 'ai_tools' | 'system' | 'logs' | 'super_admin' | 'feedback_agent' | 'root';
+const WeatherStationLab = React.lazy(() =>
+    import('./SystemManagement/HardwareLabs/WeatherStationLab').then((m) => ({ default: m.WeatherStationLab }))
+);
+
+export type ToolsTab = 'ai_tools' | 'weather_station' | 'system' | 'logs' | 'super_admin' | 'feedback_agent' | 'root';
 
 export interface ToolsViewProps {
     roles: Role[];
@@ -231,7 +235,7 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
         window.setTimeout(updateTabScrollState, 220);
     }, [updateTabScrollState]);
 
-    const isWideTab = activeTab === 'logs' || activeTab === 'super_admin';
+    const isWideTab = activeTab === 'logs' || activeTab === 'super_admin' || activeTab === 'weather_station';
 
     return (
         <main className="flex-1 bg-slate-50 overflow-y-auto p-4 md:p-8 safe-area-bottom">
@@ -279,6 +283,15 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
                             className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'ai_tools' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
                         >
                             {isKa ? 'AI ანალიზის ხელსაწყოები' : 'AI Analysis Tools'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('weather_station')}
+                            data-active={activeTab === 'weather_station' ? "true" : "false"}
+                            className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${activeTab === 'weather_station' ? 'bg-sky-600 text-white shadow-md' : 'text-sky-700 hover:bg-sky-50 hover:text-sky-900'}`}
+                        >
+                            <CloudRain className="w-3.5 h-3.5" />
+                            <span>{isKa ? 'ამინდის სადგური' : 'Weather Station'}</span>
                         </button>
                         <button
                             type="button"
@@ -353,6 +366,14 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
 
                 <div className="animate-fade-in">
                     {activeTab === 'ai_tools' && <AiToolsManager {...props} />}
+                    {activeTab === 'weather_station' && (
+                        <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">{isKa ? 'იტვირთება ამინდის სადგური...' : 'Loading Weather Station...'}</div>}>
+                            <WeatherStationLab
+                                mapCenter={props.mapProps?.center || [41.9023, 44.5]}
+                                plantationFeatures={props.plantationFeatures || []}
+                            />
+                        </React.Suspense>
+                    )}
                     {activeTab === 'system' && <SystemBackupManager onExport={onExportBackup} onImport={onImportBackup} onClearMap={props.onClearMap} onResetSystem={props.onResetSystem} isRoot={props.isRoot} />}
                     {activeTab === 'logs' && renderLogsView && (
                         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">

@@ -79,6 +79,7 @@ import LiveMapShowcaseOverlay from './components/LiveMapShowcaseOverlay';
 import { useProjectManagement } from './hooks/useProjectManagement';
 import { handleFirestoreError, sanitizeFeatureForFirestore, sanitizeOrganizationForFirestore, testFirebaseConnection, sanitizeObject } from './lib/firebaseUtils';
 const AdvancedAnalytics = React.lazy(() => import('./features/AdvancedAnalytics').then(m => ({ default: m.AdvancedAnalytics })));
+const WeatherStationLab = React.lazy(() => import('./components/SystemManagement/HardwareLabs/WeatherStationLab').then(m => ({ default: m.WeatherStationLab })));
 import { ThemeProvider, useAppTheme } from './contexts/ThemeContext';
 const GlobalSpotlightSearch = React.lazy(() => import('./components/GlobalSpotlightSearch'));
 
@@ -261,7 +262,7 @@ const App: React.FC = () => {
     const [foundersInitialTab, setFoundersInitialTab] = useState<VaultTab | null>(null);
     const [toolsInitialTab, setToolsInitialTab] = useState<ToolsTab | null>(null);
     const { isDark: isAppDark, toggleDarkLight } = useAppTheme();
-    const [labTab, setLabTab] = useState<'hardware' | 'devices_map' | 'analytics'>('hardware');
+    const [labTab, setLabTab] = useState<'hardware' | 'devices_map' | 'weather_station' | 'analytics'>('hardware');
     const [hardwareSubTab, setHardwareSubTab] = useState<string>(() => {
         return safeStorage.getItem('agrimap_hardware_subtab') || 'bluetooth';
     });
@@ -451,9 +452,13 @@ const App: React.FC = () => {
         const handleSetMode = (e: any) => {
             if (e.detail) {
                 if (e.detail === 'labs') {
-                    setLabTab('hardware');
                     const saved = safeStorage.getItem('agrimap_hardware_subtab');
-                    if (saved) setHardwareSubTab(saved);
+                    if (saved === 'weather' || saved === 'weather_station') {
+                        setLabTab('weather_station');
+                    } else {
+                        setLabTab('hardware');
+                        if (saved) setHardwareSubTab(saved);
+                    }
                 }
                 setAppMode(e.detail);
             }
@@ -465,7 +470,11 @@ const App: React.FC = () => {
                 safeStorage.setItem('agrimap_hardware_subtab', tab);
                 localStorage.setItem('agrimap_hardware_subtab', tab);
             } catch (_) {}
-            setLabTab('hardware');
+            if (tab === 'weather' || tab === 'weather_station') {
+                setLabTab('weather_station');
+            } else {
+                setLabTab('hardware');
+            }
             setAppMode('labs');
         };
 
@@ -7313,6 +7322,23 @@ const App: React.FC = () => {
                                                 : 'Discover online LAN NVRs, IP cameras, drones, GPS rovers, soil probes, and weather stations and integrate them into the system.'}
                                         </p>
                                     </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHardwareSubTab('weather');
+                                            setLabTab('weather_station');
+                                        }}
+                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-sky-600 transition-colors cursor-pointer space-y-2"
+                                    >
+                                        <div className="text-xs font-mono uppercase tracking-wider text-sky-700">Weather Station</div>
+                                        <div className="text-base font-bold text-[#163022]">{language === 'ka' ? 'ამინდის სადგური და მიკროკლიმატი' : 'Weather Station & Microclimate Lab'}</div>
+                                        <p className="text-xs text-[#4A6753]">
+                                            {language === 'ka'
+                                                ? 'ლაივ ამინდი, ყინვის რისკები, LoRaWAN სენსორები, ისტორიული ლოგები და AI აგრო-კლიმატის ანალიზი.'
+                                                : 'Live weather telemetry, frost risk alerts, LoRaWAN stations, historical logs, and AI microclimate diagnostics.'}
+                                        </p>
+                                    </button>
                                 </div>
                             </div>
                         </main>
@@ -7363,6 +7389,24 @@ const App: React.FC = () => {
                                         className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer bg-white text-[#244130] border border-[#CFDCCB] hover:bg-cyan-600 hover:text-white hover:border-cyan-700 shadow-2xs"
                                     >
                                         📡 {language === 'ka' ? 'ქსელის სკანერი' : 'Network Scanner'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHardwareSubTab('weather');
+                                            setLabTab('weather_station');
+                                            try {
+                                                safeStorage.setItem('agrimap_hardware_subtab', 'weather');
+                                            } catch (_) {}
+                                        }}
+                                        data-active={labTab === 'weather_station' ? "true" : "false"}
+                                        className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${
+                                            labTab === 'weather_station'
+                                                ? 'bg-sky-600 text-white border-sky-700 shadow-xs'
+                                                : 'bg-white text-[#244130] border-[#CFDCCB] hover:bg-sky-600 hover:text-white hover:border-sky-700 shadow-2xs'
+                                        }`}
+                                    >
+                                        🌦️ {language === 'ka' ? 'ამინდის სადგური' : 'Weather Station'}
                                     </button>
                                     <button
                                         type="button"
@@ -7460,6 +7504,17 @@ const App: React.FC = () => {
                                     onSelectLabTab={(tab: string) => setLabTab(tab as any)}
                                 />
                                 </React.Suspense>
+                            )}
+
+                            {labTab === 'weather_station' && (
+                                <div className="pt-2">
+                                    <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">Loading Weather Station Lab...</div>}>
+                                        <WeatherStationLab
+                                            mapCenter={mapProps.center || [41.9023, 44.5]}
+                                            plantationFeatures={currentOrgFeatures}
+                                        />
+                                    </React.Suspense>
+                                </div>
                             )}
 
                             {labTab === 'analytics' && (

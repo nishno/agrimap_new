@@ -501,12 +501,10 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                     type="button"
                     onClick={() => {
                         try {
-                            safeStorage.setItem('agrimap_hardware_subtab', 'weather');
-                            localStorage.setItem('agrimap_hardware_subtab', 'weather');
+                            safeStorage.setItem('agrimap_hardware_subtab', 'weather_station');
+                            localStorage.setItem('agrimap_hardware_subtab', 'weather_station');
                         } catch (_) {}
-                        window.dispatchEvent(new CustomEvent('agrimap_open_hardware_tab', { detail: 'weather' }));
-                        window.dispatchEvent(new CustomEvent('agrimap-switch-mode', { detail: 'labs' }));
-                        window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'labs' }));
+                        window.dispatchEvent(new CustomEvent('agrimap_open_hardware_tab', { detail: 'weather_station' }));
                         if (onNavigateMode) {
                             onNavigateMode('labs');
                         }

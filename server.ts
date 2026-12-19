@@ -46,7 +46,7 @@ for (const envFileName of ['.env.local', '.env']) {
   try {
     const envPath = path.join(__dirname, envFileName);
     if (fs.existsSync(envPath)) {
-      const raw = fs.readFileSync(envPath, 'utf8');
+      const raw = fs.readFileSync(envPath, 'utf8').replace(/^\uFEFF/, '');
       raw.split('\n').forEach(line => {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith('#')) return;
@@ -146,9 +146,25 @@ export function getModelsToTryForKey(
   return Array.from(new Set(candidates));
 }
 
+export function isTransientGeminiOverload(err: any): boolean {
+  const s = String(err?.message || err || '').toLowerCase();
+  return (
+    s.includes('500') ||
+    s.includes('503') ||
+    s.includes('429') ||
+    s.includes('unavailable') ||
+    s.includes('high demand') ||
+    s.includes('overloaded') ||
+    s.includes('resource_exhausted') ||
+    s.includes('model_soft_timeout') ||
+    s.includes('temporarily') ||
+    s.includes('try again')
+  );
+}
+
 export function getModesToTryForKey(apiKey?: string): Array<'gemini_developer_api' | 'vertex_ai_express'> {
   if (isVertexExpressApiKey(apiKey)) {
-    return ['gemini_developer_api', 'vertex_ai_express'];
+    return ['vertex_ai_express', 'gemini_developer_api'];
   }
   return ['gemini_developer_api'];
 }
@@ -577,13 +593,9 @@ async function startServer() {
                 hasFallback &&
                 (mMsg.includes('404') ||
                   mMsg.includes('not found') ||
-                  mMsg.includes('429') ||
-                  mMsg.includes('503') ||
-                  mMsg.includes('unavailable') ||
-                  mMsg.includes('high demand') ||
-                  mMsg.includes('overloaded') ||
-                  mMsg.includes('model_soft_timeout'));
+                  isTransientGeminiOverload(mErr));
               if (!retryNextModel) break;
+              await new Promise((r) => setTimeout(r, 600));
             }
           }
 
@@ -1565,17 +1577,24 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
             return await executeCall(candidateModel, hasFallbackModel ? 15000 : undefined);
           } catch (err: any) {
             lastModelErr = err;
-            const errStr = err?.message || String(err);
+            const errStr = String(err?.message || err || '');
+            const transient = isTransientGeminiOverload(err);
+            // Retry once on transient high-demand/500/503 spike with short backoff before falling over
+            if (transient && i === 0) {
+              await new Promise((r) => setTimeout(r, 750));
+              try {
+                return await executeCall(candidateModel, hasFallbackModel ? 15000 : undefined);
+              } catch (retryErr: any) {
+                lastModelErr = retryErr;
+              }
+            }
             const canTryNextModel =
               hasFallbackModel &&
               (errStr.includes('404') ||
                 errStr.toLowerCase().includes('not found') ||
-                errStr.includes('429') ||
-                errStr.includes('503') ||
-                errStr.includes('MODEL_SOFT_TIMEOUT') ||
-                errStr.toLowerCase().includes('overloaded'));
+                isTransientGeminiOverload(lastModelErr));
             if (!canTryNextModel) {
-              throw err;
+              throw lastModelErr;
             }
           }
         }
@@ -1595,6 +1614,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
             if (!firstErr) firstErr = err;
             const errStr = String(err?.message || err || '').toLowerCase();
             const shouldTryNext =
+              isTransientGeminiOverload(err) ||
               errStr.includes('402') ||
               errStr.includes('prepayment') ||
               errStr.includes('403') ||
@@ -2114,9 +2134,15 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
             lastStreamErr = streamErr;
             const msg = String(streamErr?.message || '');
             const lower = msg.toLowerCase();
-            const shouldRetryModel = i < modelsToTry.length - 1 && (msg.includes('404') || lower.includes('not found') || msg.includes('429') || msg.includes('503') || lower.includes('overloaded'));
-            if (shouldRetryModel) continue;
+            const shouldRetryModel =
+              i < modelsToTry.length - 1 &&
+              (msg.includes('404') || lower.includes('not found') || isTransientGeminiOverload(streamErr));
+            if (shouldRetryModel) {
+              await new Promise((r) => setTimeout(r, 600));
+              continue;
+            }
             const shouldTryNextKeyOrMode =
+              isTransientGeminiOverload(streamErr) ||
               msg.includes('402') ||
               lower.includes('prepayment') ||
               msg.includes('403') ||
