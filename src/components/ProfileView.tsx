@@ -11,6 +11,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { Database, RefreshCw, HardDrive, ChevronDown, ChevronUp, BookOpen, Home, HelpCircle, FileText, Download } from 'lucide-react';
 import { safeStorage } from '../services/storageService';
 import { ProfileEarningsSwitcher } from './ProfileEarningsSwitcher';
+import AgronomistConsultationManager from './Agronomy/AgronomistConsultationManager';
 
 interface ProfileViewProps {
     currentUser: User;
@@ -46,6 +47,8 @@ interface ProfileViewProps {
     onPushToFirestore?: () => void;
     autoOpenIdentity?: boolean;
     onClearAutoOpenIdentity?: () => void;
+    forumPosts?: ForumPost[];
+    onUpdatePost?: (postId: string, updates: Partial<ForumPost>) => void;
 }
 
 import SubscriptionModal from './SubscriptionModal';
@@ -1174,6 +1177,17 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
                             </div>
                         </div>
                     </div>
+                </div>
+
+                {/* Agronomist Consultation Schedule & Free/Paid Pricing Workspace */}
+                <div className="space-y-4">
+                    <AgronomistConsultationManager
+                        currentUser={user}
+                        onUpdateUser={onUpdateUser}
+                        forumPosts={props.forumPosts || []}
+                        onUpdatePost={props.onUpdatePost}
+                        onNavigateCommunicator={onSetAppMode ? () => onSetAppMode('community') : undefined}
+                    />
                 </div>
 
                 <div className="space-y-4">

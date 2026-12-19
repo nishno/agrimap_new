@@ -9,8 +9,9 @@ import {
     CalendarDaysIcon, ArrowUturnLeftIcon, XCircleIcon, 
     SparklesIcon, EyeIcon 
 } from './Icons';
-import { Leaf, FileText, Eye, History, Stethoscope, ScanLine, QrCode } from 'lucide-react';
+import { Leaf, FileText, Eye, History, Stethoscope, ScanLine, QrCode, UserCheck } from 'lucide-react';
 import { AiAnalysisSuite } from './AiAnalysisSuite';
+import AgronomistConsultationManager from './Agronomy/AgronomistConsultationManager';
 import NutritionPlanModal from './NutritionPlanModal';
 import PlanExecutionModal from './PlanExecutionModal';
 import ExecutionDetailModal from './Agronomy/ExecutionDetailModal';
@@ -39,7 +40,11 @@ interface AgronomyViewProps {
     onSetInventoryItems?: (items: InventoryItem[]) => void;
     activeOrgId?: string;
     onAddTask?: (task: any) => void;
-    initialTab?: 'tanks' | 'calendar' | 'list' | 'ai_diagnostics';
+    initialTab?: 'tanks' | 'calendar' | 'list' | 'ai_diagnostics' | 'consultations';
+    onUpdateUser?: (user: User) => void;
+    forumPosts?: import('../types').ForumPost[];
+    onUpdatePost?: (postId: string, updates: Partial<import('../types').ForumPost>) => void;
+    onNavigateCommunicator?: () => void;
 }
 
 const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
@@ -53,7 +58,11 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
         onSetInventoryItems,
         activeOrgId,
         onAddTask,
-        initialTab
+        initialTab,
+        onUpdateUser,
+        forumPosts = [],
+        onUpdatePost,
+        onNavigateCommunicator
     } = props;
     const { t } = useLanguage();
 
@@ -66,7 +75,7 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
     const [selectedDetailExec, setSelectedDetailExec] = useState<PlanExecution | null>(null);
     const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
 
-    const [viewMode, setViewMode] = useState<'tanks' | 'calendar' | 'list' | 'ai_diagnostics'>(initialTab || 'tanks');
+    const [viewMode, setViewMode] = useState<'tanks' | 'calendar' | 'list' | 'ai_diagnostics' | 'consultations'>(initialTab || 'tanks');
     const [aiInitialTool, setAiInitialTool] = useState<'disease' | 'document' | 'agro_image' | 'history'>('disease');
     const [currentDate, setCurrentDate] = useState(new Date());
     const [isClinicalLabOpen, setIsClinicalLabOpen] = useState(false);
@@ -363,6 +372,17 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                                 <Leaf size={16} /> AI დიაგნოსტიკა & კლინიკა
                             </button>
                             <button 
+                                onClick={() => setViewMode('consultations')} 
+                                className={`w-full px-4 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                                    viewMode === 'consultations'
+                                        ? 'bg-indigo-600 text-white shadow-md'
+                                        : 'bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800'
+                                }`}
+                                title="Agronomist Consultation Schedule, Free/Paid Pricing & Bookings"
+                            >
+                                <UserCheck size={16} /> კონსულტაციები & გრაფიკი
+                            </button>
+                            <button 
                                 onClick={() => { setEditingPlan(null); setIsPlanModalOpen(true); }} 
                                 disabled={currentUser?.isGuest}
                                 className="w-full px-4 py-3 bg-white border-2 border-slate-200 text-slate-600 rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-sm hover:bg-slate-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
@@ -536,6 +556,17 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                                     <BeakerIcon size={14}/> List View / სიის ხედი
                                 </button>
                                 <button 
+                                    onClick={() => setViewMode('consultations')} 
+                                    className={`px-4 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl flex items-center gap-2 transition-all cursor-pointer ${
+                                        viewMode === 'consultations'
+                                            ? 'bg-indigo-600 text-white shadow-md'
+                                            : 'bg-indigo-50/90 hover:bg-indigo-100 text-indigo-800 border border-indigo-200'
+                                    }`}
+                                    title="Configure your consultation schedule, Free/Paid pricing, and incoming farmer bookings"
+                                >
+                                    <UserCheck size={14} /> კონსულტაციები & გრაფიკი / Consultations
+                                </button>
+                                <button 
                                     onClick={() => setIsClinicalLabOpen(true)} 
                                     className="px-4 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl flex items-center gap-2 transition-all cursor-pointer bg-slate-800 hover:bg-slate-700 text-white shadow-sm active:scale-95"
                                     title="Open Bt Audit & Clinical Lab Modal"
@@ -666,6 +697,14 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                                         />
                                     </div>
                                 </div>
+                            ) : viewMode === 'consultations' ? (
+                                <AgronomistConsultationManager
+                                    currentUser={currentUser}
+                                    onUpdateUser={onUpdateUser}
+                                    forumPosts={forumPosts}
+                                    onUpdatePost={onUpdatePost}
+                                    onNavigateCommunicator={onNavigateCommunicator}
+                                />
                             ) : viewMode === 'ai_diagnostics' ? (
                                 <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xl overflow-hidden p-2 sm:p-5">
                                     <AiAnalysisSuite

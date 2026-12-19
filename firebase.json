@@ -8,6 +8,25 @@
     ],
     "rewrites": [
       {
+        "source": "/api/**",
+        "run": {
+          "serviceId": "agrimap-api",
+          "region": "europe-west1"
+        }
+      },
+      {
+        "source": "/vision",
+        "destination": "/vision.html"
+      },
+      {
+        "source": "/drone",
+        "destination": "/drone.html"
+      },
+      {
+        "source": "/gps",
+        "destination": "/gps.html"
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

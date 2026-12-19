@@ -71,9 +71,12 @@ export function getActiveApiBase(): string {
     // ignore
   }
   try {
-    const envBase = (import.meta as any).env?.VITE_API_BASE_URL;
-    if (envBase && typeof envBase === 'string' && /^https?:\/\//i.test(envBase.trim())) {
-      return envBase.trim().replace(/\/+$/, '');
+    const envBase = String((import.meta as any).env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+    if (/agrimap-api-248859599044-ew\.a\.run\.app/i.test(envBase)) {
+      return 'https://agrimap-api-248859599044.europe-west1.run.app';
+    }
+    if (envBase && /^https?:\/\//i.test(envBase)) {
+      return envBase;
     }
   } catch {
     // ignore

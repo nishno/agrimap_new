@@ -6744,6 +6744,8 @@ const App: React.FC = () => {
                     isManualOffline={isManualOffline}
                     onToggleOffline={handleToggleOffline}
                     onPushToFirestore={handlePushToFirestore}
+                    forumPosts={forumPosts || []}
+                    onUpdatePost={handleUpdatePost}
                 />
             );
             case 'admin': return <ToolsView {...buildSharedToolsProps(isSystemAdmin || isRoot ? 'super_admin' : 'ai_tools')} />;
@@ -6811,6 +6813,8 @@ const App: React.FC = () => {
                     activeOrgId={canManageActiveOrg ? activeOrgId : null}
                     currentUser={currentUser}
                     onAddTask={canManageActiveOrg ? handleAddTask : undefined}
+                    onAddPost={handleAddPost}
+                    onNavigateToCommunicator={() => setAppMode('community')}
                 />
                 </React.Suspense>
             );
@@ -7195,6 +7199,10 @@ const App: React.FC = () => {
                         onSetInventoryItems={setInventoryItems}
                         activeOrgId={activeOrgId}
                         onAddTask={handleAddTask}
+                        onUpdateUser={handleUpdateUser}
+                        forumPosts={forumPosts || []}
+                        onUpdatePost={handleUpdatePost}
+                        onNavigateCommunicator={() => setAppMode('community')}
                     />
                 );
             case 'labs':

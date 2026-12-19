@@ -262,6 +262,7 @@ export interface User {
         capacity: number;
         team?: { id: string; name: string; phone: string; }[];
     };
+    agronomistConsultation?: AgronomistConsultationConfig;
     buyerPreferences?: {
         isCorporate: boolean;
         preferredCrops: string[];
@@ -651,10 +652,58 @@ export interface SuitabilityItem {
     reason: string;
 }
 
+export interface AgronomistConsultationSlot {
+    id: string;
+    dayOfWeek?: string; // e.g. 'Mon', 'Tue', or specific date '2026-05-20'
+    date?: string;      // Optional YYYY-MM-DD specific date
+    startTime: string;  // e.g. '10:00'
+    endTime: string;    // e.g. '11:00'
+    mode?: 'online' | 'field' | 'both';
+    isAvailable: boolean;
+    bookedByUserId?: string;
+    bookedByUserName?: string;
+}
+
+export interface AgronomistConsultationConfig {
+    enabled: boolean;
+    isFree: boolean;
+    priceGel: number;
+    currency: 'GEL' | 'USD' | 'EUR';
+    sessionDurationMinutes: number;
+    specialties: string[];
+    bio?: string;
+    languages?: string[];
+    availableSlots: AgronomistConsultationSlot[];
+    updatedAt?: string;
+}
+
+export interface ConsultationBookingData {
+    agronomistId: string;
+    agronomistName: string;
+    farmerId: string;
+    farmerName: string;
+    slotId?: string;
+    slotLabel: string;
+    date: string;
+    time: string;
+    isFree: boolean;
+    priceGel: number;
+    currency: 'GEL' | 'USD' | 'EUR';
+    mode: 'online' | 'field';
+    topic: string;
+    locationGeo?: { lat: number; lng: number; label?: string };
+    status: 'pending' | 'confirmed' | 'declined' | 'completed';
+    createdAt: string;
+    respondedAt?: string;
+}
+
 export interface AgroCultureAnalysis {
     analysisId: string;
     userId: string;
     locationGeo: { lat: number; lng: number };
+    locationName?: string;
+    searchRadiusKm?: number;
+    noSoilLabData?: boolean;
     pHLevel: number;
     nitrogenLevel: number;
     phosphorusLevel: number;
@@ -1724,13 +1773,15 @@ export interface ForumPost {
     isRead?: boolean;
     readBy?: string[];
     parentPostId?: string;
-    ticketType?: 'company_join' | 'support' | 'general' | 'service_offer';
+    ticketType?: 'company_join' | 'support' | 'general' | 'service_offer' | 'consultation';
     ticketStatus?: 'pending' | 'approved' | 'declined';
     ticketOrgId?: string;
     ticketOrgName?: string;
     ticketMembershipId?: string;
     ticketResolvedBy?: string;
     ticketResolvedAt?: string;
+    locationGeo?: { lat: number; lng: number; label?: string };
+    consultationData?: ConsultationBookingData;
     isAnnouncement?: boolean;
     announcementData?: AnnouncementMetadata;
     // Smart Directory (#, !, @, /, *) & Message Action Badges

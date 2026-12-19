@@ -918,6 +918,113 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                                 <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
                                                     {renderContentWithMentions(post.content)}
                                                 </p>
+                                                {post.locationGeo && Number.isFinite(post.locationGeo.lat) && Number.isFinite(post.locationGeo.lng) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            const lat = post.locationGeo!.lat;
+                                                            const lng = post.locationGeo!.lng;
+                                                            if (mapProps?.onSetMapCenter) {
+                                                                mapProps.onSetMapCenter([lat, lng]);
+                                                            }
+                                                            if (props.onSetFlyToBounds) {
+                                                                props.onSetFlyToBounds([[lat - 0.015, lng - 0.015], [lat + 0.015, lng + 0.015]]);
+                                                            }
+                                                            toast.success(
+                                                                isKa
+                                                                    ? `რუკა გადაადგილდა ლოკაციაზე: ${lat.toFixed(4)}, ${lng.toFixed(4)}`
+                                                                    : `Map focused on ${lat.toFixed(4)}, ${lng.toFixed(4)}`
+                                                            );
+                                                        }}
+                                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[11px] font-bold transition-colors cursor-pointer"
+                                                    >
+                                                        <MapPinIcon size={13} className="text-sky-600 shrink-0" />
+                                                        <span>
+                                                            {post.locationGeo.label || (isKa ? 'მიბმული ლოკაცია' : 'Attached Location')}:{' '}
+                                                            {post.locationGeo.lat.toFixed(4)}, {post.locationGeo.lng.toFixed(4)}
+                                                        </span>
+                                                    </button>
+                                                )}
+                                                {post.ticketType === 'consultation' && post.consultationData && (
+                                                    <div className="p-3 bg-white rounded-xl border border-emerald-200 space-y-2">
+                                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                                            <span className="text-xs font-black text-emerald-900">
+                                                                🩺 {isKa ? 'აგრონომის კონსულტაციის ჯავშანი' : 'Agronomist Consultation Booking'}
+                                                            </span>
+                                                            <div className="flex items-center gap-1.5">
+                                                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                                    {post.consultationData.isFree
+                                                                        ? (isKa ? 'უფასო' : 'FREE')
+                                                                        : `${post.consultationData.priceGel} ${post.consultationData.currency}`}
+                                                                </span>
+                                                                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                                                                    post.consultationData.status === 'confirmed'
+                                                                        ? 'bg-emerald-100 text-emerald-800'
+                                                                        : post.consultationData.status === 'declined'
+                                                                            ? 'bg-rose-100 text-rose-700'
+                                                                            : 'bg-amber-100 text-amber-800'
+                                                                }`}>
+                                                                    {post.consultationData.status === 'confirmed'
+                                                                        ? (isKa ? 'დადასტურებული' : 'Confirmed')
+                                                                        : post.consultationData.status === 'declined'
+                                                                            ? (isKa ? 'უარყოფილი' : 'Declined')
+                                                                            : (isKa ? 'მოლოდინში' : 'Pending')}
+                                                                </span>
+                                                            </div>
+                                                        </div>
+                                                        <p className="text-[11px] font-semibold text-slate-700">
+                                                            📅 {post.consultationData.slotLabel} ·{' '}
+                                                            {post.consultationData.mode === 'field' ? (isKa ? 'ველზე ვიზიტი' : 'Field Visit') : (isKa ? 'ონლაინ' : 'Online')}
+                                                        </p>
+                                                        {post.consultationData.status === 'pending' &&
+                                                            onUpdatePost &&
+                                                            currentUser?.id &&
+                                                            (post.consultationData.agronomistId === currentUser.id || post.recipientId === currentUser.id) && (
+                                                            <div className="flex items-center gap-2 pt-1">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        onUpdatePost(post.id, {
+                                                                            ticketStatus: 'approved',
+                                                                            ticketResolvedBy: currentUser.name || currentUser.email,
+                                                                            ticketResolvedAt: new Date().toISOString(),
+                                                                            consultationData: {
+                                                                                ...post.consultationData!,
+                                                                                status: 'confirmed',
+                                                                                respondedAt: new Date().toISOString()
+                                                                            }
+                                                                        });
+                                                                        toast.success(isKa ? 'კონსულტაცია დადასტურდა!' : 'Consultation confirmed!');
+                                                                    }}
+                                                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                                                >
+                                                                    <Check size={13} />
+                                                                    <span>{isKa ? 'დადასტურება' : 'Confirm'}</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        onUpdatePost(post.id, {
+                                                                            ticketStatus: 'declined',
+                                                                            ticketResolvedBy: currentUser.name || currentUser.email,
+                                                                            ticketResolvedAt: new Date().toISOString(),
+                                                                            consultationData: {
+                                                                                ...post.consultationData!,
+                                                                                status: 'declined',
+                                                                                respondedAt: new Date().toISOString()
+                                                                            }
+                                                                        });
+                                                                        toast.info(isKa ? 'კონსულტაცია უარყოფილია' : 'Consultation declined');
+                                                                    }}
+                                                                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                                                >
+                                                                    <X size={13} />
+                                                                    <span>{isKa ? 'უარყოფა' : 'Decline'}</span>
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
                                                 {isCompanyJoinTicketPost(post) && post.authorId !== currentUser?.id && (() => {
                                                     const targetOrgId = resolveTicketTargetOrgId({
                                                         post,

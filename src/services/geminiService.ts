@@ -366,11 +366,35 @@ export const getActiveGeminiApiKey = (): string => {
     return "";
 };
 
+export const DEFAULT_CLOUD_RUN_API_BASE = 'https://agrimap-api-248859599044.europe-west1.run.app';
+
+const normalizeConfiguredApiBase = (rawBase: string): string => {
+    const cleaned = String(rawBase || '').trim().replace(/\/+$/, '');
+    if (!cleaned) return '';
+    // Auto-correct legacy/mistyped Cloud Run alias to the live europe-west1 URL
+    if (/agrimap-api-248859599044-ew\.a\.run\.app/i.test(cleaned)) {
+        return DEFAULT_CLOUD_RUN_API_BASE;
+    }
+    return /^https?:\/\//i.test(cleaned) ? cleaned : '';
+};
+
+const isStaticFirebaseHostingOrigin = (): boolean => {
+    if (typeof window === 'undefined') return false;
+    const host = (window.location.hostname || '').toLowerCase();
+    return (
+        host === 'agrimap.pro' ||
+        host === 'www.agrimap.pro' ||
+        host.endsWith('.agrimap.pro') ||
+        host.endsWith('.web.app') ||
+        host.endsWith('.firebaseapp.com')
+    );
+};
+
 /**
  * Resolves the unified backend API base URL in priority order:
- * 1. Local Farm Server LAN node (when Local Server Mode is enabled in settings — all connected LAN devices share the server's single Gemini token pool & cache)
- * 2. VITE_API_BASE_URL (for static frontends like agrimmap.pro pointing to the Cloud Run / Express API)
- * 3. Same-origin '' (AI Studio / full-stack dev & production)
+ * 1. Local Farm Server LAN node (when Local Server Mode is enabled in settings)
+ * 2. VITE_API_BASE_URL (explicitly configured backend URL)
+ * 3. Same-origin '' (AI Studio / full-stack dev & production / Firebase Hosting with /api/** rewrite)
  */
 export const getActiveApiBaseUrl = (): string => {
     try {
@@ -390,8 +414,8 @@ export const getActiveApiBaseUrl = (): string => {
     } catch (_) {}
 
     try {
-        const configuredBase = String((import.meta as any).env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-        if (/^https?:\/\//i.test(configuredBase)) {
+        const configuredBase = normalizeConfiguredApiBase((import.meta as any).env?.VITE_API_BASE_URL || '');
+        if (configuredBase) {
             return configuredBase;
         }
     } catch (_) {}
@@ -401,9 +425,9 @@ export const getActiveApiBaseUrl = (): string => {
 
 /**
  * Resolves the active Gemini server endpoints based on network configuration
- * (Local Server Node on LAN vs Main Fullstack Application Server)
+ * (Local Server Node on LAN vs Main Fullstack Application Server vs Cloud Run fallback)
  */
-export const getGeminiEndpoints = (): { localUrl: string | null; serverUrl: string; apiBase: string; isLocalHub: boolean } => {
+export const getGeminiEndpoints = (): { localUrl: string | null; serverUrl: string; fallbackCloudUrl: string | null; apiBase: string; isLocalHub: boolean } => {
     let localBase: string | null = null;
     try {
         if (typeof localStorage !== 'undefined') {
@@ -423,17 +447,18 @@ export const getGeminiEndpoints = (): { localUrl: string | null; serverUrl: stri
 
     let cloudApiBase = '';
     try {
-        const configuredBase = String((import.meta as any).env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-        if (/^https?:\/\//i.test(configuredBase)) {
-            cloudApiBase = configuredBase;
-        }
+        cloudApiBase = normalizeConfiguredApiBase((import.meta as any).env?.VITE_API_BASE_URL || '');
     } catch (_) {}
 
     const activeBase = localBase || cloudApiBase;
+    const shouldOfferCloudRunFallback =
+        isStaticFirebaseHostingOrigin() &&
+        cloudApiBase !== DEFAULT_CLOUD_RUN_API_BASE;
 
     return {
         localUrl: localBase ? `${localBase}/api/gemini/call` : null,
         serverUrl: `${cloudApiBase}/api/gemini/call`,
+        fallbackCloudUrl: shouldOfferCloudRunFallback ? `${DEFAULT_CLOUD_RUN_API_BASE}/api/gemini/call` : null,
         apiBase: activeBase,
         isLocalHub: Boolean(localBase)
     };
@@ -1197,19 +1222,31 @@ export const executeGeminiCall = async (params: {
     }
 
     // --- STRATEGY 2: Main Full-Stack Application Server (/api/gemini/call) ---
+    const { fallbackCloudUrl } = getGeminiEndpoints();
     let lastServerError: any = null;
     try {
         const serverResult = await fetchProxy(serverUrl);
         return finalizeCallResult(serverResult);
     } catch (serverErr: any) {
         lastServerError = serverErr;
-        if (serverErr?.requiresCloudVision || strictCloudOnly) {
+        // If static Firebase Hosting (e.g. agrimap.pro) returned HTML/404 or failed fetch,
+        // automatically retry against the live Cloud Run backend service.
+        if (fallbackCloudUrl && fallbackCloudUrl !== serverUrl) {
+            try {
+                const cloudRunResult = await fetchProxy(fallbackCloudUrl);
+                return finalizeCallResult(cloudRunResult);
+            } catch (cloudRunErr: any) {
+                lastServerError = cloudRunErr;
+            }
+        }
+
+        if (lastServerError?.requiresCloudVision || strictCloudOnly) {
             const cleanErr: any = new Error(
-                serverErr?.message ||
+                lastServerError?.message ||
                 'Cloud Vision / Document OCR requires live Google Gemini API access (no fake items or diagnoses will be generated).'
             );
-            cleanErr.statusCode = serverErr?.statusCode || 503;
-            cleanErr.upstreamNotice = serverErr?.upstreamNotice;
+            cleanErr.statusCode = lastServerError?.statusCode || 503;
+            cleanErr.upstreamNotice = lastServerError?.upstreamNotice;
             cleanErr.requiresCloudVision = true;
             throw cleanErr;
         }
@@ -1253,45 +1290,52 @@ export const executeWebSearchGroundedCall = async (params: {
     language?: string;
 }): Promise<GroundedWebSearchResult> => {
     const customKey = cleanApiKey(getActiveGeminiApiKey());
-    const { apiBase } = getGeminiEndpoints();
-    const endpoint = `${apiBase}/api/gemini/web-search`;
+    const { apiBase, fallbackCloudUrl } = getGeminiEndpoints();
+    const primaryEndpoint = `${apiBase}/api/gemini/web-search`;
+    const fallbackEndpoint = fallbackCloudUrl ? `${DEFAULT_CLOUD_RUN_API_BASE}/api/gemini/web-search` : null;
+    const candidateEndpoints = fallbackEndpoint && fallbackEndpoint !== primaryEndpoint
+        ? [primaryEndpoint, fallbackEndpoint]
+        : [primaryEndpoint];
 
-    try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 20000);
-        const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                ...(customKey ? { 'x-gemini-api-key': customKey } : {})
-            },
-            body: JSON.stringify({
-                query: String(params.query || '').slice(0, 600),
-                scope: params.scope || 'general',
-                region: params.region || 'Georgia',
-                language: params.language || 'en',
-                customApiKey: customKey || undefined
-            }),
-            signal: controller.signal
-        });
-        clearTimeout(timer);
+    for (const endpoint of candidateEndpoints) {
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 20000);
+            const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+                },
+                body: JSON.stringify({
+                    query: String(params.query || '').slice(0, 600),
+                    scope: params.scope || 'general',
+                    region: params.region || 'Georgia',
+                    language: params.language || 'en',
+                    customApiKey: customKey || undefined
+                }),
+                signal: controller.signal
+            });
+            clearTimeout(timer);
 
-        const contentType = res.headers.get('content-type') || '';
-        if (!res.ok || !contentType.includes('application/json')) {
-            return { ok: false, isLive: false, text: '', sources: [] };
+            const contentType = res.headers.get('content-type') || '';
+            if (!res.ok || !contentType.includes('application/json')) {
+                continue;
+            }
+            const data = await res.json();
+            return {
+                ok: Boolean(data.ok),
+                isLive: Boolean(data.isLive),
+                text: typeof data.text === 'string' ? data.text : '',
+                sources: Array.isArray(data.sources) ? data.sources : [],
+                modelUsed: data.modelUsed,
+                upstreamNotice: data.upstreamNotice
+            };
+        } catch {
+            continue;
         }
-        const data = await res.json();
-        return {
-            ok: Boolean(data.ok),
-            isLive: Boolean(data.isLive),
-            text: typeof data.text === 'string' ? data.text : '',
-            sources: Array.isArray(data.sources) ? data.sources : [],
-            modelUsed: data.modelUsed,
-            upstreamNotice: data.upstreamNotice
-        };
-    } catch {
-        return { ok: false, isLive: false, text: '', sources: [] };
     }
+    return { ok: false, isLive: false, text: '', sources: [] };
 };
 
 /**
@@ -1405,23 +1449,34 @@ export const streamGeminiCall = async (params: {
 }): Promise<string> => {
     const targetModel = params.model || PRIMARY_GEMINI_MODEL;
     const customKey = cleanApiKey(getActiveGeminiApiKey());
-    const { apiBase } = getGeminiEndpoints();
+    const { apiBase, fallbackCloudUrl } = getGeminiEndpoints();
     let accumulated = '';
 
+    const streamBody = JSON.stringify({
+        contents: params.contents,
+        config: params.config,
+        model: targetModel,
+        customApiKey: customKey || undefined
+    });
+    const streamHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(customKey ? { 'x-gemini-api-key': customKey } : {})
+    };
+
     try {
-        const res = await fetch(`${apiBase}/api/gemini/stream`, {
+        let res = await fetch(`${apiBase}/api/gemini/stream`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                ...(customKey ? { 'x-gemini-api-key': customKey } : {})
-            },
-            body: JSON.stringify({
-                contents: params.contents,
-                config: params.config,
-                model: targetModel,
-                customApiKey: customKey || undefined
-            })
+            headers: streamHeaders,
+            body: streamBody
         });
+        const ct = res.headers.get('content-type') || '';
+        if ((!res.ok || ct.includes('text/html')) && fallbackCloudUrl) {
+            res = await fetch(`${DEFAULT_CLOUD_RUN_API_BASE}/api/gemini/stream`, {
+                method: 'POST',
+                headers: streamHeaders,
+                body: streamBody
+            });
+        }
 
         if (!res.ok || !res.body) {
             throw new Error(`Streaming failed: HTTP ${res.status}`);
@@ -2105,8 +2160,60 @@ CRITICAL RULES:
  * Generates agro-culture analysis.
  */
 export const generateAgroCultureAnalysis = async (agroInput: any, uniqueCultures: string[], language: string): Promise<any> => {
+    const isKa = language === 'ka' || language === 'ge';
+    const lat = Number(agroInput?.locationGeo?.lat);
+    const lng = Number(agroInput?.locationGeo?.lng);
+    const radiusKm = Number(agroInput?.searchRadiusKm) || 50;
+    const pH = Number(agroInput?.pHLevel);
+    const nVal = Number(agroInput?.nitrogenLevel);
+    const pVal = Number(agroInput?.phosphorusLevel);
+    const kVal = Number(agroInput?.potassiumLevel);
+    const allZeroOrEmpty =
+        (!Number.isFinite(pH) || pH <= 0) &&
+        (!Number.isFinite(nVal) || nVal <= 0) &&
+        (!Number.isFinite(pVal) || pVal <= 0) &&
+        (!Number.isFinite(kVal) || kVal <= 0);
+    const noSoilLabData = Boolean(agroInput?.noSoilLabData || allZeroOrEmpty);
+
+    const userQuestion = String(agroInput?.targetCultureQuestion || '').trim() || (
+        isKa
+            ? `რომელი სასოფლო-სამეურნეო კულტურებია ყველაზე მომგებიანი და შესაფერისი ამ ლოკაციისთვის (${radiusKm} კმ რადიუსის პლანტაციების, მოყვანის, მოვლისა და გაყიდვების სტატისტიკის მიხედვით)?`
+            : `Which agricultural crops are best suited and most profitable for this location based on ${radiusKm} km radius plantations, cultivation, care, and market sales statistics?`
+    );
+
+    const nearbyCompaniesSummary = Array.isArray(agroInput?.nearbyRegistrySummary) && agroInput.nearbyRegistrySummary.length > 0
+        ? agroInput.nearbyRegistrySummary.join('; ')
+        : 'None explicitly registered inside platform yet (use regional agronomic benchmarks for this GPS coordinate)';
+
+    const soilSection = noSoilLabData
+        ? `SOIL LAB DATA STATUS: User does NOT have a soil laboratory analysis yet (no soil test available).
+CRITICAL INSTRUCTION: Do NOT fail or refuse. Base your recommendation primarily on:
+1) Real plantations & agricultural statistics within a ${radiusKm} km radius of coordinates (${Number.isFinite(lat) ? lat.toFixed(5) : 'N/A'}, ${Number.isFinite(lng) ? lng.toFixed(5) : 'N/A'}).
+2) Typical regional soil profile, microclimate, altitude, rainfall, frost risk, and successful nearby crops.
+3) Cultivation costs, annual care complexity, expected yield/ha, and local/export market sales statistics for each recommended crop.
+4) Clearly note in soilAnalysis what soil lab tests (pH, N-P-K, organic matter, EC) the farmer should take before planting.`
+        : `SOIL LAB DATA PROVIDED: pH=${Number.isFinite(pH) ? pH : 'unknown'}, N=${Number.isFinite(nVal) ? nVal : 'unknown'}, P=${Number.isFinite(pVal) ? pVal : 'unknown'}, K=${Number.isFinite(kVal) ? kVal : 'unknown'}.
+Combine these lab values with ${radiusKm} km regional plantation statistics (cultivation, care, yield, and market/sales demand).`;
+
+    const prompt = `You are a senior precision agronomist and agricultural investment analyst.
+Analyze this land parcel and respond COMPLETELY in ${isKa ? 'Georgian (ქართულად)' : 'English'}.
+
+GPS Location: lat=${Number.isFinite(lat) ? lat.toFixed(5) : 'N/A'}, lng=${Number.isFinite(lng) ? lng.toFixed(5) : 'N/A'}${agroInput?.locationName ? ` (${agroInput.locationName})` : ''}
+Analysis Radius: ${radiusKm} km
+Nearby platform crops within area: ${uniqueCultures.length > 0 ? uniqueCultures.join(', ') : 'None specified'}
+Nearby platform plantations/orgs within ${radiusKm} km: ${nearbyCompaniesSummary}
+${soilSection}
+
+User Question: ${userQuestion}
+
+Return strictly valid JSON matching the schema:
+- suitabilityRanking: top 4-5 crops ranked from best to good, each with crop name, suitability score/tier (e.g. "94% · საუკეთესო" or "94% · Optimal"), and detailed reason covering 50km regional adoption, care/maintenance requirements, expected yield, and market/sales demand.
+- agroCultureRecommendation: comprehensive strategic action plan covering cultivation, care schedule, market sales channel, and risk mitigation.
+- climateAnalysis: microclimate, frost/heat/rainfall assessment for this GPS area within ${radiusKm} km.
+- soilAnalysis: soil assessment (or regional soil baseline + recommended lab test checklist if no lab data was provided).`;
+
     const response = await executeGeminiCall({
-        contents: `Provide agro-culture suitability analysis for: ${JSON.stringify(agroInput)}. Nearby cultures: ${uniqueCultures.join(', ')}. Respond completely in language: ${language}.`,
+        contents: prompt,
         config: {
             responseMimeType: "application/json",
             responseSchema: {
@@ -2133,19 +2240,52 @@ export const generateAgroCultureAnalysis = async (agroInput: any, uniqueCultures
         }
     });
     try {
-        const cleaned = String(response.text || '').replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        let cleaned = String(response.text || '').trim();
+        if (cleaned.includes('```json')) {
+            cleaned = cleaned.split('```json')[1].split('```')[0].trim();
+        } else if (cleaned.includes('```')) {
+            cleaned = cleaned.split('```')[1].split('```')[0].trim();
+        }
         const parsed = JSON.parse(cleaned);
         return {
             suitabilityRanking: Array.isArray(parsed?.suitabilityRanking) ? parsed.suitabilityRanking : [],
             agroCultureRecommendation: parsed?.agroCultureRecommendation || '',
             climateAnalysis: parsed?.climateAnalysis || '',
-            soilAnalysis: parsed?.soilAnalysis || ''
+            soilAnalysis: parsed?.soilAnalysis || '',
+            isAutonomousFallback: Boolean(response?.isAutonomousFallback),
+            modelUsed: response?.modelUsed
         };
     } catch {
+        // If AI returned rich plain text (e.g. from local fallback or non-JSON mode), wrap gracefully instead of failing silently
+        const fallbackText = String(response?.text || '').trim();
+        if (fallbackText.length > 20) {
+            return {
+                suitabilityRanking: uniqueCultures.slice(0, 3).map((c) => ({
+                    crop: c,
+                    suitability: isKa ? 'რეგიონული სტატისტიკით' : 'Regional Match',
+                    reason: isKa
+                        ? `${radiusKm} კმ რადიუსში დაფიქსირებული კულტურა.`
+                        : `Active crop detected within ${radiusKm} km radius.`
+                })),
+                agroCultureRecommendation: fallbackText,
+                climateAnalysis: isKa
+                    ? `მიკროკლიმატის შეფასება (${Number.isFinite(lat) ? lat.toFixed(4) : ''}, ${Number.isFinite(lng) ? lng.toFixed(4) : ''}) — ${radiusKm} კმ რადიუსი.`
+                    : `Microclimate baseline for (${Number.isFinite(lat) ? lat.toFixed(4) : ''}, ${Number.isFinite(lng) ? lng.toFixed(4) : ''}) within ${radiusKm} km.`,
+                soilAnalysis: noSoilLabData
+                    ? (isKa
+                        ? 'ნიადაგის ლაბორატორიული კვლევა არ არის მითითებული — რეკომენდებულია დარგვამდე pH და NPK ანალიზის ჩატარება.'
+                        : 'No soil lab test provided — recommend testing pH and NPK prior to planting.')
+                    : (isKa
+                        ? `მითითებული მაჩვენებლები: pH ${pH}, N ${nVal}, P ${pVal}, K ${kVal}.`
+                        : `Provided readings: pH ${pH}, N ${nVal}, P ${pVal}, K ${kVal}.`),
+                isAutonomousFallback: Boolean(response?.isAutonomousFallback),
+                modelUsed: response?.modelUsed
+            };
+        }
         throw new Error(
-            language === 'ka'
-                ? 'AI ანალიზის პასუხის დამუშავება ვერ მოხერხდა. შეამოწმეთ აქტიური AI API გასაღები.'
-                : 'Failed to parse live AI agro-culture analysis response. Check your active AI API key.'
+            isKa
+                ? 'AI ანალიზის პასუხის დამუშავება ვერ მოხერხდა. შეამოწმეთ სერვერის კავშირი.'
+                : 'Failed to parse live AI agro-culture analysis response. Check your server connection.'
         );
     }
 };

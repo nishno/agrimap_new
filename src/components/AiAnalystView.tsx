@@ -20,8 +20,9 @@ import {
     CheckIcon, ArrowPathIcon, BriefcaseIcon, BanknotesIcon, TractorIcon,
     MapIcon
 } from './Icons';
-import { Stethoscope } from 'lucide-react';
+import { Stethoscope, MessageSquare, HelpCircle, CheckSquare, UserCheck, Compass, Send } from 'lucide-react';
 import AiAnalysisSuite from './AiAnalysisSuite';
+import AgronomistBookingModal, { isRegisteredAgronomist } from './Agronomy/AgronomistBookingModal';
 import type { MapComponentProps } from './MapComponent';
 import WidgetActionToolbar from './WidgetActionToolbar';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -71,7 +72,20 @@ interface AiAnalystViewProps {
   activeOrgId?: string | null;
   currentUser?: User | null;
   onAddTask?: (task: any) => void;
+  onAddPost?: (post: Partial<import('../types').ForumPost>) => void;
+  onNavigateToCommunicator?: () => void;
 }
+
+const calcHaversineKm = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
 
 
 const fileToText = (file: File): Promise<string> => {
@@ -274,6 +288,8 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
         analysisId: '',
         userId: 'current',
         locationGeo: { lat: props.mapProps.center[0], lng: props.mapProps.center[1] },
+        searchRadiusKm: 50,
+        noSoilLabData: false,
         pHLevel: 6.5,
         nitrogenLevel: 50,
         phosphorusLevel: 30,
@@ -282,10 +298,45 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
         timestamp: '',
         aiReport: null
     });
+    const [noSoilLabData, setNoSoilLabData] = useState<boolean>(false);
+    const [agroError, setAgroError] = useState<string | null>(null);
     const [isAgroAnalyzing, setIsAgroAnalyzing] = useState(false);
     const [isPickingLocation, setIsPickingLocation] = useState(false);
     const [latInput, setLatInput] = useState(Number.isFinite(agroInput.locationGeo.lat) ? agroInput.locationGeo.lat.toFixed(4) : '');
     const [lngInput, setLngInput] = useState(Number.isFinite(agroInput.locationGeo.lng) ? agroInput.locationGeo.lng.toFixed(4) : '');
+    const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
+    const [isForumHelpOpen, setIsForumHelpOpen] = useState(false);
+    const [forumHelpNote, setForumHelpNote] = useState('');
+
+    const registeredAgronomistsCount = React.useMemo(
+        () => (allUsers || []).filter((u) => isRegisteredAgronomist(u)).length,
+        [allUsers]
+    );
+
+    const nearby50KmSummary = React.useMemo(() => {
+        const { lat, lng } = agroInput.locationGeo;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+            return { orgCount: 0, cropNames: [] as string[], summaryLines: [] as string[] };
+        }
+        const matchedOrgs = (organizations || []).filter((org) => {
+            const loc = (org as any)?.location;
+            if (Array.isArray(loc) && loc.length === 2 && Number.isFinite(loc[0]) && Number.isFinite(loc[1])) {
+                return calcHaversineKm(lat, lng, Number(loc[0]), Number(loc[1])) <= 50;
+            }
+            return false;
+        });
+        const matchedOrgIds = new Set(matchedOrgs.map((o) => o.id));
+        const orgCrops = (crops || [])
+            .filter((c) => matchedOrgIds.has(c.organizationId))
+            .map((c) => c.name)
+            .filter(Boolean);
+        const featureCrops = (props.mapProps.plantationFeatures || [])
+            .filter((f) => f.type === 'area' && (f as any).cropType)
+            .map((f) => String((f as any).cropType));
+        const cropNames = Array.from(new Set([...orgCrops, ...featureCrops]));
+        const summaryLines = matchedOrgs.slice(0, 12).map((o) => `${o.name}${o.region ? ` (${o.region})` : ''}`);
+        return { orgCount: matchedOrgs.length, cropNames, summaryLines };
+    }, [agroInput.locationGeo, organizations, crops, props.mapProps.plantationFeatures]);
 
     const handleCreatePlanFromAi = (crop: string) => {
         if (!onSetNutritionPlans) return;
@@ -323,13 +374,21 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
     const imageInputRef = useRef<HTMLInputElement>(null);
 
     const handleMapClick = (latlng: L.LatLng) => {
-        console.log("Map clicked at:", latlng, "isPickingLocation:", isPickingLocation);
         if (isPickingLocation) {
             setAgroInput(prev => ({
                 ...prev,
                 locationGeo: { lat: latlng.lat, lng: latlng.lng }
             }));
             setIsPickingLocation(false);
+            if (!isDesktop) {
+                setViewMode('panel');
+                if (onSetIsMapFullScreen) onSetIsMapFullScreen(false);
+            }
+            toast.success(
+                isKa
+                    ? `ლოკაცია მოინიშნა: ${latlng.lat.toFixed(4)}, ${latlng.lng.toFixed(4)}`
+                    : `Location pinned: ${latlng.lat.toFixed(4)}, ${latlng.lng.toFixed(4)}`
+            );
         }
     };
     
@@ -360,50 +419,124 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
         if (isValidCoordinate([lat, lng])) {
             setAgroInput(prev => ({ ...prev, locationGeo: { lat, lng } }));
             props.mapProps.onSetMapCenter([lat, lng]);
+            toast.success(isKa ? 'რუკა გადაადგილდა მითითებულ კოორდინატებზე' : 'Map centered on coordinates');
         } else {
             toast.error(isKa ? 'არასწორი GPS კოორდინატები.' : 'Invalid coordinates entered.');
         }
     };
 
-    const handleAgroAnalyze = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleAgroAnalyze = async (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
+        setAgroError(null);
+
+        const parsedLat = parseFloat(latInput);
+        const parsedLng = parseFloat(lngInput);
+        const effectiveGeo = isValidCoordinate([parsedLat, parsedLng])
+            ? { lat: parsedLat, lng: parsedLng }
+            : agroInput.locationGeo;
+
+        if (!isValidCoordinate([effectiveGeo.lat, effectiveGeo.lng])) {
+            const msg = isKa
+                ? 'გთხოვთ მიუთითოთ ან რუკაზე მონიშნოთ სწორი GPS კოორდინატები.'
+                : 'Please enter or pin valid GPS coordinates on the map.';
+            setAgroError(msg);
+            toast.error(msg);
+            return;
+        }
+
         setIsAgroAnalyzing(true);
-        
-        const nearbyCultures: string[] = props.mapProps.plantationFeatures
-            .filter(f => f.type === 'area' && (f as any).cropType)
-            .map(f => (f as any).cropType as string);
-        
-        const uniqueCultures: string[] = Array.from(new Set(nearbyCultures));
+        const effectiveQuestion = agroInput.targetCultureQuestion.trim() || (
+            isKa
+                ? 'რომელი კულტურებია ყველაზე მომგებიანი და შესაფერისი ამ მიწისთვის 50 კმ რადიუსის სტატისტიკის მიხედვით (მოყვანა, მოვლა, გაყიდვა)?'
+                : 'Which crops are most suitable and profitable for this parcel based on 50 km radius statistics (cultivation, care, sales)?'
+        );
+
+        const payload = {
+            ...agroInput,
+            locationGeo: effectiveGeo,
+            searchRadiusKm: 50,
+            noSoilLabData,
+            pHLevel: noSoilLabData ? 0 : (Number.isFinite(agroInput.pHLevel) ? agroInput.pHLevel : 0),
+            nitrogenLevel: noSoilLabData ? 0 : (Number.isFinite(agroInput.nitrogenLevel) ? agroInput.nitrogenLevel : 0),
+            phosphorusLevel: noSoilLabData ? 0 : (Number.isFinite(agroInput.phosphorusLevel) ? agroInput.phosphorusLevel : 0),
+            potassiumLevel: noSoilLabData ? 0 : (Number.isFinite(agroInput.potassiumLevel) ? agroInput.potassiumLevel : 0),
+            targetCultureQuestion: effectiveQuestion,
+            nearbyRegistrySummary: nearby50KmSummary.summaryLines
+        };
 
         try {
-            const report = await generateAgroCultureAnalysis(agroInput, uniqueCultures, language);
+            const report = await generateAgroCultureAnalysis(payload, nearby50KmSummary.cropNames, language);
             setAgroInput(prev => ({
                 ...prev,
+                locationGeo: effectiveGeo,
+                noSoilLabData,
                 aiReport: report,
                 timestamp: new Date().toISOString()
             }));
-            const topCrop = report?.suitabilityRanking?.[0]?.crop || uniqueCultures[0] || 'Crop';
+            const topCrop = report?.suitabilityRanking?.[0]?.crop || nearby50KmSummary.cropNames[0] || 'Crop';
             const recSummary = report?.agroCultureRecommendation || report?.soilAnalysis || 'Agro-culture report completed';
             recordLearnedAiKnowledge({
                 module: 'agro_analysis',
-                topic: `Agro Suitability (pH ${agroInput.pHLevel ?? 'N/A'}) — ${topCrop}`,
+                topic: `Agro Suitability (${noSoilLabData ? '50km Regional Mode' : `pH ${payload.pHLevel}`}) — ${topCrop}`,
                 answer: `${recSummary}${report?.climateAnalysis ? ` | Climate: ${report.climateAnalysis}` : ''}`,
-                tags: ['agronomy', 'soil', 'suitability', topCrop, ...uniqueCultures],
+                tags: ['agronomy', 'soil', 'suitability', topCrop, ...nearby50KmSummary.cropNames],
                 source: 'agro_analysis'
             });
             godAIKnowledgeEngine.recordModuleAiEvent({
                 module: 'agro_analysis',
-                summary: `Agro-Culture Analysis: Top suitable crop "${topCrop}" (pH ${agroInput.pHLevel ?? 'N/A'})`,
-                metrics: { pH: agroInput.pHLevel, nearbyCultures: uniqueCultures.length },
+                summary: `Agro-Culture Analysis: Top suitable crop "${topCrop}" (${noSoilLabData ? 'No Soil Lab / 50km Regional' : `pH ${payload.pHLevel}`})`,
+                metrics: { pH: payload.pHLevel, nearbyCultures: nearby50KmSummary.cropNames.length, radiusKm: 50 },
                 recommendation: String(recSummary).slice(0, 240),
                 orgId: props.activeOrgId || undefined
             });
             toast.success(isKa ? 'აგრო-კულტურული AI ანალიზი დასრულდა' : 'Agro-Culture AI Analysis Complete');
         } catch (err: any) {
-            console.error(err);
-            toast.error(err?.message || (isKa ? 'ანალიზი ვერ შესრულდა.' : 'Analysis failed.'));
+            console.error('[Agro-Intelligence] Analysis failed:', err);
+            const message = err?.message || (isKa ? 'AI ანალიზი ვერ შესრულდა.' : 'AI analysis failed.');
+            setAgroError(message);
+            toast.error(message);
         } finally {
             setIsAgroAnalyzing(false);
+        }
+    };
+
+    const handlePostToForumWithLocation = () => {
+        if (!props.onAddPost) {
+            toast.error(isKa ? 'ფორუმში გამოქვეყნება დროებით მიუწვდომელია' : 'Forum posting is unavailable');
+            return;
+        }
+        const { lat, lng } = agroInput.locationGeo;
+        const soilText = noSoilLabData
+            ? (isKa ? 'ნიადაგის ლაბორატორიული კვლევა არ მაქვს' : 'No soil lab test yet')
+            : `pH: ${Number.isFinite(agroInput.pHLevel) ? agroInput.pHLevel : 0}, N: ${Number.isFinite(agroInput.nitrogenLevel) ? agroInput.nitrogenLevel : 0}, P: ${Number.isFinite(agroInput.phosphorusLevel) ? agroInput.phosphorusLevel : 0}, K: ${Number.isFinite(agroInput.potassiumLevel) ? agroInput.potassiumLevel : 0}`;
+        const aiTop = agroInput.aiReport?.suitabilityRanking?.slice(0, 3).map((s: any) => s?.crop || s).join(', ');
+        const bodyNote =
+            forumHelpNote.trim() ||
+            agroInput.targetCultureQuestion.trim() ||
+            (isKa
+                ? 'გამარჯობა, გთხოვთ გამოცდილება გამიზიაროთ — რომელი კულტურის გაშენებაა ყველაზე ეფექტური ამ ლოკაციაზე?'
+                : 'Hi community, looking for advice on the best crop and care practices for this land location.');
+
+        props.onAddPost({
+            title: isKa
+                ? `აგრო-დახმარება ლოკაციით (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+                : `Agro Advice Needed (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+            content: `${bodyNote}\n\n📍 GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}\n🧪 ${soilText}${aiTop ? `\n✨ AI Top Matches: ${aiTop}` : ''}\n#agronomy #help #location`,
+            hubType: 'global',
+            channelId: 'general',
+            locationGeo: { lat, lng, label: isKa ? 'მონიშნული ნაკვეთი' : 'Pinned Land Parcel' },
+            extractedTopics: ['agronomy', 'help', 'location']
+        });
+
+        setIsForumHelpOpen(false);
+        setForumHelpNote('');
+        toast.success(
+            isKa
+                ? 'კითხვა ლოკაციის მიბმით გამოქვეყნდა კომუნიკატორის ფორუმში!'
+                : 'Question with GPS location posted to Communicator Forum!'
+        );
+        if (props.onNavigateToCommunicator) {
+            props.onNavigateToCommunicator();
         }
     };
 
@@ -810,13 +943,38 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                     )}
 
                     {activeTab === 'agro' && (
-                        <div className="p-6 space-y-6">
-                            <h2 className="text-lg font-bold text-gray-800 mb-2 flex items-center gap-2"><SparklesIcon className="h-5 w-5 text-purple-600"/> {t('ai.agro_planner')}</h2>
-                            <p className="text-xs text-gray-500">{t('ai.agro_planner_desc')}</p>
+                        <div className="p-5 sm:p-6 space-y-5">
+                            <div className="space-y-2.5">
+                                <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                                    <SparklesIcon className="h-5 w-5 text-purple-600 shrink-0"/>
+                                    <span>{t('ai.agro_planner')}</span>
+                                </h2>
+
+                                {/* Clear "How it works" concise guide right under the title */}
+                                <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200/80 space-y-1.5">
+                                    <p className="text-[11px] font-black uppercase tracking-wider text-indigo-900 flex items-center gap-1.5">
+                                        <HelpCircle className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                        <span>{isKa ? 'როგორ მუშაობს Agro-Intelligence Planner?' : 'How Agro-Intelligence Planner Works'}</span>
+                                    </p>
+                                    <p className="text-xs text-slate-700 leading-relaxed">
+                                        {isKa
+                                            ? '1) მონიშნეთ ან მოძებნეთ ნაკვეთი რუკაზე. 2) ჩაწერეთ ნიადაგის კვლევის შედეგები ან მონიშნეთ „არ მაქვს ნიადაგის კვლევა“ (0-ების შეყვანა საჭირო აღარ არის). 3) AI გააანალიზებს 50 კმ რადიუსში არსებულ პლანტაციებს, მოყვანის, მოვლისა და გაყიდვის სტატისტიკას და შემოგთავაზებთ საუკეთესო კულტურებს.'
+                                            : '1) Pin or search your land parcel on the map. 2) Enter soil lab results OR check "No soil lab test" (no need to type zeros). 3) AI analyzes plantations within a 50 km radius—covering cultivation, care, yield, and market sales statistics—to recommend the best crops.'}
+                                    </p>
+                                </div>
+                            </div>
                             
-                            <form onSubmit={handleAgroAnalyze} className="space-y-4 border p-4 rounded-lg bg-gray-50">
+                            <form onSubmit={handleAgroAnalyze} noValidate className="space-y-4 border border-slate-200 p-4 rounded-2xl bg-slate-50/80">
                                 <div>
-                                    <label className="text-xs font-semibold text-gray-600 block mb-1">Location Coordinates</label>
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <label className="text-xs font-bold text-slate-700">
+                                            {isKa ? '1. ნაკვეთის GPS კოორდინატები' : '1. Parcel GPS Coordinates'}
+                                        </label>
+                                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1">
+                                            <Compass className="w-3 h-3" />
+                                            {isKa ? '50 კმ რადიუსი' : '50 km radius'}
+                                        </span>
+                                    </div>
                                     <div className="grid grid-cols-2 gap-2">
                                         <div>
                                             <input
@@ -825,7 +983,7 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                                 value={latInput}
                                                 onChange={e => handleCoordChange('lat', e.target.value)}
                                                 onBlur={e => handleCoordBlur('lat', e.target.value)}
-                                                className="w-full p-2 border rounded text-sm text-center"
+                                                className="w-full p-2 bg-white border border-slate-200 rounded-xl text-sm text-center font-semibold"
                                             />
                                         </div>
                                         <div>
@@ -835,68 +993,229 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                                 value={lngInput}
                                                 onChange={e => handleCoordChange('lng', e.target.value)}
                                                 onBlur={e => handleCoordBlur('lng', e.target.value)}
-                                                className="w-full p-2 border rounded text-sm text-center"
+                                                className="w-full p-2 bg-white border border-slate-200 rounded-xl text-sm text-center font-semibold"
                                             />
                                         </div>
                                     </div>
                                     <div className="flex gap-2 mt-2">
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                console.log("Finding on map:", latInput, lngInput);
-                                                handleFindOnMap();
-                                            }}
-                                            className="text-xs px-3 py-2 rounded-lg font-medium flex-grow bg-slate-200 text-slate-700 hover:bg-slate-300 flex items-center justify-center gap-1 transition-colors"
+                                            onClick={handleFindOnMap}
+                                            className="text-xs px-3 py-2 rounded-xl font-bold flex-grow bg-slate-200 text-slate-700 hover:bg-slate-300 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                                         >
-                                            <SearchIcon className="h-4 w-4" /> Find on Map
+                                            <SearchIcon className="h-4 w-4" /> {isKa ? 'რუკაზე ჩვენება' : 'Find on Map'}
                                         </button>
                                         <button 
                                             type="button" 
                                             onClick={() => {
-                                                console.log("Toggling pick location. Current:", isPickingLocation);
-                                                setIsPickingLocation(!isPickingLocation);
+                                                const nextPicking = !isPickingLocation;
+                                                setIsPickingLocation(nextPicking);
+                                                if (nextPicking && !isDesktop) {
+                                                    setViewMode('map');
+                                                }
                                             }} 
-                                            className={`text-xs px-3 py-2 rounded-lg font-medium flex-grow flex items-center justify-center gap-1 transition-colors ${isPickingLocation ? 'bg-blue-600 text-white animate-pulse' : 'bg-blue-100 text-blue-700 hover:bg-blue-200'}`}
+                                            className={`text-xs px-3 py-2 rounded-xl font-bold flex-grow flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${isPickingLocation ? 'bg-blue-600 text-white animate-pulse' : 'bg-blue-100 text-blue-700 hover:bg-blue-200'}`}
                                         >
-                                            <MapPinIcon className="h-4 w-4"/> {isPickingLocation ? 'Picking...' : 'Pick from Map'}
+                                            <MapPinIcon className="h-4 w-4"/> {isPickingLocation ? (isKa ? 'მონიშნეთ რუკაზე...' : 'Picking...') : (isKa ? 'რუკიდან არჩევა' : 'Pick from Map')}
                                         </button>
                                     </div>
+                                    {nearby50KmSummary.orgCount > 0 && (
+                                        <p className="text-[11px] text-emerald-700 font-semibold mt-2">
+                                            {isKa
+                                                ? `✓ 50 კმ რადიუსში ნაპოვნია ${nearby50KmSummary.orgCount} რეგისტრირებული მეურნეობა`
+                                                : `✓ Found ${nearby50KmSummary.orgCount} registered farms within 50 km`}
+                                            {nearby50KmSummary.cropNames.length > 0 ? ` (${nearby50KmSummary.cropNames.slice(0, 4).join(', ')})` : ''}
+                                        </p>
+                                    )}
                                 </div>
 
-                                {isPickingLocation && <p className="text-xs text-blue-600 font-medium text-center mt-2">Click on the map to set location.</p>}
+                                {isPickingLocation && (
+                                    <p className="text-xs text-blue-600 font-semibold text-center bg-blue-50 border border-blue-200 rounded-xl py-1.5 px-2">
+                                        {isKa ? 'დააწკაპუნეთ რუკაზე სასურველი წერტილის მოსანიშნად.' : 'Click on the map to set location.'}
+                                    </p>
+                                )}
 
-                                <div className="grid grid-cols-4 gap-2">
-                                    <div><label className="text-xs font-bold">pH</label><input type="number" step="0.1" value={Number.isNaN(agroInput.pHLevel) ? '' : agroInput.pHLevel} onChange={e => setAgroInput({...agroInput, pHLevel: e.target.value === '' ? NaN : parseFloat(e.target.value)})} className="w-full p-1 border rounded text-sm text-center" /></div>
-                                    <div><label className="text-xs font-bold">N</label><input type="number" value={Number.isNaN(agroInput.nitrogenLevel) ? '' : agroInput.nitrogenLevel} onChange={e => setAgroInput({...agroInput, nitrogenLevel: e.target.value === '' ? NaN : parseFloat(e.target.value)})} className="w-full p-1 border rounded text-sm text-center" /></div>
-                                    <div><label className="text-xs font-bold">P</label><input type="number" value={Number.isNaN(agroInput.phosphorusLevel) ? '' : agroInput.phosphorusLevel} onChange={e => setAgroInput({...agroInput, phosphorusLevel: e.target.value === '' ? NaN : parseFloat(e.target.value)})} className="w-full p-1 border rounded text-sm text-center" /></div>
-                                    <div><label className="text-xs font-bold">K</label><input type="number" value={Number.isNaN(agroInput.potassiumLevel) ? '' : agroInput.potassiumLevel} onChange={e => setAgroInput({...agroInput, potassiumLevel: e.target.value === '' ? NaN : parseFloat(e.target.value)})} className="w-full p-1 border rounded text-sm text-center" /></div>
+                                {/* No Soil Lab Test Checkbox */}
+                                <div className="space-y-2.5">
+                                    <label className="flex items-start gap-2.5 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 cursor-pointer hover:bg-emerald-50 transition-colors">
+                                        <input
+                                            type="checkbox"
+                                            checked={noSoilLabData}
+                                            onChange={(e) => setNoSoilLabData(e.target.checked)}
+                                            className="mt-0.5 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+                                        />
+                                        <div className="min-w-0">
+                                            <span className="text-xs font-black text-emerald-950 block">
+                                                {isKa ? 'არ მაქვს ნიადაგის კვლევა / პასუხები არ ვიცი' : 'No soil lab test / I don’t know the soil values'}
+                                            </span>
+                                            <span className="text-[11px] text-emerald-800/90 leading-snug block mt-0.5">
+                                                {isKa
+                                                    ? '0-ების ჩაწერის გარეშე AI დაიწყებს ანალიზს 50 კმ რადიუსის პლანტაციების, მოყვანის, მოვლისა და გაყიდვების სტატისტიკაზე დაყრდნობით.'
+                                                    : 'Skip manual soil values — AI will run analysis based on 50 km nearby plantations, cultivation, care, and market sales statistics.'}
+                                            </span>
+                                        </div>
+                                    </label>
+
+                                    {!noSoilLabData && (
+                                        <div className="grid grid-cols-4 gap-2">
+                                            <div>
+                                                <label className="text-[11px] font-bold text-slate-600 block mb-0.5">pH</label>
+                                                <input type="number" step="0.1" value={Number.isNaN(agroInput.pHLevel) ? '' : agroInput.pHLevel} onChange={e => setAgroInput({...agroInput, pHLevel: e.target.value === '' ? NaN : parseFloat(e.target.value)})} className="w-full p-1.5 bg-white border border-slate-200 rounded-lg text-sm text-center font-semibold" />
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] font-bold text-slate-600 block mb-0.5">N</label>
+                                                <input type="number" value={Number.isNaN(agroInput.nitrogenLevel) ? '' : agroInput.nitrogenLevel} onChange={e => setAgroInput({...agroInput, nitrogenLevel: e.target.value === '' ? NaN : parseFloat(e.target.value)})} className="w-full p-1.5 bg-white border border-slate-200 rounded-lg text-sm text-center font-semibold" />
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] font-bold text-slate-600 block mb-0.5">P</label>
+                                                <input type="number" value={Number.isNaN(agroInput.phosphorusLevel) ? '' : agroInput.phosphorusLevel} onChange={e => setAgroInput({...agroInput, phosphorusLevel: e.target.value === '' ? NaN : parseFloat(e.target.value)})} className="w-full p-1.5 bg-white border border-slate-200 rounded-lg text-sm text-center font-semibold" />
+                                            </div>
+                                            <div>
+                                                <label className="text-[11px] font-bold text-slate-600 block mb-0.5">K</label>
+                                                <input type="number" value={Number.isNaN(agroInput.potassiumLevel) ? '' : agroInput.potassiumLevel} onChange={e => setAgroInput({...agroInput, potassiumLevel: e.target.value === '' ? NaN : parseFloat(e.target.value)})} className="w-full p-1.5 bg-white border border-slate-200 rounded-lg text-sm text-center font-semibold" />
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
 
                                 <div>
-                                    <label className="text-sm font-semibold text-gray-700 block mb-1">Your Question</label>
+                                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                                        {isKa ? 'დამატებითი კითხვა (არასავალდებულო)' : 'Your Question (Optional)'}
+                                    </label>
                                     <input 
                                         type="text" 
                                         value={agroInput.targetCultureQuestion} 
                                         onChange={e => setAgroInput({...agroInput, targetCultureQuestion: e.target.value})}
-                                        className="w-full p-2 border rounded-md text-sm"
-                                        placeholder="e.g. For which culture is this land good?"
-                                        required
+                                        className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-sm"
+                                        placeholder={isKa ? 'მაგ. რომელი კულტურაა ყველაზე მომგებიანი ამ მიწაზე?' : 'e.g. Which crop is best and most profitable for this land?'}
                                     />
                                 </div>
 
-                                <button type="submit" disabled={isAgroAnalyzing} className="w-full py-2 bg-purple-600 text-white rounded font-bold hover:bg-purple-700 disabled:opacity-50 shadow-md">
-                                    {isAgroAnalyzing ? 'Processing Intelligence...' : 'Run Analysis'}
+                                {agroError && (
+                                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-start gap-2">
+                                        <AlertTriangleIcon className="w-4 h-4 shrink-0 mt-0.5" />
+                                        <span>{agroError}</span>
+                                    </div>
+                                )}
+
+                                <button
+                                    type="submit"
+                                    disabled={isAgroAnalyzing}
+                                    className="w-full py-3 bg-purple-600 text-white rounded-xl font-black text-xs uppercase tracking-wider hover:bg-purple-700 disabled:opacity-50 shadow-md flex items-center justify-center gap-2 cursor-pointer transition-all"
+                                >
+                                    {isAgroAnalyzing ? <ArrowPathIcon className="w-4 h-4 animate-spin" /> : <SparklesIcon className="w-4 h-4" />}
+                                    <span>
+                                        {isAgroAnalyzing
+                                            ? (isKa ? 'მიმდინარეობს 50 კმ AI ანალიზი...' : 'Analyzing 50 km Regional Intelligence...')
+                                            : (isKa ? 'ანალიზის გაშვება (Run Analysis)' : 'Run Analysis')}
+                                    </span>
                                 </button>
                             </form>
 
+                            {/* Community Help (with Location) + Professional Agronomist Consultation Bar */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsForumHelpOpen((prev) => !prev)}
+                                    className="p-3 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100/80 text-sky-900 transition-all text-left flex items-center gap-2.5 cursor-pointer"
+                                >
+                                    <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
+                                        <MessageSquare className="w-4 h-4" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <p className="text-xs font-black truncate">
+                                            {isKa ? 'ფორუმში კითხვა (ლოკაციით)' : 'Ask Forum (Attach Location)'}
+                                        </p>
+                                        <p className="text-[10px] text-sky-800/80 truncate">
+                                            {isKa ? 'მიიღე დახმარება სხვა წევრებისგან' : 'Get community advice on this pin'}
+                                        </p>
+                                    </div>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setIsBookingModalOpen(true)}
+                                    className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/80 text-emerald-950 transition-all text-left flex items-center gap-2.5 cursor-pointer"
+                                >
+                                    <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                                        <UserCheck className="w-4 h-4" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <p className="text-xs font-black truncate">
+                                            {isKa ? `აგრონომის კონსულტაცია (${registeredAgronomistsCount})` : `Book Agronomist (${registeredAgronomistsCount})`}
+                                        </p>
+                                        <p className="text-[10px] text-emerald-800/80 truncate">
+                                            {isKa ? 'ფასიანი ან უფასო ჯავშანი' : 'Free or paid expert session'}
+                                        </p>
+                                    </div>
+                                </button>
+                            </div>
+
+                            {/* Inline Forum Help Composer */}
+                            {isForumHelpOpen && (
+                                <div className="p-4 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-3 animate-fade-in">
+                                    <div className="flex items-center justify-between">
+                                        <p className="text-xs font-black text-sky-950 flex items-center gap-1.5">
+                                            <MapPinIcon className="w-4 h-4 text-sky-600" />
+                                            <span>
+                                                {isKa ? 'კომუნიკატორის ფორუმში დამატება (GPS მიბმით)' : 'Post to Communicator Forum (GPS Attached)'}
+                                            </span>
+                                        </p>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsForumHelpOpen(false)}
+                                            className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                                        >
+                                            ×
+                                        </button>
+                                    </div>
+                                    <p className="text-[11px] text-sky-800 font-semibold">
+                                        📍 {agroInput.locationGeo.lat.toFixed(5)}, {agroInput.locationGeo.lng.toFixed(5)} ·{' '}
+                                        {noSoilLabData
+                                            ? (isKa ? 'ნიადაგის კვლევის გარეშე' : 'Without soil test')
+                                            : `pH ${Number.isFinite(agroInput.pHLevel) ? agroInput.pHLevel : 0}`}
+                                    </p>
+                                    <textarea
+                                        rows={3}
+                                        value={forumHelpNote}
+                                        onChange={(e) => setForumHelpNote(e.target.value)}
+                                        placeholder={
+                                            isKa
+                                                ? 'აღწერეთ თქვენი ნაკვეთი ან კითხვა — ფორუმის წევრები ნახავენ მონიშნულ ლოკაციას და გაგიზიარებენ გამოცდილებას...'
+                                                : 'Describe your parcel or question — forum members will see your attached location pin and share local advice...'
+                                        }
+                                        className="w-full p-2.5 bg-white border border-sky-200 rounded-xl text-xs text-slate-800 outline-none resize-none"
+                                    />
+                                    <div className="flex justify-end gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsForumHelpOpen(false)}
+                                            className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 text-xs font-bold cursor-pointer"
+                                        >
+                                            {isKa ? 'გაუქმება' : 'Cancel'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handlePostToForumWithLocation}
+                                            className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                            <Send className="w-3.5 h-3.5" />
+                                            <span>{isKa ? 'ფორუმში გამოქვეყნება' : 'Post to Forum'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
                             {agroInput.aiReport && (
                                 <div className="space-y-4 animate-fade-in">
-                                    <div className="p-4 bg-white rounded-lg border border-purple-200 shadow-sm">
+                                    <div className="p-4 bg-white rounded-2xl border border-purple-200 shadow-sm">
                                          <div className="flex justify-between items-center mb-4">
                                              <h4 className="font-bold text-purple-900 flex items-center gap-2"><ChartBarIcon className="h-4 w-4"/> {t('ai.suitability_ranking')}</h4>
-                                             <span className="text-[10px] uppercase font-bold text-purple-400 tracking-wider">AI Planner</span>
+                                             <span className="text-[10px] uppercase font-bold text-purple-500 tracking-wider">
+                                                 {noSoilLabData ? (isKa ? '50 კმ სტატისტიკა' : '50 km Regional') : 'AI Planner'}
+                                             </span>
                                          </div>
-                                         <div className="space-y-4">
+                                         <div className="space-y-3">
                                              {agroInput.aiReport.suitabilityRanking?.map((item: any, i) => {
                                                  const isObject = typeof item === 'object' && item !== null;
                                                  const label = isObject ? (item as SuitabilityItem).crop : String(item);
@@ -905,7 +1224,7 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
 
                                                  return (
                                                      <div key={i} className="group p-3 rounded-xl border border-slate-100 hover:border-purple-200 hover:bg-purple-50/30 transition-all duration-200">
-                                                         <div className="flex justify-between items-start mb-1">
+                                                         <div className="flex justify-between items-start gap-2 mb-1">
                                                              <div>
                                                                  <span className="text-sm font-bold text-slate-800">{label}</span>
                                                                  {suitability && (
@@ -914,39 +1233,67 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                                                      </span>
                                                                  )}
                                                              </div>
-                                                             <button 
-                                                                 onClick={() => handleCreatePlanFromAi(label)}
-                                                                 className="opacity-0 group-hover:opacity-100 text-[10px] font-bold text-purple-600 hover:text-purple-800 flex items-center gap-1 transition-all"
-                                                             >
-                                                                 <PlusCircleIcon className="h-3 w-3" /> Create Plan
-                                                             </button>
+                                                             {onSetNutritionPlans && (
+                                                                 <button 
+                                                                     type="button"
+                                                                     onClick={() => handleCreatePlanFromAi(label)}
+                                                                     className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-[10px] font-bold text-purple-600 hover:text-purple-800 flex items-center gap-1 transition-all shrink-0 cursor-pointer"
+                                                                 >
+                                                                     <PlusCircleIcon className="h-3.5 w-3.5" /> {isKa ? 'გეგმა' : 'Create Plan'}
+                                                                 </button>
+                                                             )}
                                                          </div>
-                                                         {reason && <p className="text-xs text-slate-500 leading-relaxed">{reason}</p>}
+                                                         {reason && <p className="text-xs text-slate-600 leading-relaxed">{reason}</p>}
                                                      </div>
                                                  );
                                              })}
                                          </div>
                                      </div>
-                                     <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-100 shadow-sm">
+                                     <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200/80 shadow-sm">
                                          <h4 className="font-bold text-emerald-900 mb-2 flex items-center gap-2">
                                              <SparklesIcon className="h-4 w-4 text-emerald-600" /> {t('ai.strategic_recommendation')}
                                          </h4>
-                                         <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed italic">
-                                             "{agroInput.aiReport.agroCultureRecommendation}"
+                                         <p className="text-xs sm:text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">
+                                             {agroInput.aiReport.agroCultureRecommendation}
                                          </p>
                                      </div>
-                                     <div className="grid grid-cols-2 gap-3">
-                                         <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                                             <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">{t('ai.climate_analysis')}</span>
-                                             <p className="text-xs text-slate-600 leading-snug">{agroInput.aiReport.climateAnalysis || 'Optimal conditions detected for regional patterns.'}</p>
+                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                         <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/70">
+                                             <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">{t('ai.climate_analysis')}</span>
+                                             <p className="text-xs text-slate-700 leading-relaxed">{agroInput.aiReport.climateAnalysis || (isKa ? 'რეგიონული კლიმატური შეფასება დასრულებულია.' : 'Optimal conditions detected for regional patterns.')}</p>
                                          </div>
-                                         <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                                             <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">{t('ai.soil_summary')}</span>
-                                             <p className="text-xs text-slate-600 leading-snug">{agroInput.aiReport.soilAnalysis || 'Chemical balance suitable for diverse agriculture.'}</p>
+                                         <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/70">
+                                             <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">{t('ai.soil_summary')}</span>
+                                             <p className="text-xs text-slate-700 leading-relaxed">{agroInput.aiReport.soilAnalysis || (isKa ? 'ნიადაგის შეფასება მომზადებულია.' : 'Chemical balance suitable for diverse agriculture.')}</p>
                                          </div>
                                      </div>
                                 </div>
                             )}
+
+                            {/* Agronomist Consultation Directory Modal */}
+                            <AgronomistBookingModal
+                                isOpen={isBookingModalOpen}
+                                onClose={() => setIsBookingModalOpen(false)}
+                                allUsers={allUsers}
+                                currentUser={props.currentUser}
+                                locationGeo={{
+                                    lat: agroInput.locationGeo.lat,
+                                    lng: agroInput.locationGeo.lng,
+                                    label: isKa ? 'Agro-Intelligence ლოკაცია' : 'Agro-Intelligence Pin'
+                                }}
+                                initialTopic={
+                                    agroInput.targetCultureQuestion.trim() ||
+                                    (agroInput.aiReport?.suitabilityRanking?.[0]?.crop
+                                        ? (isKa
+                                            ? `კონსულტაცია კულტურაზე: ${agroInput.aiReport.suitabilityRanking[0].crop}`
+                                            : `Consultation about: ${agroInput.aiReport.suitabilityRanking[0].crop}`)
+                                        : '')
+                                }
+                                onBookConsultation={(post) => {
+                                    if (props.onAddPost) props.onAddPost(post);
+                                }}
+                                onNavigateCommunicator={props.onNavigateToCommunicator}
+                            />
                         </div>
                     )}
                 </div>
