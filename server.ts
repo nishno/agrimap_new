@@ -2424,6 +2424,94 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
 
   // 7. Vite Mounting (Dev) or Static File Serving (Prod)
   if (!isProduction) {
+    const workspaceRoot = path.resolve(__dirname);
+    const workspaceRootNormalized =
+      process.platform === 'win32' ? workspaceRoot.toLowerCase() : workspaceRoot;
+
+    // Hardened guard before Vite dev middleware: blocks virtual-module code injection,
+    // filesystem escapes (/@fs/proc/self/environ), and .env probing.
+    app.use((req, res, next) => {
+      const rawUrl = req.url || '/';
+      if (rawUrl.startsWith('/api/')) return next();
+
+      let decodedUrl = rawUrl;
+      for (let i = 0; i < 2; i++) {
+        try {
+          const nextDecoded = decodeURIComponent(decodedUrl);
+          if (nextDecoded === decodedUrl) break;
+          decodedUrl = nextDecoded;
+        } catch {
+          return res.status(400).type('text/plain').send('Bad Request');
+        }
+      }
+
+      const decodedPath = decodedUrl.split('?')[0] || '/';
+      const lowerUrl = decodedUrl.toLowerCase();
+
+      // Block null bytes, CRLF, template/shell breakout characters in path, or traversal
+      if (
+        /[\0\r\n]/.test(rawUrl) ||
+        /[\0\r\n`{};$|<>'"]/.test(decodedPath) ||
+        /(^|[/\\])\.\.([/\\]|$)/.test(decodedPath)
+      ) {
+        return res.status(403).type('text/plain').send('Forbidden');
+      }
+
+      // Block known RCE / LFI / secret-exfiltration payloads in URL
+      if (
+        lowerUrl.includes('import.meta.glob') ||
+        lowerUrl.includes('child_process') ||
+        lowerUrl.includes('execsync') ||
+        lowerUrl.includes('spawnsync') ||
+        lowerUrl.includes('getbuiltinmodule') ||
+        lowerUrl.includes('mainmodule') ||
+        lowerUrl.includes('process.binding') ||
+        lowerUrl.includes('/proc/') ||
+        lowerUrl.includes('/etc/passwd') ||
+        lowerUrl.includes('/etc/shadow') ||
+        /(?:^|[/\\])\.env(?:$|[./\\?])/.test(lowerUrl) ||
+        /(?:^|[/\\])\.git(?:$|[/\\?])/.test(lowerUrl)
+      ) {
+        return res.status(403).type('text/plain').send('Forbidden');
+      }
+
+      // Restrict Vite internal virtual-module prefixes strictly to safe module identifiers
+      if (
+        lowerUrl.includes('__vite-browser-external') ||
+        lowerUrl.includes('__vite-optional-peer-dep')
+      ) {
+        const colonIdx = decodedPath.indexOf(':');
+        const targetMod = colonIdx >= 0 ? decodedPath.slice(colonIdx + 1) : '';
+        if (!targetMod || !/^[a-zA-Z0-9_@./-]+$/.test(targetMod)) {
+          return res.status(403).type('text/plain').send('Forbidden');
+        }
+      }
+
+      if (decodedPath.toLowerCase().startsWith('/@id/')) {
+        if (!/^\/@id\/[a-zA-Z0-9_@./:+~-]+$/.test(decodedPath)) {
+          return res.status(403).type('text/plain').send('Forbidden');
+        }
+      }
+
+      // Jail /@fs/ requests strictly to the project workspace root
+      if (decodedPath.toLowerCase().startsWith('/@fs/')) {
+        const fsTargetRaw = decodedPath.slice('/@fs/'.length);
+        const fsCandidate = /^[a-zA-Z]:[/\\]/.test(fsTargetRaw)
+          ? path.resolve(fsTargetRaw)
+          : path.resolve('/', fsTargetRaw);
+        const normalizedCandidate =
+          process.platform === 'win32' ? fsCandidate.toLowerCase() : fsCandidate;
+        const isInsideWorkspace =
+          normalizedCandidate === workspaceRootNormalized ||
+          normalizedCandidate.startsWith(workspaceRootNormalized + path.sep);
+        if (!isInsideWorkspace) {
+          return res.status(403).type('text/plain').send('Forbidden');
+        }
+      }
+
+      next();
+    });
+
     app.use((req, res, next) => {
       const p = req.path || '/';
       if (!p.startsWith('/api/') && (p === '/' || p.endsWith('.html') || p === '/vision' || p === '/drone' || p === '/gps')) {
@@ -2435,7 +2523,16 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, ws: false },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        fs: {
+          strict: true,
+          allow: [workspaceRoot],
+          deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**']
+        }
+      },
       appType: 'spa'
     });
     app.use((req, _res, next) => {
@@ -2573,9 +2670,15 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     });
   });
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
+  const BIND_HOST =
+    process.env.HOST ||
+    (!isProduction && !isCloudRun && (process.platform === 'win32' || process.platform === 'darwin')
+      ? '127.0.0.1'
+      : '0.0.0.0');
+
+  httpServer.listen(PORT, BIND_HOST, () => {
     console.log(`================================================================`);
-    console.log(`🍇 AgriMap Pro Full-Stack Server active on port ${PORT}          `);
+    console.log(`🍇 AgriMap Pro Full-Stack Server active on ${BIND_HOST}:${PORT}  `);
     console.log(`📡 URL: http://localhost:${PORT}                                `);
     console.log(`🤖 Server-Side Gemini API Proxy: /api/gemini/call active        `);
     console.log(`⚡ Server-Side Gemini Streaming: /api/gemini/stream active      `);

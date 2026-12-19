@@ -47,9 +47,14 @@ export default defineConfig(() => {
     return {
       server: {
         port: 3000,
-        host: '0.0.0.0',
+        host: process.env.HOST || (process.platform === 'win32' || process.platform === 'darwin' ? '127.0.0.1' : '0.0.0.0'),
         hmr: false,
         ws: false,
+        fs: {
+          strict: true,
+          allow: [__dirname],
+          deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**'],
+        },
       },
       plugins: [
         uiTranslationPlugin(),
