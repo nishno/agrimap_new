@@ -3,10 +3,10 @@ import type { User, LocalServerConfig } from '../types';
 import { BellIcon, UserCircleIcon, FolderIcon, SaveIcon, NetworkIcon, CloudIcon } from './Icons';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAppTheme } from '../contexts/ThemeContext';
-import { Ticket, ChevronDown, ChevronLeft, ChevronRight, BookOpen, Search, Sparkles, MoreHorizontal, SlidersHorizontal, ArrowLeft } from 'lucide-react';
+import { Ticket, ChevronDown, ChevronLeft, ChevronRight, BookOpen, Search, Sparkles, MoreHorizontal, SlidersHorizontal, ArrowLeft, Menu, X, Sun, Moon, Globe, LogOut, LogIn, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { APP_VERSION_NAME, APP_CLASSIC_VERSION_NAME, UiVersionMode, getUiVersionMode, setUiVersionMode } from '../utils/version';
-import { getEffectiveUserAiQuota, triggerAiDiagnosticsModal } from '../services/geminiService';
+import { getEffectiveUserAiQuota, isUnlimitedPrivilegeUser, triggerAiDiagnosticsModal } from '../services/geminiService';
 
 
 interface HeaderProps {
@@ -58,6 +58,7 @@ const Header: React.FC<HeaderProps> = ({
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isMoreBarOpen, setIsMoreBarOpen] = useState(false);
   const [isTabletMenuOpen, setIsTabletMenuOpen] = useState(false);
+  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const moreBarRef = useRef<HTMLDivElement>(null);
@@ -196,8 +197,13 @@ const Header: React.FC<HeaderProps> = ({
 
 
   const aiQuota = getEffectiveUserAiQuota(currentUser);
-  const freeRemaining = Math.max(0, aiQuota.monthlyFreeTierTotal - aiQuota.monthlyFreeTierUsed);
-  const isFounder = (currentUser?.roles || []).some(r => ['Founder', 'Co-Founder', 'ROOT_SUPER_ADMIN'].includes(r));
+  const dailyFreeLeft = Math.max(0, (aiQuota.dailyFreeLimit ?? 0) - (aiQuota.dailyFreeUsed ?? 0));
+  const subLeft = Math.max(0, aiQuota.subscriptionCreditsRemaining ?? 0);
+  const paidLeft = Math.max(0, aiQuota.aiCreditsBalance ?? 0);
+  const totalAvailableTokens = dailyFreeLeft + subLeft + paidLeft;
+  const freeRemaining = dailyFreeLeft;
+  const isFounder = isUnlimitedPrivilegeUser(currentUser);
+  const isGuest = !currentUser || Boolean(currentUser.isGuest);
 
   const canManageLocalServer = currentUser?.roles?.some(r => r === 'Founder' || r === 'Admin' || r === 'ROOT_SUPER_ADMIN');
 
@@ -256,9 +262,260 @@ const Header: React.FC<HeaderProps> = ({
     setCurrency(newLang === 'ka' ? 'GEL' : 'USD');
   };
 
+  const isKa = language === 'ka';
+
   return (
+    <>
+    {/* SLIM 52PX MOBILE TOP BAR (< lg) — Strictly obeys <= 15% mobile sticky surface cap */}
+    <header
+      className={`lg:hidden flex-shrink-0 h-[52px] flex items-center justify-between px-2.5 z-[1000] border-b gap-2 transition-colors ${
+        isDark
+          ? 'bg-[#0d1527] border-slate-800/90 text-slate-100'
+          : 'bg-white border-slate-200 text-slate-900'
+      }`}
+    >
+      {/* Left: Back or Brand + Org Switcher */}
+      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+        {canGoBack && onGoBack ? (
+          <button
+            type="button"
+            onClick={onGoBack}
+            className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border shrink-0 cursor-pointer active:scale-95 ${
+              isDark ? 'bg-slate-800 border-slate-700 text-slate-100' : 'bg-slate-100 border-slate-200 text-slate-800'
+            }`}
+            aria-label={isKa ? 'უკან' : 'Back'}
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenHomepage}
+            className="font-black text-emerald-600 dark:text-emerald-400 text-sm tracking-tight shrink-0 px-1 cursor-pointer whitespace-nowrap"
+          >
+            AgriMap
+          </button>
+        )}
+
+        {activeOrgName && !isGuest && (
+          <button
+            type="button"
+            onClick={onOpenTicketManager}
+            className={`flex items-center gap-1 min-h-[36px] px-2 py-1 rounded-lg border min-w-0 max-w-[165px] cursor-pointer ${
+              isDark
+                ? 'bg-slate-900 border-slate-700 text-slate-200'
+                : 'bg-slate-50 border-slate-200 text-slate-800'
+            }`}
+          >
+            <span className="text-xs font-semibold truncate">{activeOrgName}</span>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          </button>
+        )}
+      </div>
+
+      {/* Right: Compact AI Token Balance, Notifications, Menu */}
+      <div className="flex items-center gap-1 shrink-0">
+        {!isGuest ? (
+          <button
+            type="button"
+            onClick={() => onOpenAiTopUp?.()}
+            className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums flex items-center gap-1 cursor-pointer ${
+              isDark
+                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
+            title={isKa ? 'AI ტოკენები და შევსება (₾)' : 'AI Tokens & Top-Up (₾)'}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>{isFounder ? '∞' : totalAvailableTokens}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onRegister}
+            className="min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+          >
+            {isKa ? 'რეგისტრაცია' : 'Sign Up'}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onOpenNotifications}
+          className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl relative cursor-pointer ${
+            isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
+          }`}
+          aria-label={isKa ? 'შეტყობინებები' : 'Notifications'}
+        >
+          <BellIcon className="w-5 h-5" />
+          {notificationsCount > 0 && (
+            <span className="absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-mono font-bold tabular-nums flex items-center justify-center">
+              {notificationsCount > 99 ? '99+' : notificationsCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsMobileSheetOpen(true)}
+          className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl cursor-pointer ${
+            isDark ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
+          }`}
+          aria-label={isKa ? 'მენიუ' : 'Menu'}
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+      </div>
+    </header>
+
+    {/* Mobile Slide-Up Action Sheet */}
+    {isMobileSheetOpen && (
+      <div
+        className="lg:hidden fixed inset-0 z-[3300] flex flex-col justify-end bg-slate-950/45 backdrop-blur-[2px]"
+        onClick={() => setIsMobileSheetOpen(false)}
+      >
+        <div
+          className={`rounded-t-3xl border-t px-4 pt-3 pb-7 shadow-2xl space-y-3 max-h-[82dvh] overflow-y-auto ${
+            isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+          }`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto" />
+          <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+            <div className="min-w-0">
+              <p className="text-sm font-bold truncate">
+                {!isGuest ? currentUser?.name : (isKa ? 'სტუმრის რეჟიმი' : 'Guest Mode')}
+              </p>
+              <p className="text-xs text-slate-500 truncate">
+                {activeOrgName || (isKa ? 'პირადი ანგარიში' : 'Personal Account')}
+                {currentUserRole ? ` · ${currentUserRole}` : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsMobileSheetOpen(false)}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {onOpenGlobalSearch && (
+              <button
+                type="button"
+                onClick={() => { setIsMobileSheetOpen(false); onOpenGlobalSearch(); }}
+                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center gap-2 text-xs font-semibold cursor-pointer"
+              >
+                <Search className="w-4 h-4 text-emerald-600" />
+                <span>{isKa ? 'ძიება' : 'Search'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => { toggleLanguage(); }}
+              className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center gap-2 text-xs font-semibold cursor-pointer"
+            >
+              <Globe className="w-4 h-4 text-emerald-600" />
+              <span>{language === 'ka' ? 'ენა: ქართული' : 'Lang: English'}</span>
+            </button>
+            {onOpenThemeStudio && (
+              <button
+                type="button"
+                onClick={() => { onOpenThemeStudio(); }}
+                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center gap-2 text-xs font-semibold cursor-pointer"
+              >
+                {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
+                <span>{isDark ? (isKa ? 'ნათელი რეჟიმი' : 'Light Mode') : (isKa ? 'მუქი რეჟიმი' : 'Dark Mode')}</span>
+              </button>
+            )}
+            {onOpenHelp && (
+              <button
+                type="button"
+                onClick={() => { setIsMobileSheetOpen(false); onOpenHelp(); }}
+                className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center gap-2 text-xs font-semibold cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 text-indigo-500" />
+                <span>{isKa ? 'დახმარება' : 'Help & SOP'}</span>
+              </button>
+            )}
+          </div>
+
+          {!isGuest ? (
+            <div className="space-y-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() => { setIsMobileSheetOpen(false); onOpenAiTopUp?.(); }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4" />
+                  {isKa ? 'AI ტოკენები და ბილინგი (₾)' : 'AI Tokens & Billing (₾)'}
+                </span>
+                <span className="font-mono tabular-nums">{isFounder ? '∞' : totalAvailableTokens}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setIsMobileSheetOpen(false); onOpenProfile(); }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-2.5 cursor-pointer"
+              >
+                <UserCircleIcon className="w-4 h-4 text-slate-500" />
+                <span>{isKa ? 'ჩემი პროფილი და როლი' : 'My Profile & Role'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setIsMobileSheetOpen(false); onOpenTicketManager(); }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-2.5 cursor-pointer"
+              >
+                <Ticket className="w-4 h-4 text-slate-500" />
+                <span>{isKa ? 'მეურნეობის შეცვლა' : 'Switch Plantation'}</span>
+              </button>
+              {pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => { handleSyncClick(); setIsMobileSheetOpen(false); }}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold flex items-center justify-between cursor-pointer"
+                >
+                  <span>{isSyncing ? (isKa ? 'სინქრონიზაცია...' : 'Syncing...') : (isKa ? `ღრუბელში გაგზავნა (${pendingSyncCount})` : `Sync (${pendingSyncCount})`)}</span>
+                  <CloudIcon className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => { setIsMobileSheetOpen(false); onLogout(); }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold flex items-center gap-2.5 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{t('auth.logout')}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => { setIsMobileSheetOpen(false); onLogin(); }}
+                className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>{isKa ? 'შესვლა' : 'Login'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setIsMobileSheetOpen(false); onRegister(); }}
+                className="min-h-[44px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>{isKa ? 'რეგისტრაცია' : 'Register'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )}
+
+    {/* DESKTOP HEADER (lg+) */}
     <div 
-      className={`module-header flex-shrink-0 min-h-[54px] sm:min-h-[60px] py-1.5 flex items-center justify-between px-2 sm:px-3.5 xl:px-5 z-[1000] shadow-sm relative transition-colors border-b gap-1.5 sm:gap-2 xl:gap-3 ${
+      className={`module-header hidden lg:flex flex-shrink-0 min-h-[54px] sm:min-h-[60px] py-1.5 items-center justify-between px-2 sm:px-3.5 xl:px-5 z-[1000] shadow-sm relative transition-colors border-b gap-1.5 sm:gap-2 xl:gap-3 ${
         isDark 
           ? 'bg-[#0d1527] border-slate-800/90 text-slate-100' 
           : 'bg-white border-gray-200 text-slate-800'
@@ -1037,6 +1294,7 @@ const Header: React.FC<HeaderProps> = ({
           .custom-scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
         `}</style>
     </div>
+    </>
   );
 };
 

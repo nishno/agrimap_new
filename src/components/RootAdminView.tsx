@@ -1572,7 +1572,16 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
                     </h1>
                     <p className="text-xs font-bold text-slate-400 uppercase mt-1">Manage system users, organizations, and security</p>
                 </div>
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-3">
+                    <a
+                        href="/admin.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
+                    >
+                        <ShieldCheckIcon size={16} className="text-emerald-400" />
+                        <span>Standalone Control Engine (/admin.html)</span>
+                    </a>
                     <div className="relative">
                         <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                         <input 

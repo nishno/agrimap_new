@@ -1,48 +1,49 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import L from 'leaflet';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import { Dashboard } from './components/Dashboard';
-const MarketplaceView = React.lazy(() => import('./components/MarketplaceView'));
-const HarvestingView = React.lazy(() => import('./components/HarvestingView'));
-const TasksAndWorksView = React.lazy(() => import('./components/TasksAndWorksView'));
-const PlannerAndRemainderView = React.lazy(() => import('./components/PlannerAndRemainderView'));
-const AiAnalystView = React.lazy(() => import('./components/AiAnalystView'));
-const DesignView = React.lazy(() => import('./components/DesignView'));
-const AgronomyView = React.lazy(() => import('./components/AgronomyView'));
-const StockView = React.lazy(() => import('./components/InventoryView'));
-const AccountingView = React.lazy(() => import('./components/AccountingView'));
+const MarketplaceView = lazyWithRetry(() => import('./components/MarketplaceView'));
+const HarvestingView = lazyWithRetry(() => import('./components/HarvestingView'));
+const TasksAndWorksView = lazyWithRetry(() => import('./components/TasksAndWorksView'));
+const PlannerAndRemainderView = lazyWithRetry(() => import('./components/PlannerAndRemainderView'));
+const AiAnalystView = lazyWithRetry(() => import('./components/AiAnalystView'));
+const DesignView = lazyWithRetry(() => import('./components/DesignView'));
+const AgronomyView = lazyWithRetry(() => import('./components/AgronomyView'));
+const StockView = lazyWithRetry(() => import('./components/InventoryView'));
+const AccountingView = lazyWithRetry(() => import('./components/AccountingView'));
 import type { VaultTab } from './components/FoundersView';
-const FoundersView = React.lazy(() => import('./components/FoundersView'));
+const FoundersView = lazyWithRetry(() => import('./components/FoundersView'));
 import type { ToolsViewProps, ToolsTab } from './components/ToolsView';
-const ToolsView = React.lazy(() => import('./components/ToolsView'));
-const PersonalizationView = React.lazy(() => import('./components/PersonalizationView'));
-const CommunicationHubPanel = React.lazy(() => import('./components/CommunicationHubPanel'));
-const AdminView = React.lazy(() => import('./components/AdminView'));
-const LogsView = React.lazy(() => import('./components/LogsView'));
-const ProfileView = React.lazy(() => import('./components/ProfileView'));
-const HelpAndGuideView = React.lazy(() => import('./components/HelpAndGuideView'));
+const ToolsView = lazyWithRetry(() => import('./components/ToolsView'));
+const PersonalizationView = lazyWithRetry(() => import('./components/PersonalizationView'));
+const CommunicationHubPanel = lazyWithRetry(() => import('./components/CommunicationHubPanel'));
+const AdminView = lazyWithRetry(() => import('./components/AdminView'));
+const LogsView = lazyWithRetry(() => import('./components/LogsView'));
+const ProfileView = lazyWithRetry(() => import('./components/ProfileView'));
+const HelpAndGuideView = lazyWithRetry(() => import('./components/HelpAndGuideView'));
 import LoginModal from './components/LoginModal';
-const RegistrationModal = React.lazy(() => import('./components/RegistrationModal'));
+const RegistrationModal = lazyWithRetry(() => import('./components/RegistrationModal'));
 import PostRegistrationChoiceModal from './components/PostRegistrationChoiceModal';
-const LocalServerModal = React.lazy(() => import('./components/LocalServerModal'));
-const AiBalanceTopUpModal = React.lazy(() => import('./components/AiBalanceTopUpModal'));
-const AiKeyDiagnosticsModal = React.lazy(() => import('./components/AiKeyDiagnosticsModal').then(m => ({ default: m.AiKeyDiagnosticsModal })));
-const AiManagementConsoleModal = React.lazy(() => import('./components/AiManagementConsoleModal').then(m => ({ default: m.AiManagementConsoleModal })));
-const CustomerFeedbackAgentModal = React.lazy(() => import('./components/CustomerFeedbackAgentModal').then(m => ({ default: m.CustomerFeedbackAgentModal })));
+const LocalServerModal = lazyWithRetry(() => import('./components/LocalServerModal'));
+const AiBalanceTopUpModal = lazyWithRetry(() => import('./components/AiBalanceTopUpModal'));
+const AiKeyDiagnosticsModal = lazyWithRetry(() => import('./components/AiKeyDiagnosticsModal').then(m => ({ default: m.AiKeyDiagnosticsModal })));
+const AiManagementConsoleModal = lazyWithRetry(() => import('./components/AiManagementConsoleModal').then(m => ({ default: m.AiManagementConsoleModal })));
+const CustomerFeedbackAgentModal = lazyWithRetry(() => import('./components/CustomerFeedbackAgentModal').then(m => ({ default: m.CustomerFeedbackAgentModal })));
 import { recordClientRuntimeLog } from './services/aiGovernanceService';
 import { SmartOfflineDisconnectModal, ReSyncNotificationPrompt } from './components/SmartOfflineDisconnectModal';
 import TicketManager from './components/TicketManager';
 import { generateAgriBusinessAnalysis, analyzePlantDisease, generateDocumentComparison, generateSoilAnalysis } from './services/geminiService';
-const DataStateAuditor = React.lazy(() => import('./components/SystemManagement/DataStateAuditor'));
-const SyncConflictModal = React.lazy(() => import('./components/SystemManagement/SyncConflictModal').then(m => ({ default: m.SyncConflictModal })));
-const HardwareLabs = React.lazy(() => import('./components/SystemManagement/HardwareLabs'));
-const ExternalModuleModal = React.lazy(() => import('./components/ExternalModuleModal').then(m => ({ default: m.ExternalModuleModal })));
+const DataStateAuditor = lazyWithRetry(() => import('./components/SystemManagement/DataStateAuditor'));
+const SyncConflictModal = lazyWithRetry(() => import('./components/SystemManagement/SyncConflictModal').then(m => ({ default: m.SyncConflictModal })));
+const HardwareLabs = lazyWithRetry(() => import('./components/SystemManagement/HardwareLabs'));
+const ExternalModuleModal = lazyWithRetry(() => import('./components/ExternalModuleModal').then(m => ({ default: m.ExternalModuleModal })));
 import { ExternalBridgeSettingsModal } from './components/ExternalBridgeSettingsModal';
 import { launchExternalModule, openExternalBridgeSettings, type PreparedBridgeSession } from './services/ExternalModuleBridge';
 import type { DeviceRegistryRecord, ExternalModuleId, ExternalTelemetryReturn } from './types/hardwareContract';
 import { FloatingLabsSwitcher } from './components/SystemManagement/FloatingLabsSwitcher';
-const RootAdminView = React.lazy(() => import('./components/RootAdminView'));
+const RootAdminView = lazyWithRetry(() => import('./components/RootAdminView'));
 import type { MapComponentProps } from './components/MapComponent';
 import { safeStorage } from './services/storageService';
 import { initGlobalHardwareScannerListener } from './utils/hardwareScannerBus';
@@ -50,9 +51,9 @@ import { resolveCompanyTicketOrJoin } from './utils/companyTicketActions';
 import { getPathForAppMode, parsePathToAppMode, getAppModeLabel, isReservedStandalonePath } from './utils/appRoutes';
 import { ArrowLeft, Sun, Moon } from 'lucide-react';
 import { checkModuleAccess, canUseManagementTools, canUseDraftPlanner, JoinRequest, User, Organization, Membership, AppMode, SystemLog, InventoryItem, InventoryTransaction, HarvestEvent, HarvestEntry, Pallet, HarvestLog, Account, Transaction, Role, Employee, DailyLogEntry, WorkAssignment, Machinery, EmployeeGroup, ForumPost, Listing, Bid, Review, Alert, Project, ProjectData, PlantationFeature, Layer, AreaPlantationFeature, NutritionPlan, PlanExecution, DashboardWidget, ActiveDrawingTool, FeatureType, LinePlantationFeature, SeedlingPlantationFeature, VarietyRule, AiReport, SoilAnalysisResult, UploadedDocument, PlantDiseaseAnalysis, SoilData, AnalysisResult, GroundingSource, AssistantMessage, NotePlantationFeature, Permission, ALL_PERMISSIONS, Supplier, PurchaseOrder, OperationalLog, Note, UserRole, OrganizationTicket, WorkExperience, Crop, isValidCoordinate, LocalServerConfig, MaterialUsed, AssignedVehicle, StockTransaction, HarvestedProduce } from './types';
-const MyWorkView = React.lazy(() => import('./components/MyWorkView'));
-const DraftPlanner = React.lazy(() => import('./worker/DraftPlanner'));
-const CreateOrganizationModal = React.lazy(() => import('./components/CreateOrganizationModal').then(m => ({ default: m.CreateOrganizationModal })));
+const MyWorkView = lazyWithRetry(() => import('./components/MyWorkView'));
+const DraftPlanner = lazyWithRetry(() => import('./worker/DraftPlanner'));
+const CreateOrganizationModal = lazyWithRetry(() => import('./components/CreateOrganizationModal').then(m => ({ default: m.CreateOrganizationModal })));
 import { useJoinRequests, approveJoinRequestTransactional, declineJoinRequest } from './worker/joinRequestsService';
 import { useLanguage } from './contexts/LanguageContext';
 import { Toaster, toast } from 'sonner';
@@ -64,24 +65,26 @@ import FieldManagerModal from './components/FieldManagerModal';
 import SaveFieldModal from './components/SaveFieldModal';
 import ErrorBoundary from './components/ErrorBoundary';
 import MobileNav from './components/MobileNav';
+import MobileUtilityDock from './components/MobileUtilityDock';
 import { NotificationHub } from './components/NotificationHub';
+import { resolveEffectiveRole, getRolePopupCapabilities } from './utils/roleAccessPolicy';
 import { getSphericalPolygonArea, calculateStockDeduction, getFeatureGroupCenter, generateTrenches, generateSeedlingCoordinates, calculateLineLength, identifyFeaturesInPolygon } from './services/geospatialService';
 import { useAuth } from './hooks/useAuth';
 import { useFirebaseData } from './hooks/useFirebaseData';
 import { FirebaseDataProvider, useFirebaseDataContext } from './contexts/FirebaseDataContext';
 import { GlobalDataInterceptorProvider } from './contexts/GlobalDataInterceptorContext';
 import { useAiAssistant } from './hooks/useAiAssistant';
-const GlobalAssistantPanel = React.lazy(() => import('./components/GlobalAssistantPanel'));
+const GlobalAssistantPanel = lazyWithRetry(() => import('./components/GlobalAssistantPanel'));
 import { getSavedDashboardLayout, saveDashboardLayout } from './utils/dashboardLayoutStorage';
 import type { LiveMapShowcase } from './components/FloatingCommunicationHub';
-const FloatingCommunicationHub = React.lazy(() => import('./components/FloatingCommunicationHub'));
+const FloatingCommunicationHub = lazyWithRetry(() => import('./components/FloatingCommunicationHub'));
 import LiveMapShowcaseOverlay from './components/LiveMapShowcaseOverlay';
 import { useProjectManagement } from './hooks/useProjectManagement';
 import { handleFirestoreError, sanitizeFeatureForFirestore, sanitizeOrganizationForFirestore, testFirebaseConnection, sanitizeObject } from './lib/firebaseUtils';
-const AdvancedAnalytics = React.lazy(() => import('./features/AdvancedAnalytics').then(m => ({ default: m.AdvancedAnalytics })));
-const WeatherStationLab = React.lazy(() => import('./components/SystemManagement/HardwareLabs/WeatherStationLab').then(m => ({ default: m.WeatherStationLab })));
+const AdvancedAnalytics = lazyWithRetry(() => import('./features/AdvancedAnalytics').then(m => ({ default: m.AdvancedAnalytics })));
+const WeatherStationLab = lazyWithRetry(() => import('./components/SystemManagement/HardwareLabs/WeatherStationLab').then(m => ({ default: m.WeatherStationLab })));
 import { ThemeProvider, useAppTheme } from './contexts/ThemeContext';
-const GlobalSpotlightSearch = React.lazy(() => import('./components/GlobalSpotlightSearch'));
+const GlobalSpotlightSearch = lazyWithRetry(() => import('./components/GlobalSpotlightSearch'));
 
 import { USE_FIREBASE } from './config';
 import { LockClosedIcon } from './components/Icons';
@@ -1009,6 +1012,7 @@ const App: React.FC = () => {
     const [isTicketManagerOpen, setIsTicketManagerOpen] = useState(false);
     const [isAiTopUpModalOpen, setIsAiTopUpModalOpen] = useState(false);
     const [aiTopUpReason, setAiTopUpReason] = useState<string | undefined>(undefined);
+    const [aiTopUpInitialTab, setAiTopUpInitialTab] = useState<'packs' | 'subscriptions' | 'orders' | 'admin' | undefined>(undefined);
     const [isAiDiagnosticsModalOpen, setIsAiDiagnosticsModalOpen] = useState(false);
     const [aiDiagnosticsNotice, setAiDiagnosticsNotice] = useState<any>(null);
 
@@ -1150,10 +1154,10 @@ const App: React.FC = () => {
         };
         const handleOpenAiTopUp = (e: any) => {
             const reason = e.detail?.reasonNotice || e.detail?.reason;
-            setAiConsoleReason(reason);
-            setAiConsoleTab('billing');
-            setIsAiConsoleOpen(true);
+            const requestedTab = e.detail?.tab as ('packs' | 'subscriptions' | 'orders' | 'admin' | undefined);
             setAiTopUpReason(reason);
+            setAiTopUpInitialTab(requestedTab);
+            setIsAiTopUpModalOpen(true);
         };
         const handleOpenAiDiagnostics = (e: any) => {
             const notice = e.detail || null;
@@ -1188,15 +1192,33 @@ const App: React.FC = () => {
                 }
             }
         };
+        const handleRequireRegistration = (event: Event) => {
+            const custom = event as CustomEvent<{ reason?: string }>;
+            if (custom?.detail?.reason) {
+                toast.info(custom.detail.reason);
+            }
+            setIsRegisterModalOpen(true);
+        };
+        const handleRequireVerification = (event: Event) => {
+            const custom = event as CustomEvent<{ reason?: string }>;
+            if (custom?.detail?.reason) {
+                toast.warning(custom.detail.reason);
+            }
+            setAppMode('profile');
+        };
         window.addEventListener('agrimap:open_ai_management_console', handleOpenAiConsole);
         window.addEventListener('agrimap:open_ai_topup_modal', handleOpenAiTopUp);
         window.addEventListener('agrimap:open_ai_diagnostics_modal', handleOpenAiDiagnostics);
         window.addEventListener('agrimap_gemini_upstream_notice', handleUpstreamNotice);
+        window.addEventListener('agrimap:require_registration', handleRequireRegistration);
+        window.addEventListener('agrimap:require_verification', handleRequireVerification);
         return () => {
             window.removeEventListener('agrimap:open_ai_management_console', handleOpenAiConsole);
             window.removeEventListener('agrimap:open_ai_topup_modal', handleOpenAiTopUp);
             window.removeEventListener('agrimap:open_ai_diagnostics_modal', handleOpenAiDiagnostics);
             window.removeEventListener('agrimap_gemini_upstream_notice', handleUpstreamNotice);
+            window.removeEventListener('agrimap:require_registration', handleRequireRegistration);
+            window.removeEventListener('agrimap:require_verification', handleRequireVerification);
         };
     }, [language]);
     const [showPostRegChoice, setShowPostRegChoice] = useState(false);
@@ -2476,6 +2498,26 @@ const App: React.FC = () => {
 
         return access !== 'none';
     }, [currentUser, activeOrg, memberships, currentUserPermissions]);
+
+    const effectiveRole = useMemo(
+        () => resolveEffectiveRole(currentUser, activeOrg, memberships),
+        [currentUser, activeOrg, memberships]
+    );
+
+    const rolePopupCaps = useMemo(
+        () => getRolePopupCapabilities(effectiveRole, currentUser),
+        [effectiveRole, currentUser]
+    );
+
+    // Automatically redirect back to Dashboard if current appMode becomes unauthorized after org/role switch
+    useEffect(() => {
+        if (!isAuthReady) return;
+        const alwaysSafeModes: AppMode[] = ['dashboard', 'profile', 'onboarding', 'guide', 'personalization', 'ai', 'community'];
+        if (alwaysSafeModes.includes(appMode)) return;
+        if (!checkPermission(appMode)) {
+            setAppMode('dashboard');
+        }
+    }, [appMode, checkPermission, isAuthReady, activeOrgId, effectiveRole]);
 
     const logActivity = async (action: string, module: AppMode, status: 'success' | 'failure' | 'alert', report?: string): Promise<void> => {
         const userId = currentUser?.id || 'operator-user';
@@ -6767,7 +6809,6 @@ const App: React.FC = () => {
                 />
             );
             case 'ai': return (
-                <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-8 text-sm font-semibold text-slate-500">Loading AI Analyst...</div>}>
                 <AiAnalystView 
                     onSearch={handleMarketAnalysis} 
                     loading={isAiLoading} 
@@ -6812,11 +6853,17 @@ const App: React.FC = () => {
                     accounts={canManageActiveOrg ? (accounts || []) : []}
                     activeOrgId={canManageActiveOrg ? activeOrgId : null}
                     currentUser={currentUser}
+                    onUpdateUser={handleUpdateUser}
+                    onOpenRegistration={() => setIsRegisterModalOpen(true)}
+                    onOpenVerification={() => setAppMode('profile')}
+                    onOpenAiTopUp={(reason) => {
+                        setAiTopUpReason(reason);
+                        setIsAiTopUpModalOpen(true);
+                    }}
                     onAddTask={canManageActiveOrg ? handleAddTask : undefined}
                     onAddPost={handleAddPost}
                     onNavigateToCommunicator={() => setAppMode('community')}
                 />
-                </React.Suspense>
             );
             case 'marketplace': return <MarketplaceView currentUser={currentUser} listings={listings || []} bids={bids || []} reviews={reviews || []} onSetReviews={setReviews} onSaveListing={handleSaveListing} onAddBid={handleAddBid} mapProps={mapProps} onSetRoute={() => {}} onSetFlyToBounds={setFlyToBounds} plantationFeatures={plantationFeatures || []} crops={crops || []} harvestEvents={activeHarvestEvents || harvestEvents || []} organizations={organizations || []} />;
             case 'harvesting': 
@@ -7209,10 +7256,12 @@ const App: React.FC = () => {
                 if (labTab === 'devices_map') {
                     return (
                         <main className="flex-1 relative w-full h-full overflow-y-auto flex flex-col p-6 md:p-10" style={{ backgroundColor: 'var(--bg-canvas, #FAFBF8)', color: 'var(--text-main, #163022)' }}>
-                            <FloatingLabsSwitcher 
-                                labTab={labTab} 
-                                onSelectLabTab={(tab: string) => setLabTab(tab as any)} 
-                            />
+                            {rolePopupCaps.canSeeLabsSwitcher && (
+                                <FloatingLabsSwitcher 
+                                    labTab={labTab} 
+                                    onSelectLabTab={(tab: string) => setLabTab(tab as any)} 
+                                />
+                            )}
                             <div className="max-w-4xl mx-auto w-full mt-12 rounded-2xl border border-[#D8E3D4] bg-white p-6 md:p-8 shadow-sm space-y-6">
                                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#E5ECE2] pb-5">
                                     <div>
@@ -7544,7 +7593,8 @@ const App: React.FC = () => {
             default: return (
                 <Dashboard 
                     {...mapProps}
-                    plantationFeatures={currentOrgFeatures} 
+                    plantationFeatures={currentOrgFeatures}
+                    allPlantationFeatures={plantationFeatures} 
                     workAssignments={workAssignments || []} 
                     inventoryItems={inventoryItems || []} 
                     harvestEvents={activeHarvestEvents} 
@@ -7867,7 +7917,7 @@ const App: React.FC = () => {
                 isConnectionHealthy={isConnectionHealthy}
                 onOpenHomepage={() => setAppMode('dashboard')}
             />
-            <div className="flex flex-col flex-1 min-w-0 relative pb-20 lg:pb-0">
+            <div className="flex flex-col flex-1 min-w-0 relative pb-[64px] lg:pb-0">
                 <Header 
                     currentUser={currentUser} 
                     onRegister={() => setIsRegisterModalOpen(true)} 
@@ -7884,11 +7934,11 @@ const App: React.FC = () => {
                     isManualOffline={isManualOffline}
                     onToggleOffline={handleToggleOffline}
                     isCloudQuotaExceeded={isQuotaExceeded}
-                    onOpenLocalServerConfig={() => setIsLocalServerModalOpen(true)}
+                    onOpenLocalServerConfig={rolePopupCaps.canSeeLocalServerModal ? () => setIsLocalServerModalOpen(true) : undefined}
                     localServerConfig={localServerConfig}
                     onPushToCloud={handlePushToCloud}
                     pendingSyncCount={pendingSyncCount}
-                    onOpenDataAuditor={() => setIsDataStateAuditorOpen(true)}
+                    onOpenDataAuditor={rolePopupCaps.canSeeDataAuditor ? () => setIsDataStateAuditorOpen(true) : () => {}}
                     onOpenHomepage={() => setAppMode('dashboard')}
                     onOpenHelp={() => setAppMode('guide')}
                     onOpenChat={handleOpenChatHub}
@@ -7901,9 +7951,8 @@ const App: React.FC = () => {
                     }}
                     onOpenGlobalSearch={() => setIsSpotlightOpen(true)}
                     onOpenAiTopUp={() => {
-                        setAiConsoleReason(undefined);
-                        setAiConsoleTab('billing');
-                        setIsAiConsoleOpen(true);
+                        setAiTopUpReason(undefined);
+                        setIsAiTopUpModalOpen(true);
                     }}
                     canGoBack={canGoBack}
                     previousScreenLabel={previousScreenLabel}
@@ -7936,6 +7985,22 @@ const App: React.FC = () => {
                     memberships={memberships}
                 />
 
+                {/* Single Collapsible Map-Aware Mobile Utility FAB (< lg) */}
+                <MobileUtilityDock
+                    isKa={language === 'ka'}
+                    capabilities={rolePopupCaps}
+                    isGuest={!currentUser || Boolean(currentUser.isGuest)}
+                    onOpenAssistant={() => window.dispatchEvent(new CustomEvent('agrimap_open_assistant'))}
+                    onOpenChat={handleOpenChatHub}
+                    onOpenMeet={handleOpenMeetHub}
+                    onOpenNotes={() => window.dispatchEvent(new CustomEvent('agrimap_open_voice_notes'))}
+                    onOpenAiTopUp={() => {
+                        setAiTopUpReason(undefined);
+                        setIsAiTopUpModalOpen(true);
+                    }}
+                />
+
+                {rolePopupCaps.canSeeGlobalAssistant && (
                 <div className="pointer-events-none z-[8500]">
                     <div className="pointer-events-auto">
                         <React.Suspense fallback={null}>
@@ -7993,9 +8058,10 @@ const App: React.FC = () => {
                         </React.Suspense>
                     </div>
                 </div>
+                )}
 
                 {/* Floating Collaborative Communication & Video Hub */}
-                {isCommunicationHubOpen && (
+                {isCommunicationHubOpen && rolePopupCaps.canSeeCommunicationHub && (
                     <React.Suspense fallback={null}>
                         <FloatingCommunicationHub
                             isOpen={isCommunicationHubOpen}
@@ -8152,7 +8218,7 @@ const App: React.FC = () => {
                 onApproveJoinRequest={handleApproveJoinRequest}
                 onDeclineJoinRequest={handleDeclineJoinRequest}
             />
-            {isDataStateAuditorOpen && (
+            {isDataStateAuditorOpen && rolePopupCaps.canSeeDataAuditor && (
                 <React.Suspense fallback={null}>
                     <DataStateAuditor 
                         isOpen={isDataStateAuditorOpen} 
@@ -8247,7 +8313,7 @@ const App: React.FC = () => {
                 onClose={() => setIsSaveModalOpen(false)} 
                 onSave={handleSaveProject} 
             />
-            {isLocalServerModalOpen && (
+            {isLocalServerModalOpen && rolePopupCaps.canSeeLocalServerModal && (
                 <React.Suspense fallback={null}>
                     <LocalServerModal 
                         isOpen={isLocalServerModalOpen}
@@ -8401,12 +8467,19 @@ const App: React.FC = () => {
                 <React.Suspense fallback={null}>
                 <AiBalanceTopUpModal 
                     isOpen={isAiTopUpModalOpen}
-                    onClose={() => setIsAiTopUpModalOpen(false)}
+                    onClose={() => {
+                        setIsAiTopUpModalOpen(false);
+                        setAiTopUpInitialTab(undefined);
+                    }}
                     currentUser={currentUser}
                     onUpdateUser={handleUpdateUser}
                     reasonNotice={aiTopUpReason}
                     isKa={language === 'ka'}
                     allUsers={users}
+                    organizations={organizations}
+                    activeOrgId={activeOrgId}
+                    memberships={memberships}
+                    initialTab={aiTopUpInitialTab}
                 />
                 </React.Suspense>
             )}

@@ -17,99 +17,221 @@ export const FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export const DEFAULT_AI_CREDIT_PACKS: AiCreditPack[] = [
     {
-        id: "pack_micro_30",
-        name: "Micro Pack",
-        credits: 30,
-        priceGel: 6,
-        priceUsd: 2.2,
-        recommendedRole: "Guest / Casual",
-        description: "Ideal for field scouts & quick crop disease checks"
+        id: "pack_mini_25",
+        name: "Mini Pack",
+        nameKa: "მინი პაკეტი",
+        credits: 25,
+        priceGel: 9,
+        priceUsd: 0,
+        recommendedRole: "Starter / Individual",
+        description: "0.36 GEL / analysis — never expires",
+        descriptionKa: "0.36 ₾ / ანალიზი — ვადა არ გასდის"
     },
     {
-        id: "pack_standard_100",
+        id: "pack_standard_80",
         name: "Standard Pack",
-        credits: 100,
-        priceGel: 18,
-        priceUsd: 6.7,
-        recommendedRole: "Agronomist / Independent",
+        nameKa: "სტანდარტული პაკეტი",
+        credits: 80,
+        priceGel: 25,
+        priceUsd: 0,
+        recommendedRole: "Agronomist / Farmer",
         isPopular: true,
-        description: "Best for daily agronomic diagnostics & soil profile reports"
+        description: "0.31 GEL / analysis — best for daily field work",
+        descriptionKa: "0.31 ₾ / ანალიზი — საუკეთესოა ყოველდღიური მუშაობისთვის"
     },
     {
-        id: "pack_pro_500",
-        name: "Pro Plantation Pack",
-        credits: 500,
-        priceGel: 75,
-        priceUsd: 28.0,
-        recommendedRole: "Field Manager / Enterprise",
-        description: "Bulk automated harvest sheet extractions & satellite vision"
+        id: "pack_pro_250",
+        name: "Pro Farm Pack",
+        nameKa: "პრო ფერმა",
+        credits: 250,
+        priceGel: 69,
+        priceUsd: 0,
+        recommendedRole: "Field Manager / Farm",
+        description: "0.28 GEL / analysis — diagnostics, soil & harvest AI",
+        descriptionKa: "0.28 ₾ / ანალიზი — დიაგნოსტიკა, ნიადაგი და მოსავლის AI"
     },
     {
-        id: "pack_enterprise_1500",
-        name: "Enterprise Fleet",
-        credits: 1500,
-        priceGel: 199,
-        priceUsd: 74.0,
-        recommendedRole: "Corporate Agribusiness",
-        description: "Full season harvest reconciliation & multispectral GIS analytics"
+        id: "pack_enterprise_1000",
+        name: "Enterprise Pack",
+        nameKa: "კორპორატიული პაკეტი",
+        credits: 1000,
+        priceGel: 220,
+        priceUsd: 0,
+        recommendedRole: "Agribusiness / Team",
+        description: "0.22 GEL / analysis — full-season multi-plantation scale",
+        descriptionKa: "0.22 ₾ / ანალიზი — მრავალპლანტაციიანი სეზონური მასშტაბი"
     }
 ];
 
 export const DEFAULT_AI_SUBSCRIPTION_PLANS: AiSubscriptionPlan[] = [
     {
-        id: "sub_premium_300",
-        name: "Premium Unlimited AI",
-        tier: "premium_unlimited",
-        priceGel: 300,
-        priceUsd: 110.0,
+        id: "sub_starter_35",
+        name: "Starter Monthly",
+        nameKa: "Starter თვიური",
+        tier: "starter",
+        targetScope: "personal",
+        maxCompanySeats: 1,
+        priceGel: 35,
+        priceUsd: 0,
         billingCycle: "monthly",
-        isUnlimited: true,
-        tokenAllowance: "unlimited",
-        description: "Unlimited tokens per month for all modules: Agro Analysis, Pest & Vision, Communicator, God AI, and HR Labor Intelligence.",
+        isUnlimited: false,
+        tokenAllowance: 120,
+        description: "120 monthly AI tokens + daily free verified allowance.",
+        descriptionKa: "120 AI ტოკენი თვეში + ვერიფიცირებულის დღიური უფასო ლიმიტი.",
         features: [
-            "Unlimited Monthly AI Tokens & Priority Queuing",
-            "Full access to all 8 specialized agricultural modules",
-            "Automatic synchronization to God AI offline LAN knowledge",
-            "HR Labor & Picker consistency intelligence with GPS analysis",
-            "High-priority live audio and streaming responses"
+            "120 AI tokens refreshed every month",
+            "Full Agro-Intelligence Planner & Soil Diagnostics",
+            "Automatic rollover protection on paid credits"
+        ],
+        featuresKa: [
+            "120 AI ტოკენი ყოველთვიურად",
+            "სრული Agro-Intelligence Planner და დიაგნოსტიკა",
+            "პრიორიტეტული მოთხოვნის დამუშავება"
+        ]
+    },
+    {
+        id: "sub_pro_95",
+        name: "Pro Agronomist / Specialist",
+        nameKa: "Pro აგრონომი / სპეციალისტი",
+        tier: "pro",
+        targetScope: "personal",
+        maxCompanySeats: 1,
+        priceGel: 95,
+        priceUsd: 0,
+        billingCycle: "monthly",
+        isUnlimited: false,
+        tokenAllowance: 450,
+        description: "450 monthly AI tokens with priority queue for active agronomists and managers.",
+        descriptionKa: "450 AI ტოკენი თვეში პრიორიტეტული რიგით აქტიური აგრონომებისა და მენეჯერებისთვის.",
+        features: [
+            "450 AI tokens every month",
+            "Priority queue for Tissue Vision & Disease AI",
+            "Cross-module farm operational audit & harvest AI"
+        ],
+        featuresKa: [
+            "450 AI ტოკენი ყოველთვიურად",
+            "პრიორიტეტული რიგი ქსოვილისა და ფოტო-დიაგნოსტიკაზე",
+            "მრავალმოდულიანი აუდიტი და მოსავლის პროგნოზირება"
         ],
         isPopular: true
     },
     {
-        id: "sub_standard_50",
-        name: "Standard Pro AI",
-        tier: "standard",
-        priceGel: 50,
-        priceUsd: 18.5,
+        id: "sub_personal_unlimited_150",
+        name: "Personal Unlimited AI",
+        nameKa: "პირადი შეუზღუდავი AI (1 მომხმარებელი)",
+        tier: "personal_unlimited",
+        targetScope: "personal",
+        maxCompanySeats: 1,
+        priceGel: 150,
+        priceUsd: 0,
         billingCycle: "monthly",
-        isUnlimited: false,
-        tokenAllowance: 300,
-        description: "300 monthly queries for regular farm operational needs and harvest reconciliation.",
+        isUnlimited: true,
+        tokenAllowance: "unlimited",
+        description: "Unlimited AI tokens per month for a single individual account.",
+        descriptionKa: "შეუზღუდავი AI ტოკენები თვეში მხოლოდ 1 მომხმარებლის პირადი ანგარიშისთვის.",
         features: [
-            "300 AI queries per month",
-            "Full plant disease diagnostics & leaf analysis",
-            "Automated harvest sheet data extraction",
-            "Unused tokens roll over to the next month"
+            "Unlimited monthly AI tokens for 1 user",
+            "Highest priority streaming & live audio advisor",
+            "Full Agro-Intelligence, Vision & Weather AI"
+        ],
+        featuresKa: [
+            "შეუზღუდავი AI ტოკენები 1 მომხმარებელზე",
+            "მაქსიმალური პრიორიტეტი და Live ხმოვანი ასისტენტი",
+            "სრული Agro-Intelligence, Vision და ამინდის AI"
         ]
+    },
+    {
+        id: "sub_company_unlimited_250",
+        name: "Company Unlimited AI (2 Seats)",
+        nameKa: "კომპანიის შეუზღუდავი AI (მაქს. 2 ლიდერი)",
+        tier: "company_unlimited",
+        targetScope: "company",
+        maxCompanySeats: 2,
+        priceGel: 250,
+        priceUsd: 0,
+        billingCycle: "monthly",
+        isUnlimited: true,
+        tokenAllowance: "unlimited",
+        description: "Unlimited monthly AI for strictly up to 2 chosen leaders (Founder, Co-Founder, Admin, or Field Manager).",
+        descriptionKa: "შეუზღუდავი AI თვეში კომპანიის მხოლოდ 2 არჩეულ ლიდერზე (დამფუძნებელი, თანადამფუძნებელი, ადმინი ან მენეჯერი).",
+        features: [
+            "Strictly 2 seats: Founder / Co-Founder / Admin / Field Manager",
+            "Other company staff remain on standard daily quotas",
+            "Central company billing + priority enterprise AI"
+        ],
+        featuresKa: [
+            "მკაცრად 2 მომხმარებელი: დამფუძნებელი, თანადამფუძნებელი, ადმინი ან მენეჯერი",
+            "დანარჩენ თანამშრომლებზე ულიმიტო არ ვრცელდება (იცავს ბიუჯეტს)",
+            "კომპანიის ცენტრალური ბილინგი და პრიორიტეტული AI"
+        ],
+        isPopular: true
     }
 ];
 
 export const AI_CREDIT_PACKS = DEFAULT_AI_CREDIT_PACKS;
 export const AI_SUBSCRIPTION_PLANS = DEFAULT_AI_SUBSCRIPTION_PLANS;
 
+/** Current calendar date in Tbilisi timezone (UTC+4) for clean midnight daily resets. */
+export const getTbilisiDateKey = (): string => {
+    try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Tbilisi',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).formatToParts(new Date());
+        const y = parts.find(p => p.type === 'year')?.value;
+        const m = parts.find(p => p.type === 'month')?.value;
+        const d = parts.find(p => p.type === 'day')?.value;
+        if (y && m && d) return `${y}-${m}-${d}`;
+    } catch {
+        // fallback below
+    }
+    return new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
+};
+
+export const isUnlimitedPrivilegeUser = (user?: User | null): boolean => {
+    if (!user || user.isGuest) return false;
+    return (user.roles || []).some(r => ['Founder', 'Co-Founder', 'ROOT_SUPER_ADMIN'].includes(r));
+};
+
+export const isUserVerifiedForDailyAi = (user?: User | null): boolean => {
+    if (!user || user.isGuest) return false;
+    if (isUnlimitedPrivilegeUser(user)) return true;
+    return user.verificationStatus === 'verified' || user.verificationStatus === 'full_verified' || Boolean(user.isVerified);
+};
+
+/**
+ * Daily free AI allowance for verified users:
+ * - Guest: 0 (must register)
+ * - Registered but unverified: 0 daily (receives 1 lifetime trial analysis via trialAnalysisUsed)
+ * - Verified Specialist / Operational roles (Agronomist, Field Manager, Accountant, Admin, Foreman): 5 / day
+ * - Verified Standard roles (Independent, Buyer, Agro-Agent, Employee, worker, Daily Worker, etc.): 3 / day
+ * - Founder / Co-Founder / Root Super Admin: Unlimited
+ */
+export const getRoleDailyFreeAiLimit = (user?: User | null): number => {
+    if (!user || user.isGuest) return 0;
+    if (isUnlimitedPrivilegeUser(user)) return 9999;
+    if (!isUserVerifiedForDailyAi(user)) return 0;
+    const roles = user.roles || [];
+    const specialistRoles: UserRole[] = ['Agronomist', 'Field Manager', 'Accountant', 'Admin', 'Foreman', 'company'];
+    if (roles.some(r => specialistRoles.includes(r))) return 5;
+    return 3;
+};
+
 export const getRoleFreeAiMonthlyAllowance = (roles: UserRole[] = []): number => {
     if (roles.includes('Founder') || roles.includes('Co-Founder') || roles.includes('ROOT_SUPER_ADMIN')) return 9999;
-    if (roles.includes('Admin') || roles.includes('Field Manager')) return 100;
-    if (roles.includes('Agronomist')) return 50;
-    if (roles.includes('Independent') || roles.includes('Buyer') || roles.includes('Agro-Agent')) return 15;
-    if (roles.includes('Employee')) return 10;
+    const specialistRoles: UserRole[] = ['Agronomist', 'Field Manager', 'Accountant', 'Admin', 'Foreman', 'company'];
+    if (roles.some(r => specialistRoles.includes(r))) return 5;
+    if (roles.length === 0 || (roles.length === 1 && roles[0] === 'Guest')) return 0;
     return 3;
 };
 
 export const getEffectiveUserAiQuota = (user?: User | null): UserAiQuota => {
     const currentMonth = new Date().toISOString().slice(0, 7);
-    const roleAllowance = getRoleFreeAiMonthlyAllowance(user?.roles || []);
-    
+    const todayKey = getTbilisiDateKey();
+    const dailyLimit = getRoleDailyFreeAiLimit(user);
+
     let localStoredQuota: Partial<UserAiQuota> | null = null;
     try {
         if (typeof localStorage !== 'undefined') {
@@ -120,27 +242,48 @@ export const getEffectiveUserAiQuota = (user?: User | null): UserAiQuota => {
     } catch (_) {}
 
     const existingQuota = user?.aiQuota || localStoredQuota;
+    const isPrivileged = isUnlimitedPrivilegeUser(user);
 
     if (!existingQuota) {
         return {
             aiCreditsBalance: 0,
-            monthlyFreeTierTotal: roleAllowance,
+            monthlyFreeTierTotal: dailyLimit,
             monthlyFreeTierUsed: 0,
             lastResetMonth: currentMonth,
+            dailyFreeLimit: dailyLimit,
+            dailyFreeUsed: 0,
+            lastResetDate: todayKey,
+            trialAnalysisUsed: false,
+            subscriptionCreditsRemaining: 0,
             totalQueriesAllTime: user?.aiQueryCount || 0,
             subscriptionTier: 'none',
-            isUnlimited: false
+            isUnlimited: isPrivileged
         };
     }
 
+    const isNewDay = existingQuota.lastResetDate !== todayKey;
     const isNewMonth = existingQuota.lastResetMonth !== currentMonth;
-    const isUnlimited = Boolean(existingQuota.isUnlimited || existingQuota.subscriptionTier === 'premium_unlimited');
+    const renewalValid = !existingQuota.subscriptionRenewalDate || new Date(existingQuota.subscriptionRenewalDate).getTime() > Date.now();
+    const isPaidUnlimitedTier =
+        renewalValid &&
+        (existingQuota.subscriptionTier === 'personal_unlimited' ||
+            existingQuota.subscriptionTier === 'company_unlimited' ||
+            existingQuota.subscriptionTier === 'premium_unlimited');
+    const isUnlimited = Boolean(isPrivileged || existingQuota.isUnlimited || isPaidUnlimitedTier);
+    const dailyUsed = isNewDay ? 0 : (existingQuota.dailyFreeUsed ?? 0);
 
     return {
         aiCreditsBalance: isUnlimited ? Math.max(99999, existingQuota.aiCreditsBalance ?? 0) : (existingQuota.aiCreditsBalance ?? 0),
-        monthlyFreeTierTotal: roleAllowance,
-        monthlyFreeTierUsed: isNewMonth ? 0 : (existingQuota.monthlyFreeTierUsed ?? 0),
+        monthlyFreeTierTotal: dailyLimit,
+        monthlyFreeTierUsed: dailyUsed,
         lastResetMonth: currentMonth,
+        dailyFreeLimit: dailyLimit,
+        dailyFreeUsed: dailyUsed,
+        lastResetDate: todayKey,
+        trialAnalysisUsed: Boolean(existingQuota.trialAnalysisUsed || (!isUserVerifiedForDailyAi(user) && (existingQuota.totalQueriesAllTime ?? 0) >= 1)),
+        subscriptionCreditsRemaining: isNewMonth
+            ? (existingQuota.subscriptionTier === 'starter' ? 120 : existingQuota.subscriptionTier === 'pro' ? 450 : existingQuota.subscriptionTier === 'standard' ? 300 : 0)
+            : (existingQuota.subscriptionCreditsRemaining ?? 0),
         totalQueriesAllTime: existingQuota.totalQueriesAllTime ?? (user?.aiQueryCount || 0),
         totalTokensUsedAllTime: existingQuota.totalTokensUsedAllTime ?? 0,
         stripeCustomerId: existingQuota.stripeCustomerId,
@@ -155,9 +298,143 @@ export const getEffectiveUserAiQuota = (user?: User | null): UserAiQuota => {
     };
 };
 
+export type AiAccessGateStatus =
+    | 'ALLOWED'
+    | 'REGISTER_REQUIRED'
+    | 'VERIFY_AND_ROLE_REQUIRED'
+    | 'QUOTA_EXHAUSTED';
+
+export interface AiAccessGateEvaluation {
+    allowed: boolean;
+    gate: AiAccessGateStatus;
+    quota: UserAiQuota;
+    dailyRemaining: number;
+    trialRemaining: number;
+    subscriptionRemaining: number;
+    paidRemaining: number;
+    cost: number;
+    messageEn: string;
+    messageKa: string;
+}
+
+export const evaluateAiAccessGate = (user?: User | null, cost: number = 1): AiAccessGateEvaluation => {
+    const quota = getEffectiveUserAiQuota(user);
+
+    // 1. Unregistered / Guest -> STRICT BLOCK (must register)
+    if (!user || user.isGuest) {
+        return {
+            allowed: false,
+            gate: 'REGISTER_REQUIRED',
+            quota,
+            dailyRemaining: 0,
+            trialRemaining: 0,
+            subscriptionRemaining: 0,
+            paidRemaining: 0,
+            cost,
+            messageEn: 'Registration is required to run AI analysis. Create a free account to unlock your first parcel analysis.',
+            messageKa: 'AI ანალიზის გასაშვებად საჭიროა რეგისტრაცია. შექმენით უფასო ანგარიში და მიიღეთ პირველი საცდელი ლოკაციის ანალიზი.'
+        };
+    }
+
+    // 2. Unlimited privilege or Enterprise Unlimited subscription
+    if (isUnlimitedPrivilegeUser(user) || quota.isUnlimited || quota.subscriptionTier === 'premium_unlimited') {
+        return {
+            allowed: true,
+            gate: 'ALLOWED',
+            quota,
+            dailyRemaining: 9999,
+            trialRemaining: 0,
+            subscriptionRemaining: 99999,
+            paidRemaining: quota.aiCreditsBalance,
+            cost,
+            messageEn: 'Unlimited AI access active.',
+            messageKa: 'შეუზღუდავი AI წვდომა აქტიურია.'
+        };
+    }
+
+    const subRem = Math.max(0, quota.subscriptionCreditsRemaining ?? 0);
+    const paidRem = Math.max(0, quota.aiCreditsBalance ?? 0);
+
+    // 3. Registered but Unverified -> exactly 1 lifetime trial location analysis
+    if (!isUserVerifiedForDailyAi(user)) {
+        const trialRemaining = quota.trialAnalysisUsed ? 0 : 1;
+        if (trialRemaining > 0) {
+            return {
+                allowed: true,
+                gate: 'ALLOWED',
+                quota,
+                dailyRemaining: 0,
+                trialRemaining: 1,
+                subscriptionRemaining: subRem,
+                paidRemaining: paidRem,
+                cost: 1,
+                messageEn: '1 free trial parcel analysis available before account verification.',
+                messageKa: 'ხელმისაწვდომია 1 უფასო საცდელი ლოკაციის AI ანალიზი ვერიფიკაციამდე.'
+            };
+        }
+        return {
+            allowed: false,
+            gate: 'VERIFY_AND_ROLE_REQUIRED',
+            quota,
+            dailyRemaining: 0,
+            trialRemaining: 0,
+            subscriptionRemaining: subRem,
+            paidRemaining: paidRem,
+            cost,
+            messageEn: 'You have used your 1 trial AI location analysis. Verify your account and select your role to unlock 3–5 free daily AI analyses.',
+            messageKa: 'თქვენ უკვე გამოიყენეთ 1 საცდელი ლოკაციის AI ანალიზი. გაიარეთ ვერიფიკაცია და აირჩიეთ თქვენი როლი დღეში 3–5 უფასო AI ანალიზის მისაღებად.'
+        };
+    }
+
+    // 4. Verified User -> Daily Free (3-5/day) -> Subscription -> Paid Balance
+    const dailyLimit = quota.dailyFreeLimit ?? getRoleDailyFreeAiLimit(user);
+    const dailyUsed = quota.dailyFreeUsed ?? 0;
+    const dailyRemaining = Math.max(0, dailyLimit - dailyUsed);
+
+    if (dailyRemaining >= cost || subRem >= cost || paidRem >= cost) {
+        return {
+            allowed: true,
+            gate: 'ALLOWED',
+            quota,
+            dailyRemaining,
+            trialRemaining: 0,
+            subscriptionRemaining: subRem,
+            paidRemaining: paidRem,
+            cost,
+            messageEn: `${dailyRemaining}/${dailyLimit} daily free analyses remaining.`,
+            messageKa: `დარჩენილია ${dailyRemaining}/${dailyLimit} დღიური უფასო ანალიზი.`
+        };
+    }
+
+    return {
+        allowed: false,
+        gate: 'QUOTA_EXHAUSTED',
+        quota,
+        dailyRemaining,
+        trialRemaining: 0,
+        subscriptionRemaining: subRem,
+        paidRemaining: paidRem,
+        cost,
+        messageEn: `Daily free AI limit (${dailyLimit}/day) and token balance exhausted. Top up with GEL packs or monthly plans.`,
+        messageKa: `დღიური უფასო ლიმიტი (${dailyLimit}/დღე) და ტოკენების ბალანსი ამოწურულია. შეავსეთ ბალანსი ლარში (₾).`
+    };
+};
+
 export const triggerAiTopUpModal = (reason?: string): void => {
     if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('agrimap:open_ai_topup_modal', { detail: { reason } }));
+    }
+};
+
+export const triggerAiRegistrationPrompt = (reason?: string): void => {
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('agrimap:require_registration', { detail: { reason } }));
+    }
+};
+
+export const triggerAiVerificationPrompt = (reason?: string): void => {
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('agrimap:require_verification', { detail: { reason } }));
     }
 };
 
@@ -186,48 +463,94 @@ export const saveUserAiQuota = (
 export const checkAndDeductAiCredit = (
     user: User | null,
     moduleName: string = 'general',
-    onUpdateUser?: (updated: User) => void
-): { allowed: boolean; reason?: string; quota: UserAiQuota; isFreeTier: boolean } => {
-    const quota = getEffectiveUserAiQuota(user);
+    onUpdateUser?: (updated: User) => void,
+    cost: number = 1
+): { allowed: boolean; reason?: string; gate?: AiAccessGateStatus; quota: UserAiQuota; isFreeTier: boolean } => {
+    const evaluation = evaluateAiAccessGate(user, cost);
+    const quota = evaluation.quota;
 
-    // Founders or Unlimited Subscribers have unlimited access
-    const isFounder = (user?.roles || []).some(r => ['Founder', 'Co-Founder', 'ROOT_SUPER_ADMIN'].includes(r));
-    if (isFounder || quota.isUnlimited || quota.subscriptionTier === 'premium_unlimited') {
+    if (!evaluation.allowed) {
+        if (evaluation.gate === 'REGISTER_REQUIRED') {
+            triggerAiRegistrationPrompt(evaluation.messageKa);
+        } else if (evaluation.gate === 'VERIFY_AND_ROLE_REQUIRED') {
+            triggerAiVerificationPrompt(evaluation.messageKa);
+        } else {
+            triggerAiTopUpModal(evaluation.messageKa);
+        }
+        return {
+            allowed: false,
+            reason: evaluation.gate,
+            gate: evaluation.gate,
+            quota,
+            isFreeTier: false
+        };
+    }
+
+    // Unlimited privilege or Unlimited subscription
+    if (isUnlimitedPrivilegeUser(user) || quota.isUnlimited || quota.subscriptionTier === 'premium_unlimited') {
         const updatedQuota: UserAiQuota = {
             ...quota,
             totalQueriesAllTime: quota.totalQueriesAllTime + 1
         };
         saveUserAiQuota(user, updatedQuota, onUpdateUser);
-        return { allowed: true, quota: updatedQuota, isFreeTier: true };
+        return { allowed: true, gate: 'ALLOWED', quota: updatedQuota, isFreeTier: true };
     }
 
-    // Check free monthly allowance first
-    if (quota.monthlyFreeTierUsed < quota.monthlyFreeTierTotal) {
+    // Unverified user spending their 1 lifetime trial location analysis
+    if (!isUserVerifiedForDailyAi(user) && !quota.trialAnalysisUsed) {
         const updatedQuota: UserAiQuota = {
             ...quota,
-            monthlyFreeTierUsed: quota.monthlyFreeTierUsed + 1,
+            trialAnalysisUsed: true,
             totalQueriesAllTime: quota.totalQueriesAllTime + 1
         };
         saveUserAiQuota(user, updatedQuota, onUpdateUser);
-        return { allowed: true, quota: updatedQuota, isFreeTier: true };
+        return { allowed: true, gate: 'ALLOWED', quota: updatedQuota, isFreeTier: true };
     }
 
-    // Check paid credit balance
-    if (quota.aiCreditsBalance >= 1) {
+    // Verified user deduction order: 1) Daily Free Allowance -> 2) Monthly Subscription -> 3) Purchased Paid Balance
+    const dailyLimit = quota.dailyFreeLimit ?? getRoleDailyFreeAiLimit(user);
+    const dailyUsed = quota.dailyFreeUsed ?? 0;
+    if (dailyLimit - dailyUsed >= cost) {
+        const nextDailyUsed = dailyUsed + cost;
         const updatedQuota: UserAiQuota = {
             ...quota,
-            aiCreditsBalance: quota.aiCreditsBalance - 1,
+            dailyFreeLimit: dailyLimit,
+            dailyFreeUsed: nextDailyUsed,
+            monthlyFreeTierTotal: dailyLimit,
+            monthlyFreeTierUsed: nextDailyUsed,
+            lastResetDate: getTbilisiDateKey(),
             totalQueriesAllTime: quota.totalQueriesAllTime + 1
         };
         saveUserAiQuota(user, updatedQuota, onUpdateUser);
-        return { allowed: true, quota: updatedQuota, isFreeTier: false };
+        return { allowed: true, gate: 'ALLOWED', quota: updatedQuota, isFreeTier: true };
     }
 
-    // Quota exhausted!
-    triggerAiTopUpModal(`Monthly free AI allowance (${quota.monthlyFreeTierTotal} queries) and paid credits exhausted.`);
+    const subRem = quota.subscriptionCreditsRemaining ?? 0;
+    if (subRem >= cost) {
+        const updatedQuota: UserAiQuota = {
+            ...quota,
+            subscriptionCreditsRemaining: subRem - cost,
+            totalQueriesAllTime: quota.totalQueriesAllTime + 1
+        };
+        saveUserAiQuota(user, updatedQuota, onUpdateUser);
+        return { allowed: true, gate: 'ALLOWED', quota: updatedQuota, isFreeTier: false };
+    }
+
+    if (quota.aiCreditsBalance >= cost) {
+        const updatedQuota: UserAiQuota = {
+            ...quota,
+            aiCreditsBalance: quota.aiCreditsBalance - cost,
+            totalQueriesAllTime: quota.totalQueriesAllTime + 1
+        };
+        saveUserAiQuota(user, updatedQuota, onUpdateUser);
+        return { allowed: true, gate: 'ALLOWED', quota: updatedQuota, isFreeTier: false };
+    }
+
+    triggerAiTopUpModal(evaluation.messageKa);
     return {
         allowed: false,
         reason: 'QUOTA_EXHAUSTED',
+        gate: 'QUOTA_EXHAUSTED',
         quota,
         isFreeTier: false
     };
@@ -258,15 +581,16 @@ export const subscribeToAiPlan = (
 ): UserAiQuota => {
     const quota = getEffectiveUserAiQuota(user);
     const renewalDate = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-    const tokenIncrement = plan.isUnlimited ? 99999 : (typeof plan.tokenAllowance === 'number' ? plan.tokenAllowance : 300);
+    const tokenIncrement = plan.isUnlimited ? 99999 : (typeof plan.tokenAllowance === 'number' ? plan.tokenAllowance : 120);
 
     const updatedQuota: UserAiQuota = {
         ...quota,
         subscriptionTier: plan.tier,
         subscriptionRenewalDate: renewalDate,
         subscriptionPriceGel: plan.priceGel,
+        subscriptionCreditsRemaining: plan.isUnlimited ? 99999 : tokenIncrement,
         isUnlimited: plan.isUnlimited,
-        aiCreditsBalance: plan.isUnlimited ? Math.max(99999, quota.aiCreditsBalance + 99999) : quota.aiCreditsBalance + tokenIncrement,
+        aiCreditsBalance: plan.isUnlimited ? Math.max(99999, quota.aiCreditsBalance) : quota.aiCreditsBalance,
         hasPaymentMethodLinked: true
     };
     saveUserAiQuota(user, updatedQuota, onUpdateUser);

@@ -2412,6 +2412,331 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     });
   });
 
+  // ============================================================================
+  // GEL BILLING & COMBINED PAYMENT GATEWAY ROUTES (TBC / BOG / STRIPE / IBAN)
+  // ============================================================================
+  const BILLING_SERVER_CATALOG: Record<string, { itemType: 'pack' | 'subscription'; name: string; amountGel: number; tokens: number; targetScope?: 'personal' | 'company'; maxSeats?: number }> = {
+    pack_mini_25: { itemType: 'pack', name: 'AgriMap Mini Pack (25 Tokens)', amountGel: 9, tokens: 25 },
+    pack_standard_80: { itemType: 'pack', name: 'AgriMap Standard Pack (80 Tokens)', amountGel: 25, tokens: 80 },
+    pack_pro_250: { itemType: 'pack', name: 'AgriMap Pro Farm Pack (250 Tokens)', amountGel: 69, tokens: 250 },
+    pack_enterprise_1000: { itemType: 'pack', name: 'AgriMap Enterprise Pack (1000 Tokens)', amountGel: 220, tokens: 1000 },
+    sub_starter_35: { itemType: 'subscription', name: 'AgriMap Starter Monthly (120 Tokens/mo)', amountGel: 35, tokens: 120, targetScope: 'personal', maxSeats: 1 },
+    sub_pro_95: { itemType: 'subscription', name: 'AgriMap Pro Monthly (450 Tokens/mo)', amountGel: 95, tokens: 450, targetScope: 'personal', maxSeats: 1 },
+    sub_personal_unlimited_150: { itemType: 'subscription', name: 'AgriMap Personal Unlimited AI (1 User)', amountGel: 150, tokens: 99999, targetScope: 'personal', maxSeats: 1 },
+    sub_company_unlimited_250: { itemType: 'subscription', name: 'AgriMap Company Unlimited AI (Max 2 Leaders)', amountGel: 250, tokens: 99999, targetScope: 'company', maxSeats: 2 }
+  };
+  const processedBillingWebhooks = new Set<string>();
+
+  // ============================================================================
+  // DECOUPLED SUPER ADMIN 03:00 AM TBILISI DAILY DIGEST SCHEDULER
+  // Lightweight background snapshot for /admin.html without loading main app
+  // ============================================================================
+  interface AdminDailyDigestSnapshot {
+    id: string;
+    dateKeyTbilisi: string;
+    generatedAt: string;
+    trigger: 'scheduled_0300' | 'manual';
+    serverUptimeSec: number;
+    memoryRssMb: number;
+    billingProviders: { ibanGe: boolean; ibanIntl: boolean; tbcCard: boolean; bogCard: boolean; stripeIntl: boolean };
+    recentEventsCount: number;
+    recentEvents: Array<{ timestamp: string; type: string; summary: string }>;
+  }
+
+  const adminAuditBuffer: Array<{ timestamp: string; type: string; summary: string }> = [];
+  const pushAdminAuditEvent = (type: string, summary: string) => {
+    adminAuditBuffer.unshift({ timestamp: new Date().toISOString(), type, summary });
+    if (adminAuditBuffer.length > 200) adminAuditBuffer.length = 200;
+  };
+  const adminDigestsHistory: AdminDailyDigestSnapshot[] = [];
+  let lastScheduledDigestDate = '';
+
+  const getTbilisiClock = () => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Tbilisi',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        hour12: false
+      }).formatToParts(new Date());
+      const y = parts.find(p => p.type === 'year')?.value || '2026';
+      const m = parts.find(p => p.type === 'month')?.value || '01';
+      const d = parts.find(p => p.type === 'day')?.value || '01';
+      const h = Number(parts.find(p => p.type === 'hour')?.value || '0');
+      return { dateKey: `${y}-${m}-${d}`, hour: h };
+    } catch {
+      const now = new Date(Date.now() + 4 * 3600 * 1000);
+      return { dateKey: now.toISOString().slice(0, 10), hour: now.getUTCHours() };
+    }
+  };
+
+  const buildAdminDigest = (trigger: 'scheduled_0300' | 'manual'): AdminDailyDigestSnapshot => {
+    const { dateKey } = getTbilisiClock();
+    const mem = process.memoryUsage();
+    const snap: AdminDailyDigestSnapshot = {
+      id: `digest_${dateKey}_${Date.now()}`,
+      dateKeyTbilisi: dateKey,
+      generatedAt: new Date().toISOString(),
+      trigger,
+      serverUptimeSec: Math.round(process.uptime()),
+      memoryRssMb: Math.round(mem.rss / (1024 * 1024)),
+      billingProviders: {
+        ibanGe: true,
+        ibanIntl: true,
+        tbcCard: Boolean(process.env.TBC_PAY_API_KEY && process.env.TBC_PAY_CLIENT_ID && process.env.TBC_PAY_CLIENT_SECRET),
+        bogCard: Boolean(process.env.BOG_PAY_CLIENT_ID && process.env.BOG_PAY_CLIENT_SECRET),
+        stripeIntl: Boolean(process.env.STRIPE_SECRET_KEY)
+      },
+      recentEventsCount: adminAuditBuffer.length,
+      recentEvents: adminAuditBuffer.slice(0, 50)
+    };
+    adminDigestsHistory.unshift(snap);
+    if (adminDigestsHistory.length > 30) adminDigestsHistory.length = 30;
+    return snap;
+  };
+
+  // Check once per minute; fires automatically once per day at 03:00 Asia/Tbilisi
+  setInterval(() => {
+    const { dateKey, hour } = getTbilisiClock();
+    if (hour === 3 && lastScheduledDigestDate !== dateKey) {
+      lastScheduledDigestDate = dateKey;
+      buildAdminDigest('scheduled_0300');
+      console.log(`[Admin Digest Scheduler] Generated 03:00 Tbilisi daily audit snapshot for ${dateKey}`);
+    }
+  }, 60_000).unref();
+
+  app.get('/api/admin/digest/latest', (_req, res) => {
+    const latest = adminDigestsHistory[0] || buildAdminDigest('manual');
+    return res.json({ ok: true, latest, history: adminDigestsHistory.slice(0, 14) });
+  });
+
+  app.post('/api/admin/digest/run', (_req, res) => {
+    const snap = buildAdminDigest('manual');
+    return res.json({ ok: true, latest: snap, history: adminDigestsHistory.slice(0, 14) });
+  });
+
+  app.get('/api/billing/providers', (_req, res) => {
+    const tbcConfigured = Boolean(process.env.TBC_PAY_API_KEY && process.env.TBC_PAY_CLIENT_ID && process.env.TBC_PAY_CLIENT_SECRET);
+    const bogConfigured = Boolean(process.env.BOG_PAY_CLIENT_ID && process.env.BOG_PAY_CLIENT_SECRET);
+    const stripeConfigured = Boolean(process.env.STRIPE_SECRET_KEY);
+    return res.json({
+      currency: 'GEL',
+      ibanGe: true,
+      ibanIntl: true,
+      tbcCard: tbcConfigured,
+      bogCard: bogConfigured,
+      stripeIntl: stripeConfigured
+    });
+  });
+
+  app.post('/api/billing/create-checkout', async (req, res) => {
+    const { orderId, referenceCode, itemId, provider, userId, userEmail, targetScope, targetOrgId, companySeatUserIds } = req.body || {};
+    const catalogItem = typeof itemId === 'string' ? BILLING_SERVER_CATALOG[itemId] : undefined;
+    if (!catalogItem || !orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ ok: false, configured: false, message: 'Invalid catalog item or order ID.' });
+    }
+    if (catalogItem.targetScope === 'company' || targetScope === 'company') {
+      if (Array.isArray(companySeatUserIds) && companySeatUserIds.length > 2) {
+        return res.status(400).json({ ok: false, configured: false, message: 'Company Unlimited plan allows strictly up to 2 leadership seats.' });
+      }
+    }
+    pushAdminAuditEvent('billing_checkout', `Order ${referenceCode || orderId} · ${catalogItem.name} (${catalogItem.amountGel} GEL) · ${targetScope || 'personal'}${targetOrgId ? ` · org:${targetOrgId}` : ''}`);
+
+    const originHeader = typeof req.headers.origin === 'string' && /^https?:\/\//i.test(req.headers.origin)
+      ? req.headers.origin
+      : (process.env.BILLING_PUBLIC_RETURN_URL || 'https://agrimap.pro');
+    const safeReturnBase = originHeader.replace(/\/+$/, '');
+
+    // 1. International Card Payment via Stripe Checkout (GEL)
+    if (provider === 'stripe') {
+      const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+      if (!stripeKey) {
+        return res.status(200).json({
+          ok: false,
+          configured: false,
+          message: 'Stripe API გასაღები (STRIPE_SECRET_KEY) ჯერ არ არის დამატებული სერვერზე. შეგიძლიათ გამოიყენოთ IBAN / SWIFT გადმორიცხვა.'
+        });
+      }
+      try {
+        const body = new URLSearchParams();
+        body.append('mode', 'payment');
+        body.append('currency', 'gel');
+        body.append('success_url', `${safeReturnBase}/?billing_status=success&order_id=${encodeURIComponent(orderId)}`);
+        body.append('cancel_url', `${safeReturnBase}/?billing_status=cancelled&order_id=${encodeURIComponent(orderId)}`);
+        body.append('client_reference_id', String(orderId));
+        if (typeof userEmail === 'string' && userEmail.includes('@')) {
+          body.append('customer_email', userEmail);
+        }
+        body.append('line_items[0][price_data][currency]', 'gel');
+        body.append('line_items[0][price_data][unit_amount]', String(Math.round(catalogItem.amountGel * 100)));
+        body.append('line_items[0][price_data][product_data][name]', catalogItem.name);
+        body.append('line_items[0][quantity]', '1');
+        body.append('metadata[orderId]', String(orderId));
+        body.append('metadata[referenceCode]', String(referenceCode || ''));
+        body.append('metadata[userId]', String(userId || ''));
+        body.append('metadata[itemId]', String(itemId));
+
+        const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${stripeKey}`,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: body.toString()
+        });
+        const stripeJson: any = await stripeRes.json();
+        if (!stripeRes.ok || !stripeJson?.url) {
+          return res.status(502).json({
+            ok: false,
+            configured: true,
+            message: stripeJson?.error?.message || 'Stripe checkout initialization failed.'
+          });
+        }
+        return res.json({ ok: true, configured: true, sessionId: stripeJson.id, checkoutUrl: stripeJson.url });
+      } catch (err: any) {
+        return res.status(502).json({ ok: false, configured: true, message: err?.message || 'Stripe network error.' });
+      }
+    }
+
+    // 2. Georgian Local Card Payment (TBC Bank E-Commerce)
+    if (provider === 'tbc') {
+      const apiKey = (process.env.TBC_PAY_API_KEY || '').trim();
+      const clientId = (process.env.TBC_PAY_CLIENT_ID || '').trim();
+      const clientSecret = (process.env.TBC_PAY_CLIENT_SECRET || '').trim();
+      if (!apiKey || !clientId || !clientSecret) {
+        return res.status(200).json({
+          ok: false,
+          configured: false,
+          message: 'TBC ბარათით გადახდის გასაღებები (TBC_PAY_*) ჯერ არ არის დამატებული სერვერზე. შეგიძლიათ მყისიერად გადაიხადოთ TBC IBAN-ით.'
+        });
+      }
+      try {
+        const tokenRes = await fetch('https://api.tbcbank.ge/v1/tpay/access-token', {
+          method: 'POST',
+          headers: { apikey: apiKey, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret }).toString()
+        });
+        const tokenJson: any = await tokenRes.json();
+        if (!tokenRes.ok || !tokenJson?.access_token) {
+          return res.status(502).json({ ok: false, configured: true, message: 'TBC Pay authentication failed.' });
+        }
+        const payRes = await fetch('https://api.tbcbank.ge/v1/tpay/payments', {
+          method: 'POST',
+          headers: {
+            apikey: apiKey,
+            Authorization: `Bearer ${tokenJson.access_token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            amount: { currency: 'GEL', total: catalogItem.amountGel },
+            returnurl: `${safeReturnBase}/?billing_status=success&order_id=${encodeURIComponent(orderId)}`,
+            callbackUrl: `${safeReturnBase}/api/billing/webhook/ge-bank`,
+            merchantPaymentId: orderId,
+            description: `${catalogItem.name} (${referenceCode || orderId})`,
+            language: 'KA'
+          })
+        });
+        const payJson: any = await payRes.json();
+        const approvalLink = Array.isArray(payJson?.links)
+          ? payJson.links.find((l: any) => l?.rel === 'approval_url')?.uri
+          : undefined;
+        if (!payRes.ok || !approvalLink) {
+          return res.status(502).json({ ok: false, configured: true, message: payJson?.detail || 'TBC Pay session creation failed.' });
+        }
+        return res.json({ ok: true, configured: true, sessionId: payJson.payId, checkoutUrl: approvalLink });
+      } catch (err: any) {
+        return res.status(502).json({ ok: false, configured: true, message: err?.message || 'TBC Pay network error.' });
+      }
+    }
+
+    // 3. Georgian Local Card Payment (Bank of Georgia iPay)
+    if (provider === 'bog') {
+      const bogClient = (process.env.BOG_PAY_CLIENT_ID || '').trim();
+      const bogSecret = (process.env.BOG_PAY_CLIENT_SECRET || '').trim();
+      if (!bogClient || !bogSecret) {
+        return res.status(200).json({
+          ok: false,
+          configured: false,
+          message: 'BOG ბარათით გადახდის გასაღებები (BOG_PAY_*) ჯერ არ არის დამატებული სერვერზე. შეგიძლიათ მყისიერად გადაიხადოთ BOG IBAN-ით.'
+        });
+      }
+      try {
+        const authBasic = Buffer.from(`${bogClient}:${bogSecret}`).toString('base64');
+        const tokRes = await fetch('https://oauth2.bog.ge/auth/realms/bog/protocol/openid-connect/token', {
+          method: 'POST',
+          headers: { Authorization: `Basic ${authBasic}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'grant_type=client_credentials'
+        });
+        const tokJson: any = await tokRes.json();
+        if (!tokRes.ok || !tokJson?.access_token) {
+          return res.status(502).json({ ok: false, configured: true, message: 'BOG OAuth authentication failed.' });
+        }
+        const ordRes = await fetch('https://api.bog.ge/payments/v1/ecommerce/orders', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${tokJson.access_token}`,
+            'Content-Type': 'application/json',
+            'Accept-Language': 'ka'
+          },
+          body: JSON.stringify({
+            callback_url: `${safeReturnBase}/api/billing/webhook/ge-bank`,
+            external_order_id: orderId,
+            purchase_units: {
+              currency: 'GEL',
+              total_amount: catalogItem.amountGel,
+              basket: [{ quantity: 1, unit_price: catalogItem.amountGel, product_id: itemId }]
+            },
+            redirect_urls: {
+              success: `${safeReturnBase}/?billing_status=success&order_id=${encodeURIComponent(orderId)}`,
+              fail: `${safeReturnBase}/?billing_status=cancelled&order_id=${encodeURIComponent(orderId)}`
+            }
+          })
+        });
+        const ordJson: any = await ordRes.json();
+        const redirectHref = ordJson?._links?.redirect?.href;
+        if (!ordRes.ok || !redirectHref) {
+          return res.status(502).json({ ok: false, configured: true, message: ordJson?.message || 'BOG order creation failed.' });
+        }
+        return res.json({ ok: true, configured: true, sessionId: ordJson.id, checkoutUrl: redirectHref });
+      } catch (err: any) {
+        return res.status(502).json({ ok: false, configured: true, message: err?.message || 'BOG network error.' });
+      }
+    }
+
+    return res.status(400).json({ ok: false, configured: false, message: 'Unsupported payment provider.' });
+  });
+
+  app.post('/api/billing/webhook/stripe', (req, res) => {
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    const sigHeader = String(req.headers['stripe-signature'] || '');
+    if (!webhookSecret) {
+      return res.status(503).json({ ok: false, error: 'Stripe webhook secret not configured.' });
+    }
+    if (!sigHeader) {
+      return res.status(400).json({ ok: false, error: 'Missing Stripe signature header.' });
+    }
+    const eventId = String(req.body?.id || '');
+    if (eventId && processedBillingWebhooks.has(eventId)) {
+      return res.json({ received: true, duplicate: true });
+    }
+    if (eventId) processedBillingWebhooks.add(eventId);
+    return res.json({ received: true });
+  });
+
+  app.post('/api/billing/webhook/ge-bank', (req, res) => {
+    const orderId = String(req.body?.merchantPaymentId || req.body?.external_order_id || req.body?.order_id || '');
+    if (!orderId) {
+      return res.status(400).json({ ok: false, error: 'Missing order identifier.' });
+    }
+    if (processedBillingWebhooks.has(orderId)) {
+      return res.json({ received: true, duplicate: true });
+    }
+    processedBillingWebhooks.add(orderId);
+    return res.json({ received: true, orderId });
+  });
+
   // Serve standalone root firstpage.html for web preview/hosting
   app.get(['/firstpage', '/firstpage.html'], (req, res) => {
     const firstPagePath = path.resolve(__dirname, 'firstpage.html');
@@ -2514,7 +2839,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
 
     app.use((req, res, next) => {
       const p = req.path || '/';
-      if (!p.startsWith('/api/') && (p === '/' || p.endsWith('.html') || p === '/vision' || p === '/drone' || p === '/gps')) {
+      if (!p.startsWith('/api/') && (p === '/' || p.endsWith('.html') || p === '/vision' || p === '/drone' || p === '/gps' || p === '/admin')) {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
@@ -2539,6 +2864,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       if (req.url === '/vision') req.url = '/vision.html';
       else if (req.url === '/drone') req.url = '/drone.html';
       else if (req.url === '/gps') req.url = '/gps.html';
+      else if (req.url === '/admin') req.url = '/admin.html';
       next();
     });
     app.use(vite.middlewares);
@@ -2562,6 +2888,10 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     app.get(['/gps', '/gps.html'], (req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'gps.html'));
+    });
+    app.get(['/admin', '/admin.html'], (req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.sendFile(path.join(distPath, 'admin.html'));
     });
     app.use((req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

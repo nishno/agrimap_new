@@ -132,20 +132,37 @@ export interface WorkExperience {
     description?: string;
 }
 
+export type BillingTargetScope = 'personal' | 'company';
+
+export const COMPANY_UNLIMITED_ELIGIBLE_ROLES: UserRole[] = [
+    'Founder',
+    'Co-Founder',
+    'Admin',
+    'Field Manager'
+];
+
 export interface UserAiQuota {
     aiCreditsBalance: number;
     monthlyFreeTierTotal: number;
     monthlyFreeTierUsed: number;
     lastResetMonth: string;
+    dailyFreeLimit?: number;
+    dailyFreeUsed?: number;
+    lastResetDate?: string; // YYYY-MM-DD (Asia/Tbilisi)
+    trialAnalysisUsed?: boolean; // Unverified users get exactly 1 trial location analysis
+    subscriptionCreditsRemaining?: number;
     totalQueriesAllTime: number;
     totalTokensUsedAllTime?: number;
     stripeCustomerId?: string;
     hasPaymentMethodLinked?: boolean;
     autoRechargeThreshold?: number;
     autoRechargeAmountGel?: number;
-    subscriptionTier?: 'none' | 'standard' | 'premium_unlimited';
+    subscriptionTier?: 'none' | 'starter' | 'standard' | 'pro' | 'personal_unlimited' | 'company_unlimited' | 'premium_unlimited';
     subscriptionRenewalDate?: string;
     subscriptionPriceGel?: number;
+    companyUnlimitedOrgId?: string;
+    companyUnlimitedOrgName?: string;
+    discountPercent?: number;
     isUnlimited?: boolean;
     grantedByAdmin?: {
         grantedAt: string;
@@ -158,14 +175,19 @@ export interface UserAiQuota {
 export interface AiSubscriptionPlan {
     id: string;
     name: string;
-    tier: 'standard' | 'premium_unlimited';
+    nameKa?: string;
+    tier: 'starter' | 'standard' | 'pro' | 'personal_unlimited' | 'company_unlimited' | 'premium_unlimited';
+    targetScope?: BillingTargetScope;
+    maxCompanySeats?: number;
     priceGel: number;
     priceUsd: number;
     billingCycle: 'monthly';
     isUnlimited: boolean;
     tokenAllowance: number | 'unlimited';
     description: string;
+    descriptionKa?: string;
     features: string[];
+    featuresKa?: string[];
     isPopular?: boolean;
 }
 
@@ -184,12 +206,75 @@ export interface AiUsageRecord {
 export interface AiCreditPack {
     id: string;
     name: string;
+    nameKa?: string;
     credits: number;
     priceGel: number;
     priceUsd: number;
     recommendedRole?: string;
     isPopular?: boolean;
     description?: string;
+    descriptionKa?: string;
+}
+
+export type BillingPaymentMethod = 'iban_ge' | 'card_ge' | 'stripe_intl' | 'iban_intl';
+export type BillingOrderStatus = 'pending' | 'awaiting_review' | 'paid' | 'rejected';
+
+export interface BillingBankSettings {
+    beneficiaryName: string;
+    beneficiaryTaxId?: string;
+    tbcIbanGel: string;
+    bogIbanGel: string;
+    intlSwiftBic: string;
+    intlBankName: string;
+    intlIban: string;
+    supportContact: string;
+    updatedAt?: string;
+    updatedBy?: string;
+}
+
+export interface BillingOrder {
+    id: string;
+    referenceCode: string; // e.g. AGRI-74291
+    userId: string;
+    userName: string;
+    userEmail: string;
+    targetScope?: BillingTargetScope;
+    targetOrgId?: string;
+    targetOrgName?: string;
+    companySeatUserIds?: string[]; // Strictly max 2 eligible leadership users (Founder/Co-Founder/Admin/Field Manager)
+    companySeatUserNames?: string[];
+    itemType: 'pack' | 'subscription';
+    itemId: string;
+    itemName: string;
+    amountGel: number;
+    discountPercent?: number;
+    tokensToCredit: number; // 99999 for unlimited
+    subscriptionTier?: AiSubscriptionPlan['tier'];
+    isUnlimited?: boolean;
+    paymentMethod: BillingPaymentMethod;
+    status: BillingOrderStatus;
+    bankChannel?: 'tbc' | 'bog' | 'intl_swift';
+    transferReference?: string;
+    userNote?: string;
+    gatewaySessionId?: string;
+    createdAt: string;
+    updatedAt: string;
+    approvedAt?: string;
+    approvedBy?: string;
+    rejectedReason?: string;
+}
+
+export interface BillingLedgerEntry {
+    id: string;
+    userId: string;
+    orderId?: string;
+    targetOrgId?: string;
+    type: 'credit_purchase' | 'subscription_grant' | 'admin_grant' | 'admin_revoke' | 'ai_usage_debit';
+    tokensDelta: number;
+    amountGel?: number;
+    description: string;
+    createdAt: string;
+    actorId: string;
 }
 
 export interface User {
@@ -2012,29 +2097,35 @@ export const canUseDraftPlanner = (
 };
 
 const permissionMatrix: Record<AppMode, Partial<Record<UserRole, AccessLevel>>> = {
-    dashboard: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full' },
-    my_work: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
-    ai: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'full', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
-    community: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
-    tasks: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'read', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'read', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full' },
-    marketplace: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'read', Agronomist: 'read', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'read', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'read', company: 'full' },
-    design: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Accountant: 'none', Buyer: 'full', Employee: 'read', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'read', company: 'full' },
-    agronomy: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Agronomist: 'full', 'Agro-Agent': 'read', Accountant: 'none', Buyer: 'none', Employee: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'read', company: 'full' },
-    harvesting: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Agronomist: 'read', 'Agro-Agent': 'read', Accountant: 'read', Buyer: 'read', Employee: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full' },
-    stock: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Agronomist: 'read', 'Agro-Agent': 'read', Accountant: 'read', Buyer: 'read', Employee: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full' },
-    accounting: { Founder: 'full', 'Co-Founder': 'full', Admin: 'read', Accountant: 'full', Agronomist: 'none', 'Agro-Agent': 'none', Buyer: 'none', Employee: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'read', company: 'full' },
-    founders: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'read', 'Field Manager': 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'none', company: 'full', Independent: 'full' },
-    logs: { Founder: 'full', Admin: 'full', Accountant: 'read', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'read', company: 'full' },
-    tools: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'read', company: 'full', Independent: 'full', Buyer: 'full', 'Agro-Agent': 'full' },
-    // Defaulting other modules to restricted
-    system: { Founder: 'full', Admin: 'full', ROOT_SUPER_ADMIN: 'full', 'Field Manager': 'read', company: 'full' },
-    personalization: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'full', 'Field Manager': 'full', company: 'full' },
-    admin: { ROOT_SUPER_ADMIN: 'full' },
-    invitations: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'full', company: 'full' },
-    profile: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full' },
-    onboarding: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full' },
-    labs: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'full', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
-    guide: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'full', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' }
+    // Public / Free Core Modules (accessible to verified roles & tailored for guests)
+    dashboard: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+    my_work: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+    ai: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+    community: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+    personalization: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'full', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+    profile: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+    onboarding: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'read', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+    guide: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'full', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+    invitations: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Accountant: 'full', Agronomist: 'full', 'Agro-Agent': 'full', Buyer: 'full', Employee: 'full', worker: 'full', 'Daily Worker': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', Guest: 'none', 'Field Manager': 'full', company: 'full', 'Agro-Shop': 'full' },
+
+    // Strictly Role-Scoped Operational Modules
+    // Agronomist -> ONLY agronomy (+ public/free). NO accounting, stock, harvesting, design, tasks, founders, labs, tools, system.
+    // Accountant -> ONLY accounting (+ public/free). NO agronomy, design, harvesting, stock, tasks, labs, founders, tools, system.
+    // Field Manager / Foreman -> design, tasks, harvesting, stock, system, agronomy(read). NO accounting, NO founders, NO labs/tools.
+    // Worker / Daily Worker / Employee -> ONLY my_work (+ public/free).
+    agronomy: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', Agronomist: 'full', 'Field Manager': 'read', Foreman: 'read', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    accounting: { Founder: 'full', 'Co-Founder': 'full', Admin: 'read', Accountant: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    tasks: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', 'Field Manager': 'full', Foreman: 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    design: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', 'Field Manager': 'full', Foreman: 'read', Independent: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    harvesting: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', 'Field Manager': 'full', Foreman: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    stock: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', 'Field Manager': 'full', Foreman: 'read', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    system: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', 'Field Manager': 'read', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    marketplace: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', 'Agro-Agent': 'full', Buyer: 'full', 'Agro-Shop': 'full', Independent: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    founders: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    logs: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    tools: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    labs: { Founder: 'full', 'Co-Founder': 'full', Admin: 'full', ROOT_SUPER_ADMIN: 'full', company: 'full' },
+    admin: { ROOT_SUPER_ADMIN: 'full' }
 };
 
 export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?: Organization, memberships?: Membership[]): AccessLevel => {
@@ -2108,9 +2199,11 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
     // 5. Get base access from matrix
     const baseAccess = permissionMatrix[module]?.[userRole] || 'none';
 
-    // 6. Final check for Profile-Centric Routing
+    // 6. Final check for Profile-Centric Routing (allow AI trial, guide, community, profile, dashboard for unverified accounts)
     if (user.verificationStatus === 'unverified' && !activeOrg) {
-        if (module === 'profile' || module === 'dashboard' || module === 'onboarding' || module === 'my_work') return baseAccess;
+        if (module === 'profile' || module === 'dashboard' || module === 'onboarding' || module === 'my_work' || module === 'ai' || module === 'community' || module === 'guide' || module === 'personalization') {
+            return baseAccess;
+        }
         const hasAdminOrFounderPrivilege = 
             (user.roles || []).some(r => ['Admin', 'Founder', 'Co-Founder'].includes(r)) || 
             (memberships || []).some(m => m.userId === user.id && (m.status === 'active' || !m.status) && ['Admin', 'Founder', 'Co-Founder'].includes(m.role));
@@ -2118,7 +2211,7 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
         if (hasAdminOrFounderPrivilege && (module === 'tools' || module === 'founders' || module === 'invitations' || module === 'system')) {
             return 'full';
         }
-        if (isIndividualRole && (module === 'ai' || module === 'marketplace' || module === 'tools')) return baseAccess;
+        if (isIndividualRole && (module === 'marketplace')) return baseAccess;
         return 'none';
     }
 

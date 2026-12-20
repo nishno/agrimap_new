@@ -649,6 +649,7 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow get: if isAdmin() || (isAuthenticated() && resource.data.organizationId != null && isMemberOf(resource.data.organizationId));
       allow write: if isAuthenticated();
+      allow delete: if isAdmin();
     }
 
     match /systemSettings/{id} {
@@ -839,17 +840,20 @@ service cloud.firestore {
         incoming().id == requestId &&
         incoming().userId == request.auth.uid &&
         incoming().status == 'pending';
-      allow update: if isAuthenticated() && isValidJoinRequest(incoming()) && (
-        isAdmin() ||
-        (isOrgAdmin(existing().organizationId) &&
-          incoming().userId == existing().userId &&
-          incoming().organizationId == existing().organizationId &&
-          incoming().status in ['approved', 'declined']) ||
-        (existing().userId == request.auth.uid &&
-          existing().status == 'declined' &&
-          incoming().userId == existing().userId &&
-          incoming().organizationId == existing().organizationId &&
-          incoming().status == 'pending')
+      allow update: if isAuthenticated() && (
+        isAdmin() || (
+          isValidJoinRequest(incoming()) && (
+            (isOrgAdmin(existing().organizationId) &&
+              incoming().userId == existing().userId &&
+              incoming().organizationId == existing().organizationId &&
+              incoming().status in ['approved', 'declined']) ||
+            (existing().userId == request.auth.uid &&
+              existing().status == 'declined' &&
+              incoming().userId == existing().userId &&
+              incoming().organizationId == existing().organizationId &&
+              incoming().status == 'pending')
+          )
+        )
       );
       allow delete: if isAuthenticated() && (
         isAdmin() ||
@@ -1104,6 +1108,51 @@ service cloud.firestore {
         isOrgAdmin(existing().organizationId) ||
         (existing().organizationId == 'personal' && existing().get('createdByUserId', '') == request.auth.uid)
       );
+    }
+
+    // ===============================================================
+    // GEL Billing Settings, Orders & Immutable Token Ledger
+    // ===============================================================
+    match /billing_settings/{docId} {
+      allow get, list: if isAuthenticated();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /billing_orders/{orderId} {
+      allow get, list: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && resource.data.get('userId', '') == request.auth.uid)
+      );
+      allow create: if isAuthenticated() &&
+        incoming().get('userId', '') == request.auth.uid &&
+        incoming().get('status', '') == 'pending' &&
+        incoming().get('amountGel', 0) is number &&
+        incoming().get('amountGel', 0) > 0 &&
+        incoming().get('amountGel', 0) <= 50000;
+      allow update: if isAuthenticated() && (
+        isAdmin() || (
+          existing().get('userId', '') == request.auth.uid &&
+          existing().get('status', '') == 'pending' &&
+          incoming().get('status', '') == 'awaiting_review' &&
+          incoming().get('userId', '') == existing().get('userId', '') &&
+          incoming().get('amountGel', 0) == existing().get('amountGel', 0) &&
+          incoming().get('tokensToCredit', 0) == existing().get('tokensToCredit', 0)
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /billing_ledger/{txId} {
+      allow get, list: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && resource.data.get('userId', '') == request.auth.uid)
+      );
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /admin_daily_digests/{digestId} {
+      allow get, list, create, update, delete: if isAdmin();
     }
   }
 }

@@ -194,8 +194,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const renderSection = (title: string, items: typeof companyEnterprise) => {
     const visibleItems = items.filter(item => {
       if (item.rootOnly && !isRoot) return false;
-      if (!hasManagementTools && !checkPermission(item.mode)) return false;
-      return true;
+      return checkPermission(item.mode);
     });
     if (visibleItems.length === 0) return null;
     return (
@@ -203,7 +202,6 @@ const Sidebar: React.FC<SidebarProps> = ({
         <p className={`px-4 text-[10px] font-black uppercase tracking-widest mb-2 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{title}</p>
         <div className="space-y-1">
           {visibleItems.map((item) => {
-            const hasAccess = checkPermission(item.mode);
             const isItemActive = item.mode === 'my_work'
               ? (appMode === 'my_work' || appMode === 'profile')
               : item.mode === 'tools'
@@ -214,7 +212,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 key={item.mode} 
                 {...item}
                 active={isItemActive}
-                locked={!hasAccess}
+                locked={false}
                 onClick={() => onSetAppMode(item.mode)}
                 currentUser={currentUser}
                 isDark={isDark}
@@ -318,7 +316,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex flex-col gap-2 mb-3 px-1">
               <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                      <div className={`w-2 h-2 rounded-full ${isConnectionHealthy ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
+                      <div className={`w-2 h-2 rounded-full ${isConnectionHealthy ? 'bg-emerald-500' : 'bg-red-500'}`} />
                       <span className={`text-[10px] font-black uppercase tracking-widest ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                           {isLocalMode ? 'Local Node' : 'Cloud Sync'}
                       </span>

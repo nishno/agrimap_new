@@ -843,7 +843,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
         {!isDockVisible && (
           <div 
             style={{ position: 'fixed', right: '0px', bottom: '90px', zIndex: 8500 }}
-            className="select-none pointer-events-auto"
+            className="hidden lg:block select-none pointer-events-auto"
           >
             <button
               type="button"
@@ -871,7 +871,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 ...(commsPos ? { left: `${commsPos.x}px`, top: `${commsPos.y}px` } : {}),
                 zIndex: 8500
             }}
-            className={`select-none pointer-events-auto ${!commsPos ? 'right-3 sm:right-4 bottom-24 lg:bottom-20' : ''}`}
+            className={`hidden lg:block select-none pointer-events-auto ${!commsPos ? 'right-3 sm:right-4 bottom-24 lg:bottom-20' : ''}`}
           >
             <div className="relative group/dots">
               <button
@@ -915,7 +915,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 ...(commsPos ? { left: `${commsPos.x}px`, top: `${commsPos.y}px` } : {}),
                 zIndex: 8500
             }}
-            className={`select-none pointer-events-auto max-h-[calc(100dvh-7rem)] lg:max-h-[calc(100vh-1.5rem)] ${!commsPos ? 'right-3 sm:right-3.5 bottom-24 lg:bottom-5' : ''}`}
+            className={`hidden lg:block select-none pointer-events-auto max-h-[calc(100dvh-7rem)] lg:max-h-[calc(100vh-1.5rem)] ${!commsPos ? 'right-3 sm:right-3.5 bottom-24 lg:bottom-5' : ''}`}
           >
             <div className="flex flex-col items-center gap-1.5 group">
                 {/* Piece 0: Drag Handle, Minimize to ..., Alignment Correction, & Hide Tool */}

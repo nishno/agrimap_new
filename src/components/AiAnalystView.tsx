@@ -20,13 +20,20 @@ import {
     CheckIcon, ArrowPathIcon, BriefcaseIcon, BanknotesIcon, TractorIcon,
     MapIcon
 } from './Icons';
-import { Stethoscope, MessageSquare, HelpCircle, CheckSquare, UserCheck, Compass, Send } from 'lucide-react';
+import { Stethoscope, MessageSquare, HelpCircle, UserCheck, Compass, Send } from 'lucide-react';
 import AiAnalysisSuite from './AiAnalysisSuite';
 import AgronomistBookingModal, { isRegisteredAgronomist } from './Agronomy/AgronomistBookingModal';
 import type { MapComponentProps } from './MapComponent';
 import WidgetActionToolbar from './WidgetActionToolbar';
 import { useLanguage } from '../contexts/LanguageContext';
-import { generateAgroCultureAnalysis } from '../services/geminiService';
+import {
+    generateAgroCultureAnalysis,
+    evaluateAiAccessGate,
+    checkAndDeductAiCredit,
+    triggerAiRegistrationPrompt,
+    triggerAiVerificationPrompt,
+    triggerAiTopUpModal
+} from '../services/geminiService';
 import { recordLearnedAiKnowledge } from '../services/smartLocalAiEngine';
 import { godAIKnowledgeEngine } from '../new_engine/ai/GodAIKnowledgeEngine';
 import { 
@@ -74,6 +81,10 @@ interface AiAnalystViewProps {
   onAddTask?: (task: any) => void;
   onAddPost?: (post: Partial<import('../types').ForumPost>) => void;
   onNavigateToCommunicator?: () => void;
+  onUpdateUser?: (updated: User) => void;
+  onOpenRegistration?: () => void;
+  onOpenVerification?: () => void;
+  onOpenAiTopUp?: (reason?: string) => void;
 }
 
 const calcHaversineKm = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
@@ -284,19 +295,27 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
     };
     
     // Agro-Intelligence State
-    const [agroInput, setAgroInput] = useState<AgroCultureAnalysis>({
-        analysisId: '',
-        userId: 'current',
-        locationGeo: { lat: props.mapProps.center[0], lng: props.mapProps.center[1] },
-        searchRadiusKm: 50,
-        noSoilLabData: false,
-        pHLevel: 6.5,
-        nitrogenLevel: 50,
-        phosphorusLevel: 30,
-        potassiumLevel: 40,
-        targetCultureQuestion: '',
-        timestamp: '',
-        aiReport: null
+    const [agroInput, setAgroInput] = useState<AgroCultureAnalysis>(() => {
+        const initLat = Array.isArray(props.mapProps?.center) && Number.isFinite(Number(props.mapProps.center[0]))
+            ? Number(props.mapProps.center[0])
+            : 41.9023;
+        const initLng = Array.isArray(props.mapProps?.center) && Number.isFinite(Number(props.mapProps.center[1]))
+            ? Number(props.mapProps.center[1])
+            : 44.5;
+        return {
+            analysisId: '',
+            userId: 'current',
+            locationGeo: { lat: initLat, lng: initLng },
+            searchRadiusKm: 50,
+            noSoilLabData: false,
+            pHLevel: 6.5,
+            nitrogenLevel: 50,
+            phosphorusLevel: 30,
+            potassiumLevel: 40,
+            targetCultureQuestion: '',
+            timestamp: '',
+            aiReport: null
+        };
     });
     const [noSoilLabData, setNoSoilLabData] = useState<boolean>(false);
     const [agroError, setAgroError] = useState<string | null>(null);
@@ -425,9 +444,32 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
         }
     };
 
+    const aiAccessGate = evaluateAiAccessGate(props.currentUser, 1);
+
     const handleAgroAnalyze = async (e?: React.FormEvent) => {
         if (e) e.preventDefault();
         setAgroError(null);
+
+        // Enforce 3-tier AI access gate: Guest -> Register | Unverified (>1) -> Verify & Role | Verified (0 left) -> GEL Top-Up
+        const gateCheck = evaluateAiAccessGate(props.currentUser, 1);
+        if (!gateCheck.allowed) {
+            const msg = isKa ? gateCheck.messageKa : gateCheck.messageEn;
+            setAgroError(msg);
+            if (gateCheck.gate === 'REGISTER_REQUIRED') {
+                toast.info(msg);
+                if (props.onOpenRegistration) props.onOpenRegistration();
+                else triggerAiRegistrationPrompt(msg);
+            } else if (gateCheck.gate === 'VERIFY_AND_ROLE_REQUIRED') {
+                toast.info(msg);
+                if (props.onOpenVerification) props.onOpenVerification();
+                else triggerAiVerificationPrompt(msg);
+            } else {
+                toast.error(msg);
+                if (props.onOpenAiTopUp) props.onOpenAiTopUp(msg);
+                else triggerAiTopUpModal(msg);
+            }
+            return;
+        }
 
         const parsedLat = parseFloat(latInput);
         const parsedLng = parseFloat(lngInput);
@@ -441,6 +483,11 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                 : 'Please enter or pin valid GPS coordinates on the map.';
             setAgroError(msg);
             toast.error(msg);
+            return;
+        }
+
+        const deduction = checkAndDeductAiCredit(props.currentUser || null, 'agro_intelligence_planner', props.onUpdateUser, 1);
+        if (!deduction.allowed) {
             return;
         }
 
@@ -1098,18 +1145,82 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                     </div>
                                 )}
 
-                                <button
-                                    type="submit"
-                                    disabled={isAgroAnalyzing}
-                                    className="w-full py-3 bg-purple-600 text-white rounded-xl font-black text-xs uppercase tracking-wider hover:bg-purple-700 disabled:opacity-50 shadow-md flex items-center justify-center gap-2 cursor-pointer transition-all"
-                                >
-                                    {isAgroAnalyzing ? <ArrowPathIcon className="w-4 h-4 animate-spin" /> : <SparklesIcon className="w-4 h-4" />}
-                                    <span>
-                                        {isAgroAnalyzing
-                                            ? (isKa ? 'მიმდინარეობს 50 კმ AI ანალიზი...' : 'Analyzing 50 km Regional Intelligence...')
-                                            : (isKa ? 'ანალიზის გაშვება (Run Analysis)' : 'Run Analysis')}
-                                    </span>
-                                </button>
+                                {/* Tiered AI Quota & Gate Status Strip */}
+                                {aiAccessGate.gate === 'REGISTER_REQUIRED' ? (
+                                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
+                                        <p className="text-xs font-bold text-amber-950">
+                                            {isKa ? 'AI ანალიზისთვის საჭიროა რეგისტრაცია' : 'Registration Required for AI Analysis'}
+                                        </p>
+                                        <p className="text-xs text-amber-900/90 leading-relaxed">
+                                            {isKa
+                                                ? 'დაურეგისტრირებელ მომხმარებლებს AI ანალიზზე წვდომა შეზღუდული აქვთ. გაიარეთ უფასო რეგისტრაცია 1 საცდელი ლოკაციის ანალიზის მისაღებად.'
+                                                : 'Unregistered guests cannot run AI analysis. Create a free account to unlock 1 free trial parcel analysis.'}
+                                        </p>
+                                        <button
+                                            type="button"
+                                            onClick={() => (props.onOpenRegistration ? props.onOpenRegistration() : triggerAiRegistrationPrompt())}
+                                            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors"
+                                        >
+                                            {isKa ? 'რეგისტრაცია / შესვლა' : 'Register / Sign In'}
+                                        </button>
+                                    </div>
+                                ) : aiAccessGate.gate === 'VERIFY_AND_ROLE_REQUIRED' ? (
+                                    <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 space-y-2.5">
+                                        <p className="text-xs font-bold text-indigo-950">
+                                            {isKa ? '1 საცდელი ლოკაციის ანალიზი გამოყენებულია' : '1 Free Trial Location Analysis Used'}
+                                        </p>
+                                        <p className="text-xs text-indigo-900/90 leading-relaxed">
+                                            {isKa
+                                                ? 'გაიარეთ ანგარიშის ვერიფიკაცია და აირჩიეთ თქვენი როლი (ფერმერი, აგრონომი, მენეჯერი...), რათა ყოველდღე მიიღოთ 3–5 უფასო AI ანალიზი.'
+                                                : 'Verify your account and choose your role to unlock 3–5 free daily AI analyses.'}
+                                        </p>
+                                        <button
+                                            type="button"
+                                            onClick={() => (props.onOpenVerification ? props.onOpenVerification() : triggerAiVerificationPrompt())}
+                                            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer transition-colors"
+                                        >
+                                            {isKa ? 'ვერიფიკაცია და როლის არჩევა' : 'Verify Account & Select Role'}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 px-1 font-mono tabular-nums">
+                                            <span>
+                                                {aiAccessGate.trialRemaining > 0
+                                                    ? (isKa ? 'საცდელი ლიმიტი: 1/1 ლოკაცია (ვერიფიკაციამდე)' : 'Trial: 1/1 parcel before verification')
+                                                    : aiAccessGate.quota.isUnlimited
+                                                        ? (isKa ? 'AI წვდომა: შეუზღუდავი' : 'AI Access: Unlimited')
+                                                        : (isKa
+                                                            ? `დღიური უფასო: ${aiAccessGate.dailyRemaining}/${aiAccessGate.quota.dailyFreeLimit ?? 3} · ბალანსი: ${aiAccessGate.paidRemaining + aiAccessGate.subscriptionRemaining} ტოკენი`
+                                                            : `Daily free: ${aiAccessGate.dailyRemaining}/${aiAccessGate.quota.dailyFreeLimit ?? 3} · Balance: ${aiAccessGate.paidRemaining + aiAccessGate.subscriptionRemaining} tokens`)}
+                                            </span>
+                                            {!aiAccessGate.quota.isUnlimited && aiAccessGate.trialRemaining === 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => (props.onOpenAiTopUp ? props.onOpenAiTopUp() : triggerAiTopUpModal())}
+                                                    className="font-sans font-bold text-emerald-700 hover:underline cursor-pointer shrink-0"
+                                                >
+                                                    {isKa ? 'შევსება (₾)' : 'Top up (₾)'}
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        <button
+                                            type="submit"
+                                            disabled={isAgroAnalyzing}
+                                            className="w-full min-h-[46px] py-3 bg-emerald-600 text-white rounded-xl font-bold text-xs tracking-wide hover:bg-emerald-700 disabled:opacity-50 shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
+                                        >
+                                            {isAgroAnalyzing ? <ArrowPathIcon className="w-4 h-4 animate-spin" /> : <SparklesIcon className="w-4 h-4" />}
+                                            <span>
+                                                {isAgroAnalyzing
+                                                    ? (isKa ? 'მიმდინარეობს 50 კმ AI ანალიზი...' : 'Analyzing 50 km Regional Intelligence...')
+                                                    : aiAccessGate.gate === 'QUOTA_EXHAUSTED'
+                                                        ? (isKa ? 'ლიმიტი ამოიწურა — ბალანსის შევსება (₾)' : 'Limit Reached — Top Up (₾)')
+                                                        : (isKa ? 'ანალიზის გაშვება (1 ტოკენი)' : 'Run Analysis (1 token)')}
+                                            </span>
+                                        </button>
+                                    </>
+                                )}
                             </form>
 
                             {/* Community Help (with Location) + Professional Agronomist Consultation Bar */}
@@ -1170,7 +1281,7 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                         </button>
                                     </div>
                                     <p className="text-[11px] text-sky-800 font-semibold">
-                                        📍 {agroInput.locationGeo.lat.toFixed(5)}, {agroInput.locationGeo.lng.toFixed(5)} ·{' '}
+                                        📍 {Number.isFinite(agroInput.locationGeo.lat) ? agroInput.locationGeo.lat.toFixed(5) : '41.90230'}, {Number.isFinite(agroInput.locationGeo.lng) ? agroInput.locationGeo.lng.toFixed(5) : '44.50000'} ·{' '}
                                         {noSoilLabData
                                             ? (isKa ? 'ნიადაგის კვლევის გარეშე' : 'Without soil test')
                                             : `pH ${Number.isFinite(agroInput.pHLevel) ? agroInput.pHLevel : 0}`}

@@ -144,6 +144,7 @@ export default defineConfig(() => {
             vision: path.resolve(__dirname, 'vision.html'),
             drone: path.resolve(__dirname, 'drone.html'),
             gps: path.resolve(__dirname, 'gps.html'),
+            admin: path.resolve(__dirname, 'admin.html'),
           },
           output: {
             manualChunks(id) {

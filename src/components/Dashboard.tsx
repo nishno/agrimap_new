@@ -58,6 +58,13 @@ import { MapCanvasContextMenu } from './MapCanvasContextMenu';
 import { MapWorkTaskModal } from './MapWorkTaskModal';
 import { launchExternalModule } from '../services/ExternalModuleBridge';
 import { toast } from 'sonner';
+import {
+  resolveEffectiveRole,
+  getRoleAllowedDashboardWidgets,
+  getRolePopupCapabilities,
+  isWorkerRole
+} from '../utils/roleAccessPolicy';
+import AgronomistPlantationsOverviewWidget from './AgronomistPlantationsOverviewWidget';
 
 export type DashboardMapPosition = 'top' | 'with_profile' | 'upper' | 'bottom' | 'floating';
 
@@ -76,6 +83,7 @@ interface DashboardProps extends Omit<MapComponentProps, 'onUpdateFeature' | 'ac
   onSaveTask?: (task: any) => void;
   onSaveNote?: (note: any) => void;
   plantationFeatures: PlantationFeature[];
+  allPlantationFeatures?: PlantationFeature[];
   assistantMessages: AssistantMessage[];
   onSendCommand: (command: string) => void;
   isAssistantLoading: boolean;
@@ -128,10 +136,11 @@ const WidgetManagerModal: React.FC<{
     mapPosition?: DashboardMapPosition;
     onUpdateMapPosition?: (pos: DashboardMapPosition) => void;
     onboardingStatus?: UserOnboardingStatus;
-}> = ({ isOpen, onClose, layout, onUpdate, userId, mapPosition = 'upper', onUpdateMapPosition, onboardingStatus }) => {
+    allowedWidgetTypes?: DashboardWidgetType[];
+}> = ({ isOpen, onClose, layout, onUpdate, userId, mapPosition = 'upper', onUpdateMapPosition, onboardingStatus, allowedWidgetTypes }) => {
     const { t, language } = useLanguage();
     const isKa = language === 'ka';
-    const allKnownTypes: { type: DashboardWidgetType; label: string; defaultSpan: 1 | 2 | 3 }[] = [
+    const rawKnownTypes: { type: DashboardWidgetType; label: string; defaultSpan: 1 | 2 | 3 }[] = [
         { type: 'profile_verification', label: getWidgetTitle('profile_verification', 'Profile & KYC Verification', t), defaultSpan: 1 },
         { type: 'onboarding_navigator', label: getWidgetTitle('onboarding_navigator', 'Manage Profile & Onboarding', t), defaultSpan: 2 },
         { type: 'system_command_center', label: getWidgetTitle('system_command_center', 'System Command & Operations Center', t), defaultSpan: 3 },
@@ -152,6 +161,9 @@ const WidgetManagerModal: React.FC<{
         { type: 'guest_stats', label: getWidgetTitle('guest_stats', 'Global Stats', t), defaultSpan: 2 },
         { type: 'crops_summary', label: getWidgetTitle('crops_summary', 'Crops & Varieties', t), defaultSpan: 1 },
     ];
+    const allKnownTypes = allowedWidgetTypes
+        ? rawKnownTypes.filter(item => allowedWidgetTypes.includes(item.type))
+        : rawKnownTypes;
 
     // Local working copy of layout for seamless reordering & sizing inside modal
     const [localLayout, setLocalLayout] = useState<DashboardWidget[]>([]);
@@ -882,8 +894,28 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       return w.isVisible !== false;
   };
 
+  const activeOrgObj = useMemo(
+      () => (props.organizations || []).find((o: any) => o.id === props.activeOrgId) || null,
+      [props.organizations, props.activeOrgId]
+  );
+  const effectiveRole = useMemo(
+      () => resolveEffectiveRole(props.currentUser, activeOrgObj, props.memberships),
+      [props.currentUser, activeOrgObj, props.memberships]
+  );
+  const rolePopupCaps = useMemo(
+      () => getRolePopupCapabilities(effectiveRole, props.currentUser),
+      [effectiveRole, props.currentUser]
+  );
+  const allowedRoleWidgets = useMemo(
+      () => getRoleAllowedDashboardWidgets(effectiveRole),
+      [effectiveRole]
+  );
+  const canShowDashboardMap = !props.personalOnly && effectiveRole !== 'Accountant' && !isWorkerRole(effectiveRole);
+
   const sortedWidgets = useMemo(() => {
+      const allowedSet = new Set<string>(allowedRoleWidgets);
       const visible = normalizedLayout.filter(w => {
+          if (!allowedSet.has(w.type)) return false;
           if (w.type === 'ai_stream' && props.personalOnly) {
               return false;
           }
@@ -894,16 +926,17 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           const allowedPersonal = new Set([
               'profile_verification',
               'onboarding_navigator',
-              'system_command_center',
               'choose_goal',
               'weather',
               'daily_news',
-              'guest_stats'
+              'guest_stats',
+              'tasks',
+              'team_hubs'
           ]);
           return visible.filter(w => allowedPersonal.has(w.type)).sort((a, b) => a.order - b.order);
       }
       return visible.sort((a, b) => a.order - b.order);
-  }, [normalizedLayout, props.personalOnly, onboardingStatus]);
+  }, [normalizedLayout, props.personalOnly, onboardingStatus, allowedRoleWidgets]);
 
   // Drag-and-drop state for dashboard widgets
   const [draggedWidgetId, setDraggedWidgetId] = useState<string | null>(null);
@@ -1259,21 +1292,22 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             }}
           />
 
-          {/* Live Online Agro Weather Overlay Badge on Dashboard Map (Movable, Default below Search) */}
-          <div className="absolute top-16 left-4 sm:top-16 sm:left-6 z-[2500]">
-            <FloatingOnlineWeatherBadge
-              plantationFeatures={props.plantationFeatures}
-              activeOrgId={props.activeOrgId}
-              isKa={isKa}
-              storageKey="agrimap_dash_weather_pos"
-              onFlyToCoords={(coords, name) => {
-                if (props.center) {
-                  // Dispatch fly event
-                  window.dispatchEvent(new CustomEvent('agrimap:fly-to-location', { detail: { center: coords, name } }));
-                }
-              }}
-            />
-          </div>
+          {/* Live Online Agro Weather Overlay Badge on Dashboard Map — Desktop only & Role-Permitted */}
+          {rolePopupCaps.canSeeFloatingWeatherBadge && (
+            <div className="hidden lg:block absolute top-16 left-4 sm:top-16 sm:left-6 z-[2500]">
+              <FloatingOnlineWeatherBadge
+                plantationFeatures={props.plantationFeatures}
+                activeOrgId={props.activeOrgId}
+                isKa={isKa}
+                storageKey="agrimap_dash_weather_pos"
+                onFlyToCoords={(coords, name) => {
+                  if (props.center) {
+                    window.dispatchEvent(new CustomEvent('agrimap:fly-to-location', { detail: { center: coords, name } }));
+                  }
+                }}
+              />
+            </div>
+          )}
 
           {/* Top-Right Clean Fullscreen Toggle Button */}
           <div className="absolute top-3.5 right-14 sm:right-16 z-[1050]">
@@ -1287,7 +1321,8 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             </button>
           </div>
 
-          {/* Unified Movable Map Tools Dropdown (identical to Map Planner) */}
+          {/* Unified Movable Map Tools Dropdown — Role-gated */}
+          {rolePopupCaps.canSeeMapToolsOnDashboard && (
           <div
             ref={dashboardMapToolsRef}
             style={dashboardMapToolsPos ? {
@@ -1467,6 +1502,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               </button>
             </div>
           </div>
+          )}
         </div>
       </div>
 
@@ -1494,14 +1530,31 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 </div>
             </div>
 
+            {/* AGRONOMIST MULTI-PLANTATION READ-ONLY OVERVIEW */}
+            {effectiveRole === 'Agronomist' && (
+              <AgronomistPlantationsOverviewWidget
+                currentUser={props.currentUser}
+                activeOrgId={props.activeOrgId}
+                organizations={props.organizations || []}
+                memberships={props.memberships || []}
+                allPlantationFeatures={props.allPlantationFeatures || props.plantationFeatures || []}
+                nutritionPlans={props.nutritionPlans || []}
+                workAssignments={props.workAssignments || []}
+                crops={props.crops || []}
+                isKa={isKa}
+                onSwitchOrg={props.onSwitchOrg}
+                onNavigateMode={props.onNavigateMode}
+              />
+            )}
+
             {/* TOP POSITION MAP */}
-            {!props.personalOnly && mapPosition === 'top' && renderMapSection()}
+            {canShowDashboardMap && mapPosition === 'top' && renderMapSection()}
 
             {/* WITH PROFILE POSITION MAP (UPPER WITH PROFILE TOOL WIDGET!) */}
-            {!props.personalOnly && mapPosition === 'with_profile' && renderMapSection()}
+            {canShowDashboardMap && mapPosition === 'with_profile' && renderMapSection()}
 
             {/* UPPER POSITION MAP (MOVED UPPER ABOVE WIDGETS!) */}
-            {!props.personalOnly && mapPosition === 'upper' && renderMapSection()}
+            {canShowDashboardMap && mapPosition === 'upper' && renderMapSection()}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
                 {sortedWidgets.map(widget => (
@@ -1526,7 +1579,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             </div>
 
             {/* BOTTOM POSITION MAP */}
-            {!props.personalOnly && mapPosition === 'bottom' && renderMapSection()}
+            {canShowDashboardMap && mapPosition === 'bottom' && renderMapSection()}
             </>
           )}
         </div>
@@ -1718,6 +1771,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             mapPosition={mapPosition}
             onUpdateMapPosition={handleSetMapPosition}
             onboardingStatus={onboardingStatus}
+            allowedWidgetTypes={allowedRoleWidgets}
         />
 
         {activeOrgId && (
@@ -1753,27 +1807,29 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           </React.Suspense>
         )}
 
-        <IntercomPopUpModal
-            isOpen={isIntercomPopUpOpen}
-            onClose={() => setIsIntercomPopUpOpen(false)}
-            currentUser={props.currentUser || null}
-            forumPosts={props.forumPosts || []}
-            onAddPost={props.onAddPost || (() => {})}
-            onAddReply={props.onAddReply}
-            onUpdatePost={props.onUpdatePost || (() => {})}
-            allUsers={props.allUsers || props.users || []}
-            memberships={props.memberships || []}
-            onSetMemberships={props.onSetMemberships}
-            activeOrgId={props.activeOrgId}
-            employees={props.employees}
-            onSetEmployees={props.onSetEmployees}
-            users={props.users || []}
-            onSetUsers={props.onSetUsers}
-            roles={props.roles || []}
-            plantationFeatures={props.plantationFeatures}
-            organizations={props.organizations || []}
-            mapProps={props}
-        />
+        {rolePopupCaps.canSeeIntercomPopup && (
+          <IntercomPopUpModal
+              isOpen={isIntercomPopUpOpen}
+              onClose={() => setIsIntercomPopUpOpen(false)}
+              currentUser={props.currentUser || null}
+              forumPosts={props.forumPosts || []}
+              onAddPost={props.onAddPost || (() => {})}
+              onAddReply={props.onAddReply}
+              onUpdatePost={props.onUpdatePost || (() => {})}
+              allUsers={props.allUsers || props.users || []}
+              memberships={props.memberships || []}
+              onSetMemberships={props.onSetMemberships}
+              activeOrgId={props.activeOrgId}
+              employees={props.employees}
+              onSetEmployees={props.onSetEmployees}
+              users={props.users || []}
+              onSetUsers={props.onSetUsers}
+              roles={props.roles || []}
+              plantationFeatures={props.plantationFeatures}
+              organizations={props.organizations || []}
+              mapProps={props}
+          />
+        )}
 
         <CreateOrganizationModal
             isOpen={isCreateOrgModalOpen}

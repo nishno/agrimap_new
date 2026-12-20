@@ -23,14 +23,18 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("Uncaught error captured by ErrorBoundary:", error, errorInfo);
-    const msg = String(error?.message || error || '');
+    const msg = String(error?.message || error || '').toLowerCase();
     const isChunkOrLazyMismatch =
-      msg.includes('Failed to fetch dynamically imported module') ||
-      msg.includes('Importing a module script failed') ||
-      msg.includes('Outdated Optimize Dep') ||
-      msg.includes('Loading chunk') ||
-      msg.includes("reading 'useMemo'") ||
-      msg.includes("reading 'useState'");
+      msg.includes('failed to fetch dynamically imported module') ||
+      msg.includes('error loading dynamically imported module') ||
+      msg.includes('importing a module script failed') ||
+      msg.includes('failed to load module script') ||
+      msg.includes('outdated optimize dep') ||
+      msg.includes('loading chunk') ||
+      msg.includes('unable to preload css') ||
+      msg.includes('does not provide an export') ||
+      msg.includes("reading 'usememo'") ||
+      msg.includes("reading 'usestate'");
     if (isChunkOrLazyMismatch) {
       try {
         const lastReload = Number(sessionStorage.getItem('agrimap_chunk_reload_ts') || '0');
