@@ -29,14 +29,14 @@ const AdminView: React.FC<AdminViewProps> = ({ users, onUpdateUser, onDeleteUser
         const query = searchQuery.toLowerCase();
         if (item.type === 'user') {
             const u = item.data as User;
-            return u.name.toLowerCase().includes(query) || 
-                   u.email.toLowerCase().includes(query) ||
-                   (u.roles || []).some(r => r.toLowerCase().includes(query));
+            return String(u.name || '').toLowerCase().includes(query) || 
+                   String(u.email || '').toLowerCase().includes(query) ||
+                   (Array.isArray(u.roles) ? u.roles : []).some(r => r != null && String(r).toLowerCase().includes(query));
         } else {
             const o = item.data as Organization;
-            return o.name.toLowerCase().includes(query) || 
-                   o.legalName?.toLowerCase().includes(query) ||
-                   o.registrationNumber?.toLowerCase().includes(query);
+            return String(o.name || '').toLowerCase().includes(query) || 
+                   String(o.legalName || '').toLowerCase().includes(query) ||
+                   String(o.registrationNumber || '').toLowerCase().includes(query);
         }
     });
 

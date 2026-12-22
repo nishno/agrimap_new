@@ -9,10 +9,12 @@ export type RolePopupCapabilities = {
     canSeeFinancialWidgets: boolean;
     canSeeAdminBilling: boolean;
     canSeeGlobalAssistant: boolean;
+    canSeeFloatingAssistantLauncher: boolean;
     canSeeCommunicationHub: boolean;
     canSeeAiCrossModuleTab: boolean;
     canSeeAiMarketTab: boolean;
     canSeeMapToolsOnDashboard: boolean;
+    canSeeTechnicalSettings: boolean;
 };
 
 const EXECUTIVE_ROLES: Set<string> = new Set([
@@ -22,6 +24,40 @@ const EXECUTIVE_ROLES: Set<string> = new Set([
     'Admin',
     'company'
 ]);
+
+/**
+ * Company roles configurable by a Founder/Admin inside the Role Module Visibility Matrix.
+ */
+export const FOUNDER_CONFIGURABLE_ROLES: UserRole[] = [
+    'Agronomist',
+    'Field Manager',
+    'Foreman',
+    'Accountant',
+    'Employee',
+    'Daily Worker'
+];
+
+/**
+ * Operational modules that a Founder can toggle ON/OFF per company role.
+ */
+export const FOUNDER_CONFIGURABLE_MODULES: Array<{
+    mode: AppMode;
+    labelKa: string;
+    labelEn: string;
+    category: 'operations' | 'collaboration';
+}> = [
+    { mode: 'design', labelKa: 'რუკა & დაგეგმვა', labelEn: 'Map Planner', category: 'operations' },
+    { mode: 'agronomy', labelKa: 'აგრონომია', labelEn: 'Agronomy', category: 'operations' },
+    { mode: 'tasks', labelKa: 'დავალებები', labelEn: 'Tasks', category: 'operations' },
+    { mode: 'harvesting', labelKa: 'კრეფა / მოსავალი', labelEn: 'Harvesting', category: 'operations' },
+    { mode: 'stock', labelKa: 'საწყობი', labelEn: 'Stock', category: 'operations' },
+    { mode: 'accounting', labelKa: 'ბუღალტერია', labelEn: 'Accounting', category: 'operations' },
+    { mode: 'system', labelKa: 'ველის მართვა', labelEn: 'Field Ops', category: 'operations' },
+    { mode: 'marketplace', labelKa: 'მარკეტი', labelEn: 'Marketplace', category: 'collaboration' },
+    { mode: 'ai', labelKa: 'AI ანალიტიკოსი', labelEn: 'AI Planner', category: 'collaboration' },
+    { mode: 'community', labelKa: 'კომუნიკატორი', labelEn: 'Communicator', category: 'collaboration' },
+    { mode: 'my_work', labelKa: 'ჩემი საქმე', labelEn: 'My Work', category: 'collaboration' }
+];
 
 export function resolveEffectiveRole(
     user: User | null | undefined,
@@ -41,7 +77,6 @@ export function resolveEffectiveRole(
     }
 
     if (activeMemberships.length > 0) {
-        // Prioritize highest operational specificity when viewing aggregated context
         const priority: UserRole[] = [
             'Founder',
             'Co-Founder',
@@ -83,106 +118,180 @@ export function isWorkerRole(role: UserRole): boolean {
 }
 
 /**
- * Strictly scopes which Dashboard widgets are visible & selectable for each role.
- * - Agronomist: plantations overview (dedicated component), weather, agronomy quick access, field/seedling/crops summary, onboarding/profile — NO finance/HR/hardware labs/market spam.
- * - Accountant: onboarding/profile, harvest pulse (summary), daily briefing — NO agronomy, NO field design/labs, NO hardware telemetry.
- * - Worker / Daily Worker / Employee: tasks, profile/onboarding, team comms — NO finance, NO labs, NO HR.
- * - Field Manager / Foreman: operational field widgets (weather, tasks, planner, field_summary, seedling_summary, harvest_pulse, attendance, team_hubs) — NO finance/founders.
- * - Founder / Co-Founder / Admin / ROOT: full suite.
+ * Direct Role Landing: determines which module a user should open immediately upon
+ * signing in or switching company context (falls back safely to 'dashboard' if unpermitted).
  */
+export function getRoleDefaultLandingMode(
+    role: UserRole,
+    checkPermission: (mode: AppMode) => boolean
+): AppMode {
+    const preferredByRole: Partial<Record<UserRole, AppMode[]>> = {
+        Agronomist: ['agronomy', 'dashboard'],
+        Accountant: ['accounting', 'dashboard'],
+        'Field Manager': ['tasks', 'harvesting', 'design', 'dashboard'],
+        Foreman: ['tasks', 'harvesting', 'dashboard'],
+        Employee: ['my_work', 'tasks', 'dashboard'],
+        worker: ['my_work', 'dashboard'],
+        'Daily Worker': ['my_work', 'dashboard'],
+        Buyer: ['marketplace', 'dashboard'],
+        'Agro-Agent': ['marketplace', 'community', 'dashboard'],
+        'Agro-Shop': ['marketplace', 'dashboard'],
+        Founder: ['dashboard'],
+        'Co-Founder': ['dashboard'],
+        Admin: ['dashboard'],
+        company: ['dashboard'],
+        ROOT_SUPER_ADMIN: ['dashboard'],
+        Independent: ['dashboard'],
+        Guest: ['dashboard']
+    };
+
+    const candidates = preferredByRole[role] || ['dashboard'];
+    for (const mode of candidates) {
+        if (checkPermission(mode)) return mode;
+    }
+    return 'dashboard';
+}
+
+/**
+ * Allowed Dashboard widgets per role for the customizable Workspace grid.
+ * Every widget toggled visible by the user in Workspace Manager renders on the Dashboard.
+ */
+const ALL_DASHBOARD_WIDGETS: DashboardWidgetType[] = [
+    'profile_verification',
+    'onboarding_navigator',
+    'system_command_center',
+    'ai_stream',
+    'choose_goal',
+    'agronomy_quick',
+    'tasks',
+    'planner',
+    'weather',
+    'hardware_labs',
+    'team_hubs',
+    'field_summary',
+    'seedling_summary',
+    'harvest_pulse',
+    'attendance',
+    'market_feed',
+    'daily_news',
+    'guest_stats',
+    'crops_summary'
+];
+
 export function getRoleAllowedDashboardWidgets(role: UserRole): DashboardWidgetType[] {
     if (isExecutiveRole(role)) {
-        return [
-            'profile_verification',
-            'onboarding_navigator',
-            'system_command_center',
-            'ai_stream',
-            'choose_goal',
-            'agronomy_quick',
-            'tasks',
-            'planner',
-            'weather',
-            'hardware_labs',
-            'team_hubs',
-            'field_summary',
-            'seedling_summary',
-            'harvest_pulse',
-            'attendance',
-            'market_feed',
-            'daily_news',
-            'crops_summary'
-        ];
+        return [...ALL_DASHBOARD_WIDGETS];
     }
 
     if (role === 'Agronomist') {
         return [
-            'profile_verification',
-            'onboarding_navigator',
             'agronomy_quick',
-            'weather',
             'field_summary',
             'seedling_summary',
             'crops_summary',
-            'planner'
+            'weather',
+            'tasks',
+            'planner',
+            'ai_stream',
+            'hardware_labs',
+            'harvest_pulse',
+            'team_hubs',
+            'daily_news',
+            'profile_verification',
+            'onboarding_navigator',
+            'choose_goal',
+            'guest_stats'
         ];
     }
 
     if (role === 'Accountant') {
         return [
+            'harvest_pulse',
+            'attendance',
+            'market_feed',
+            'daily_news',
+            'tasks',
+            'planner',
+            'field_summary',
+            'crops_summary',
+            'team_hubs',
             'profile_verification',
             'onboarding_navigator',
-            'harvest_pulse',
-            'daily_news'
+            'choose_goal',
+            'guest_stats'
         ];
     }
 
     if (role === 'Field Manager' || role === 'Foreman') {
         return [
-            'profile_verification',
-            'onboarding_navigator',
-            'weather',
             'tasks',
             'planner',
-            'field_summary',
-            'seedling_summary',
             'harvest_pulse',
             'attendance',
-            'team_hubs'
+            'field_summary',
+            'seedling_summary',
+            'weather',
+            'agronomy_quick',
+            'hardware_labs',
+            'team_hubs',
+            'crops_summary',
+            'daily_news',
+            'profile_verification',
+            'onboarding_navigator',
+            'choose_goal'
         ];
     }
 
     if (isWorkerRole(role)) {
         return [
+            'tasks',
+            'planner',
+            'team_hubs',
+            'attendance',
+            'weather',
+            'daily_news',
             'profile_verification',
             'onboarding_navigator',
-            'tasks',
-            'team_hubs'
+            'choose_goal'
         ];
     }
 
     if (role === 'Guest') {
         return [
             'choose_goal',
-            'guest_stats',
             'weather',
-            'daily_news'
+            'daily_news',
+            'market_feed',
+            'guest_stats',
+            'profile_verification',
+            'onboarding_navigator'
         ];
     }
 
     // Independent / Buyer / Agro-Agent / Agro-Shop
     return [
-        'profile_verification',
-        'onboarding_navigator',
         'choose_goal',
         'weather',
         'market_feed',
+        'crops_summary',
         'daily_news',
-        'crops_summary'
+        'tasks',
+        'planner',
+        'field_summary',
+        'seedling_summary',
+        'harvest_pulse',
+        'agronomy_quick',
+        'team_hubs',
+        'profile_verification',
+        'onboarding_navigator',
+        'guest_stats'
     ];
 }
 
 /**
- * Role-based popup, floating widget, and system overlay suppression.
+ * Role-based popup, floating widget, and technical tool governance.
+ * Corner floating badges, weather pills, intercom popups, and floating FABs are hidden by default.
+ * Technical controls (Local Server, Data Auditor, Labs, Logs) are gated strictly inside Founder/Root Settings.
  */
 export function getRolePopupCapabilities(role: UserRole, user?: User | null): RolePopupCapabilities {
     const executive = isExecutiveRole(role);
@@ -190,45 +299,50 @@ export function getRolePopupCapabilities(role: UserRole, user?: User | null): Ro
     const isGuest = role === 'Guest' || !user || Boolean(user.isGuest);
 
     return {
-        canSeeLabsSwitcher: executive,
+        canSeeLabsSwitcher: false,
         canSeeLocalServerModal: executive || isRoot,
         canSeeDataAuditor: executive || isRoot,
-        canSeeFloatingWeatherBadge: executive || role === 'Agronomist' || role === 'Field Manager' || role === 'Foreman',
-        canSeeIntercomPopup: executive || role === 'Field Manager' || role === 'Foreman',
+        canSeeFloatingWeatherBadge: false,
+        canSeeIntercomPopup: false,
         canSeeFinancialWidgets: executive || role === 'Accountant',
         canSeeAdminBilling: executive || isRoot,
         canSeeGlobalAssistant: !isGuest,
+        canSeeFloatingAssistantLauncher: false,
         canSeeCommunicationHub: !isGuest,
         canSeeAiCrossModuleTab: executive || role === 'Agronomist' || role === 'Field Manager',
         canSeeAiMarketTab: executive || role === 'Buyer' || role === 'Agro-Agent' || role === 'Independent',
-        canSeeMapToolsOnDashboard: executive || role === 'Field Manager' || role === 'Agronomist'
+        canSeeMapToolsOnDashboard: false,
+        canSeeTechnicalSettings: executive || isRoot
     };
 }
 
 /**
  * Strictly 4 primary mobile bottom-bar tabs per role (leaving slot #5 for "More" only when needed).
- * Guarantees clean mobile navigation without cramped 16-item horizontal scrollers.
+ * Guarantees clean mobile navigation with >=44px touch targets and zero crowded scrollbars.
  */
 export function getRolePrimaryMobileTabs(role: UserRole): AppMode[] {
     if (role === 'Agronomist') {
-        return ['dashboard', 'agronomy', 'ai', 'community'];
+        return ['agronomy', 'dashboard', 'ai', 'community'];
     }
     if (role === 'Accountant') {
-        return ['dashboard', 'accounting', 'ai', 'community'];
+        return ['accounting', 'dashboard', 'ai', 'community'];
     }
     if (isWorkerRole(role)) {
-        return ['dashboard', 'my_work', 'community', 'ai'];
+        return ['my_work', 'dashboard', 'community', 'ai'];
     }
     if (role === 'Field Manager' || role === 'Foreman') {
-        return ['dashboard', 'tasks', 'design', 'harvesting'];
+        return ['tasks', 'harvesting', 'design', 'dashboard'];
+    }
+    if (role === 'Buyer' || role === 'Agro-Agent' || role === 'Agro-Shop') {
+        return ['marketplace', 'dashboard', 'community', 'ai'];
     }
     if (role === 'Guest') {
         return ['dashboard', 'ai', 'community', 'guide'];
     }
     if (isExecutiveRole(role)) {
-        return ['dashboard', 'design', 'agronomy', 'ai'];
+        return ['dashboard', 'design', 'tasks', 'harvesting'];
     }
-    // Independent / Buyer / Agro-Agent
+    // Independent
     return ['dashboard', 'ai', 'community', 'my_work'];
 }
 

@@ -67,7 +67,8 @@ import ErrorBoundary from './components/ErrorBoundary';
 import MobileNav from './components/MobileNav';
 import MobileUtilityDock from './components/MobileUtilityDock';
 import { NotificationHub } from './components/NotificationHub';
-import { resolveEffectiveRole, getRolePopupCapabilities } from './utils/roleAccessPolicy';
+import SmartCollisionGuard from './components/SmartCollisionGuard';
+import { resolveEffectiveRole, getRolePopupCapabilities, getRoleDefaultLandingMode } from './utils/roleAccessPolicy';
 import { getSphericalPolygonArea, calculateStockDeduction, getFeatureGroupCenter, generateTrenches, generateSeedlingCoordinates, calculateLineLength, identifyFeaturesInPolygon } from './services/geospatialService';
 import { useAuth } from './hooks/useAuth';
 import { useFirebaseData } from './hooks/useFirebaseData';
@@ -654,6 +655,29 @@ const App: React.FC = () => {
         }
     }, [flushSyncQueue]);
 
+    const [isCornerDockPinned, setIsCornerDockPinned] = useState<boolean>(() => {
+        return localStorage.getItem('agrimap_corner_dock_pinned') === 'true';
+    });
+
+    const handleSetCornerDockPinned = useCallback((next: boolean) => {
+        setIsCornerDockPinned(next);
+        localStorage.setItem('agrimap_corner_dock_pinned', String(next));
+        if (next) {
+            window.dispatchEvent(new CustomEvent('agrimap_show_corner_dock'));
+        }
+    }, []);
+
+    const handleToggleCornerDock = useCallback(() => {
+        setIsCornerDockPinned((prev) => {
+            const next = !prev;
+            localStorage.setItem('agrimap_corner_dock_pinned', String(next));
+            if (next) {
+                window.dispatchEvent(new CustomEvent('agrimap_show_corner_dock'));
+            }
+            return next;
+        });
+    }, []);
+
     useEffect(() => {
         const handleQuotaExceeded = () => setIsQuotaExceeded(true);
         window.addEventListener('firestore-quota-exceeded', handleQuotaExceeded);
@@ -794,8 +818,11 @@ const App: React.FC = () => {
     }, []);
 
     const handleOpenChatHub = useCallback(() => {
-        setCommunicationHubInitialTab('CHAT');
-        setIsCommunicationHubOpen(true);
+        try {
+            sessionStorage.setItem('agrimap_pending_comm_tab', 'CHANNELS');
+        } catch {}
+        setAppMode('community');
+        window.dispatchEvent(new CustomEvent('agrimap_open_whatsapp_channels'));
     }, []);
 
     useEffect(() => {
@@ -916,6 +943,9 @@ const App: React.FC = () => {
         setUploadedAgriImage,
         agriImageAnalysis,
         handleSendCommand,
+        handleRequestLocalCrossAnalysis,
+        handleRateAssistantMessage,
+        handleSaveMessageToKnowledgeBase,
         handleMarketAnalysis,
         handleSoilAnalysis,
         handlePlantDiseaseAnalysis,
@@ -2482,10 +2512,28 @@ const App: React.FC = () => {
         return perms;
     }, [currentUser, activeOrg, memberships, roles, isConnectionHealthy, isAuthReady]);
 
+    const effectiveRole = useMemo(
+        () => resolveEffectiveRole(currentUser, activeOrg, memberships),
+        [currentUser, activeOrg, memberships]
+    );
+
     const checkPermission = useCallback((module: AppMode) => {
         if (currentUser?.roles?.includes('ROOT_SUPER_ADMIN')) {
             return true;
         }
+
+        // Honor Founder-configured per-role module overrides strictly first
+        const explicitOverride =
+            activeOrg &&
+            module !== 'admin' &&
+            module !== 'dashboard' &&
+            module !== 'profile' &&
+            module !== 'personalization' &&
+            module !== 'onboarding'
+                ? activeOrg.roleModuleOverrides?.[effectiveRole]?.[module]
+                : undefined;
+        if (explicitOverride === false) return false;
+        if (explicitOverride === true) return true;
 
         const access = checkModuleAccess(currentUser, module, activeOrg, memberships);
         if (access === 'full') return true;
@@ -2497,25 +2545,40 @@ const App: React.FC = () => {
         if (module === 'system' && currentUserPermissions.has('access_system')) return true;
 
         return access !== 'none';
-    }, [currentUser, activeOrg, memberships, currentUserPermissions]);
-
-    const effectiveRole = useMemo(
-        () => resolveEffectiveRole(currentUser, activeOrg, memberships),
-        [currentUser, activeOrg, memberships]
-    );
+    }, [currentUser, activeOrg, memberships, currentUserPermissions, effectiveRole]);
 
     const rolePopupCaps = useMemo(
         () => getRolePopupCapabilities(effectiveRole, currentUser),
         [effectiveRole, currentUser]
     );
 
-    // Automatically redirect back to Dashboard if current appMode becomes unauthorized after org/role switch
+    // Direct Role Landing: on login or active company/role switch, land directly in the role's primary module
+    const lastRoleLandingKeyRef = useRef<string>('');
+    useEffect(() => {
+        if (!isAuthReady || !currentUser || currentUser.isGuest) return;
+        const landingKey = `${currentUser.id}|${activeOrgId || 'personal'}|${effectiveRole}`;
+        if (lastRoleLandingKeyRef.current === landingKey) return;
+        lastRoleLandingKeyRef.current = landingKey;
+
+        // Respect explicit deep-linked URL paths on initial page load
+        const currentUrlMode = typeof window !== 'undefined' ? parsePathToAppMode(window.location.pathname) : null;
+        if (currentUrlMode && currentUrlMode !== 'dashboard' && checkPermission(currentUrlMode)) {
+            return;
+        }
+
+        const targetLanding = getRoleDefaultLandingMode(effectiveRole, checkPermission);
+        if (targetLanding !== appMode && (appMode === 'dashboard' || !checkPermission(appMode))) {
+            setAppMode(targetLanding);
+        }
+    }, [isAuthReady, currentUser, activeOrgId, effectiveRole, checkPermission, appMode]);
+
+    // Automatically redirect to role default landing if current appMode becomes unauthorized after org/role switch
     useEffect(() => {
         if (!isAuthReady) return;
         const alwaysSafeModes: AppMode[] = ['dashboard', 'profile', 'onboarding', 'guide', 'personalization', 'ai', 'community'];
         if (alwaysSafeModes.includes(appMode)) return;
         if (!checkPermission(appMode)) {
-            setAppMode('dashboard');
+            setAppMode(getRoleDefaultLandingMode(effectiveRole, checkPermission));
         }
     }, [appMode, checkPermission, isAuthReady, activeOrgId, effectiveRole]);
 
@@ -7957,6 +8020,16 @@ const App: React.FC = () => {
                     canGoBack={canGoBack}
                     previousScreenLabel={previousScreenLabel}
                     onGoBack={handleGoBack}
+                    activeModuleTitle={getAppModeLabel(appMode, language === 'ka')}
+                    canSeeTechnicalSettings={rolePopupCaps.canSeeTechnicalSettings}
+                    onOpenTechnicalMode={(mode) => setAppMode(mode)}
+                    onOpenGodAi={() => window.dispatchEvent(new CustomEvent('agrimap_open_god_ai'))}
+                    onOpenGoogleHub={() => window.dispatchEvent(new CustomEvent('agrimap_open_google_hub'))}
+                    onOpenAiDiagnostics={() => window.dispatchEvent(new CustomEvent('agrimap_open_ai_diagnostics'))}
+                    onOpenFeedbackAgent={currentUser ? () => setIsFeedbackAgentOpen(true) : undefined}
+                    canSeeGodAi={Boolean(isRoot || isSystemAdmin)}
+                    isCornerDockPinned={isCornerDockPinned}
+                    onToggleCornerDock={rolePopupCaps.canSeeGlobalAssistant ? handleToggleCornerDock : undefined}
                 />
                 <div className="flex-1 flex flex-col min-h-0 overflow-auto">
                     <Toaster position="top-right" richColors />
@@ -7979,13 +8052,14 @@ const App: React.FC = () => {
                 <MobileNav 
                     appMode={appMode} 
                     onSetAppMode={setAppMode} 
-                    checkPermission={(mode) => checkModuleAccess(currentUser, mode, activeOrg, memberships) !== 'none'}
+                    checkPermission={checkPermission}
                     currentUser={currentUser}
                     activeOrg={activeOrg || null}
                     memberships={memberships}
                 />
 
-                {/* Single Collapsible Map-Aware Mobile Utility FAB (< lg) */}
+                {/* Corner Floating Utility FAB hidden by default for minimal mobile UI */}
+                {rolePopupCaps.canSeeFloatingAssistantLauncher && (
                 <MobileUtilityDock
                     isKa={language === 'ka'}
                     capabilities={rolePopupCaps}
@@ -7999,6 +8073,7 @@ const App: React.FC = () => {
                         setIsAiTopUpModalOpen(true);
                     }}
                 />
+                )}
 
                 {rolePopupCaps.canSeeGlobalAssistant && (
                 <div className="pointer-events-none z-[8500]">
@@ -8006,7 +8081,7 @@ const App: React.FC = () => {
                         <React.Suspense fallback={null}>
                             <GlobalAssistantPanel 
                                 messages={assistantMessages}
-                                onSendCommand={(cmd) => handleSendCommand(cmd, {
+                                onSendCommand={(cmd, opts) => handleSendCommand(cmd, {
                                     onAddTask: handleAddTask,
                                     onAddNote: handleAddNote,
                                     onAddReminder: handleAddReminder,
@@ -8024,8 +8099,22 @@ const App: React.FC = () => {
                                     employees: employees || [],
                                     machinery: machinery || [],
                                     nutritionPlans: nutritionPlans || [],
-                                    assistantMode: assistantMode
+                                    assistantMode: assistantMode,
+                                    engineMode: opts?.engineMode || 'cloud'
                                 })}
+                                onRequestLocalCrossAnalysis={(messageId) => handleRequestLocalCrossAnalysis(messageId, {
+                                    harvestEntries: harvestEntries || [],
+                                    workAssignments: workAssignments || [],
+                                    inventoryItems: inventoryItems || [],
+                                    notes: notes || [],
+                                    activeOrgId: activeOrgId,
+                                    activeOrgName: activeOrg?.name,
+                                    plantationFeatures: currentOrgFeatures || plantationFeatures || [],
+                                    employees: employees || [],
+                                    machinery: machinery || []
+                                })}
+                                onRateMessage={handleRateAssistantMessage}
+                                onSaveMessageToKnowledgeBase={(messageId) => handleSaveMessageToKnowledgeBase(messageId, activeOrgId || undefined)}
                                 isLoading={isAssistantLoading}
                                 activeModuleName={appMode ? appMode.charAt(0).toUpperCase() + appMode.slice(1) : 'Dashboard'}
                                 notes={notes || []}
@@ -8054,6 +8143,8 @@ const App: React.FC = () => {
                                 onAddTask={canManageActiveOrg ? handleAddTask : undefined}
                                 onAddNutritionPlan={canManageActiveOrg ? handleUpsertNutritionPlan : undefined}
                                 onOpenFeedbackAgent={currentUser ? () => setIsFeedbackAgentOpen(true) : undefined}
+                                hideFloatingLauncher={!isCornerDockPinned}
+                                onReturnDockToHeader={() => handleSetCornerDockPinned(false)}
                             />
                         </React.Suspense>
                     </div>
@@ -8511,7 +8602,7 @@ const App: React.FC = () => {
                 <button
                     type="button"
                     onClick={handleGoBack}
-                    className="fixed top-3 left-3 z-[100001] flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-white border border-white/15 shadow-xl backdrop-blur-md text-xs font-bold transition-all active:scale-95 cursor-pointer"
+                    className="lg:hidden fixed top-3 left-3 z-[100001] flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-white border border-white/15 shadow-xl backdrop-blur-md text-xs font-bold transition-all active:scale-95 cursor-pointer"
                     title={language === 'ka' ? `უკან: ${previousScreenLabel}` : `Back to ${previousScreenLabel}`}
                     aria-label={language === 'ka' ? 'უკან' : 'Back'}
                 >
@@ -8528,6 +8619,7 @@ const App: React.FC = () => {
 const AppRoot: React.FC = () => {
     return (
         <ThemeProvider>
+            <SmartCollisionGuard />
             <App />
         </ThemeProvider>
     );

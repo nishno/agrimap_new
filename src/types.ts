@@ -77,6 +77,7 @@ export interface Organization {
     email?: string;
     crops?: string[]; // Multiple crops selected for the plantation e.g. ['Apple', 'Lemons']
     plantationCrops?: string[]; // Array of selected crops for plantation
+    roleModuleOverrides?: Partial<Record<UserRole, Partial<Record<AppMode, boolean>>>>; // Founder-configured per-role module visibility
 }
 
 export interface Membership {
@@ -358,6 +359,7 @@ export interface User {
     lastActive?: string;
     lastSeen?: string; // High-frequency presence indicator
     visibleModules?: AppMode[];
+    messaging?: UserMessagingPreferences;
     discount?: number;
     isFree?: boolean;
     price?: number;
@@ -629,6 +631,14 @@ export interface AssistantMessage {
     fallbackCode?: number | string;
     upstreamNotice?: any;
     modelUsed?: string;
+    userPrompt?: string;
+    awaitingLocalConfirmation?: boolean;
+    pendingCommand?: string;
+    isLocalCrossCheck?: boolean;
+    parentMessageId?: string;
+    localAnalysisChecked?: boolean;
+    userSatisfaction?: 'helpful' | 'needs_fix';
+    savedToKnowledgeBase?: boolean;
 }
 
 export interface WeatherData {
@@ -2056,6 +2066,7 @@ export const MANAGEMENT_ROLES: UserRole[] = [
     'Accountant',
     'Agronomist',
     'Field Manager',
+    'Foreman',
     'company'
 ];
 
@@ -2128,6 +2139,11 @@ const permissionMatrix: Record<AppMode, Partial<Record<UserRole, AccessLevel>>> 
     admin: { ROOT_SUPER_ADMIN: 'full' }
 };
 
+export const getDefaultRoleModuleAccess = (role: UserRole, module: AppMode): AccessLevel => {
+    const normalizedRole: UserRole = role === 'company' ? 'Founder' : role;
+    return permissionMatrix[module]?.[normalizedRole] || 'none';
+};
+
 export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?: Organization, memberships?: Membership[]): AccessLevel => {
     // 1. Super Admin Override
     if (user?.roles?.includes('ROOT_SUPER_ADMIN')) return 'full';
@@ -2140,6 +2156,41 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
     const canManage = canUseManagementTools(user, activeOrg?.id, memberships);
     const isDraftPlanner = canUseDraftPlanner(user, memberships);
 
+    // Resolve active role within activeOrg early so Founder roleModuleOverrides apply cleanly to all company roles (including workers)
+    let resolvedOrgRole: UserRole | null = null;
+    if (activeOrg) {
+        const membership = memberships?.find(
+            m => m.organizationId === activeOrg.id && m.userId === user.id && (m.status === 'active' || !m.status)
+        );
+        if (membership?.role) {
+            resolvedOrgRole = membership.role === 'company' ? 'Founder' : membership.role;
+        }
+    }
+
+    const founderOverride: boolean | undefined =
+        activeOrg &&
+        resolvedOrgRole &&
+        module !== 'admin' &&
+        module !== 'dashboard' &&
+        module !== 'profile' &&
+        module !== 'personalization' &&
+        module !== 'onboarding'
+            ? activeOrg.roleModuleOverrides?.[resolvedOrgRole]?.[module]
+            : undefined;
+
+    if (founderOverride === false) {
+        return 'none';
+    }
+    if (founderOverride === true) {
+        // Respect unpaid org subscription read-only guard on paid modules
+        const isPaidModule = !['dashboard', 'my_work', 'ai', 'community', 'marketplace', 'profile', 'onboarding', 'settings', 'personalization', 'guide'].includes(module);
+        if (activeOrg && isPaidModule) {
+            const status: SubscriptionStatus = new Date(activeOrg.trialExpiry) > new Date() ? 'Trial' : activeOrg.isPaid ? 'Paid' : 'Unpaid';
+            if (status === 'Unpaid') return 'read';
+        }
+        return 'full';
+    }
+
     // 2.5 Personal & Worker Boundary Enforcement
     if (!canManage) {
         if (module === 'dashboard' || module === 'my_work' || module === 'community' || module === 'ai' || module === 'profile' || module === 'guide' || module === 'personalization' || module === 'onboarding') {
@@ -2149,7 +2200,7 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
         if (module === 'design' && isDraftPlanner) {
             return 'full';
         }
-        // Linked workers and ordinary unattached accounts cannot access company operations, Market, or Labs
+        // Linked workers and ordinary unattached accounts cannot access company operations, Market, or Labs unless Founder enabled an override above
         return 'none';
     }
 
@@ -2171,11 +2222,8 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
     let userRole: UserRole = (user?.roles && user.roles.length > 0) ? user.roles[0] : 'Guest';
     if (userRole === 'company') userRole = 'Founder';
     
-    if (activeOrg) {
-        const membership = memberships?.find(m => m.organizationId === activeOrg.id && m.userId === user.id && (m.status === 'active' || !m.status));
-        if (membership) {
-            userRole = membership.role;
-        }
+    if (resolvedOrgRole) {
+        userRole = resolvedOrgRole;
     } else if (memberships && memberships.length > 0) {
         let maxAccess: AccessLevel = 'none';
         for (const m of memberships) {
@@ -2208,7 +2256,7 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
             (user.roles || []).some(r => ['Admin', 'Founder', 'Co-Founder'].includes(r)) || 
             (memberships || []).some(m => m.userId === user.id && (m.status === 'active' || !m.status) && ['Admin', 'Founder', 'Co-Founder'].includes(m.role));
             
-        if (hasAdminOrFounderPrivilege && (module === 'tools' || module === 'founders' || module === 'invitations' || module === 'system')) {
+        if (hasAdminOrFounderPrivilege && (module === 'tools' || module === 'labs' || module === 'founders' || module === 'invitations' || module === 'system')) {
             return 'full';
         }
         if (isIndividualRole && (module === 'marketplace')) return baseAccess;
@@ -2298,4 +2346,112 @@ export interface AiAnalysisReport {
     correlationInsights?: string[];
     totalCostImpactEstimatedGEL?: number;
 }
+
+// ===============================================================
+// WhatsApp & Telegram Messaging Hub, Delegated RBAC & Root Ads
+// ===============================================================
+
+export type MessagingCategory = 'harvest' | 'weather' | 'tasks' | 'billing' | 'communicator' | 'ai_bot' | 'ad_campaign' | 'invite' | 'test';
+
+export interface UserMessagingPreferences {
+    telegramChatId?: string;
+    telegramUsername?: string;
+    telegramLinkedAt?: string;
+    whatsappPhone?: string;
+    whatsappOptIn?: boolean;
+    whatsappOptInAt?: string;
+    notifyHarvest?: boolean;
+    notifyWeather?: boolean;
+    notifyTasks?: boolean;
+    notifyBilling?: boolean;
+    notifyCommunicator?: boolean;
+    allowAiBot?: boolean;
+    allowPromoAds?: boolean;
+    updatedAt?: string;
+}
+
+export interface MessagingChannelConfig {
+    id: string; // organizationId (or 'global_platform')
+    organizationId: string;
+    organizationName?: string;
+    telegramEnabled: boolean;
+    telegramGroupChatId?: string;
+    telegramGroupTitle?: string;
+    telegramInviteLink?: string;
+    whatsappEnabled: boolean;
+    whatsappMode: 'quick' | 'cloud_api' | 'both';
+    whatsappBusinessPhone?: string;
+    whatsappGroupInviteLink?: string;
+    whatsappDefaultTemplate?: string;
+    // Delegated per-company channel managers chosen by the Company Founder/Admin
+    allowedManagerUserIds: string[];
+    triggers: {
+        harvest: boolean;
+        weather: boolean;
+        tasks: boolean;
+        billing: boolean;
+        communicatorSync: boolean;
+        aiBot: boolean;
+    };
+    updatedAt: string;
+    updatedBy?: string;
+}
+
+export interface MessagingGroup {
+    id: string;
+    name: string;
+    description?: string;
+    groupType: 'audience' | 'telegram_group' | 'whatsapp_group' | 'hybrid';
+    memberUserIds: string[];
+    filterRole?: string;
+    filterRegion?: string;
+    filterOrgId?: string;
+    telegramChatId?: string;
+    telegramInviteLink?: string;
+    whatsappGroupId?: string;
+    whatsappInviteLink?: string;
+    createdBy: string;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface MessagingCampaign {
+    id: string;
+    title: string;
+    body: string;
+    imageUrl?: string;
+    ctaLabel?: string;
+    ctaUrl?: string;
+    channel: 'telegram' | 'whatsapp_api' | 'whatsapp_quick' | 'both';
+    whatsappTemplateName?: string;
+    targetGroupIds: string[];
+    targetTelegramChatIds?: string[];
+    status: 'draft' | 'sending' | 'completed' | 'partial' | 'failed';
+    stats: {
+        totalTargets: number;
+        sentTelegram: number;
+        failedTelegram: number;
+        sentWhatsapp: number;
+        failedWhatsapp: number;
+    };
+    lastErrors?: string[];
+    createdBy: string;
+    createdAt: string;
+    sentAt?: string;
+}
+
+export interface MessagingDeliveryLog {
+    id: string;
+    organizationId: string;
+    actorUserId: string;
+    channel: 'telegram' | 'whatsapp' | 'both';
+    direction: 'outbound' | 'inbound';
+    category: MessagingCategory;
+    targetSummary: string;
+    previewText: string;
+    status: 'sent' | 'failed' | 'queued' | 'received';
+    errorMessage?: string;
+    createdAt: string;
+}
+
 

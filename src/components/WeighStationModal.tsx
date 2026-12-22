@@ -1032,8 +1032,10 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
 
     const isWeigher = useMemo(() => {
         if (!currentUser) return false;
-        const userRoleStr = (currentUser.role || '').toLowerCase();
-        const rolesList = (currentUser.roles || []).map(r => r.toLowerCase());
+        const userRoleStr = String(currentUser.role || '').toLowerCase();
+        const rolesList = (Array.isArray(currentUser.roles) ? currentUser.roles : [])
+            .filter(Boolean)
+            .map(r => String(r).toLowerCase());
         return userRoleStr === 'weigher' || rolesList.includes('weigher') || rolesList.includes('worker') || rolesList.includes('guest') || rolesList.includes('daily worker');
     }, [currentUser]);
 

@@ -34,7 +34,8 @@ import {
   Pencil,
   Package,
   Scale,
-  Filter
+  Filter,
+  Send
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -86,6 +87,7 @@ import {
   AdminModuleEditorModal,
   type AdminModuleCollectionKey
 } from './AdminModuleEditorModal';
+import { AdminMessagingCenter } from './AdminMessagingCenter';
 
 const ROOT_ADMIN_EMAILS = new Set([
   'giorgi.nishno@gmail.com',
@@ -109,7 +111,7 @@ const ALL_SYSTEM_ROLES: UserRole[] = [
   'ROOT_SUPER_ADMIN'
 ];
 
-type AdminTab = 'users' | 'companies' | 'join_requests' | 'billing' | 'modules' | 'digest';
+type AdminTab = 'users' | 'companies' | 'join_requests' | 'billing' | 'modules' | 'messaging' | 'digest';
 
 interface DigestSnapshot {
   id: string;
@@ -1519,6 +1521,7 @@ export const AdminControlEngine: React.FC = () => {
             { id: 'modules' as AdminTab, label: isKa ? 'კრეფა & მოდულების რედაქტორი' : 'Harvest & Modules Editor', icon: Layers },
             { id: 'join_requests' as AdminTab, label: isKa ? 'მოთხოვნები' : 'Join Requests', icon: UserPlus, badge: pendingJoinsCount, highlight: pendingJoinsCount > 0 },
             { id: 'billing' as AdminTab, label: isKa ? 'გადახდები & IBAN' : 'Billing & IBAN', icon: CreditCard, badge: pendingOrdersCount, highlight: pendingOrdersCount > 0 },
+            { id: 'messaging' as AdminTab, label: 'WhatsApp & Telegram', icon: Send },
             { id: 'digest' as AdminTab, label: isKa ? '03:00 რეპორტი & ლოგები' : '03:00 Digest & Logs', icon: Clock }
           ].map(tab => {
             const Icon = tab.icon;
@@ -2706,6 +2709,18 @@ export const AdminControlEngine: React.FC = () => {
               </div>
             )}
           </section>
+        )}
+
+        {/* =============================================================== */}
+        {/* TAB 5.5: WHATSAPP & TELEGRAM CHANNELS, GROUPS & AD CAMPAIGNS    */}
+        {/* =============================================================== */}
+        {activeTab === 'messaging' && (
+          <AdminMessagingCenter
+            users={users}
+            organizations={organizations}
+            adminUid={authUser?.uid || ''}
+            isKa={isKa}
+          />
         )}
 
         {/* =============================================================== */}

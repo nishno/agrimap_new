@@ -1329,6 +1329,7 @@ export const executeGeminiCall = async (params: {
     config?: any;
     model?: string;
     timeoutMs?: number;
+    strictCloudOnly?: boolean;
     taskCategory?: 'agronomy_deep' | 'daily_assistant' | 'document_ocr' | 'data_calculation' | 'chat_analysis' | 'feedback_agent';
 }): Promise<any> => {
     const targetModel = params.model || PRIMARY_GEMINI_MODEL;
@@ -1339,7 +1340,7 @@ export const executeGeminiCall = async (params: {
         params.config?.responseSchema ||
         params.config?.responseMimeType === 'application/json'
     );
-    const strictCloudOnly = isStrictCloudExtractionRequest(params.contents, params.config) || isStructuredJsonRequest;
+    const strictCloudOnly = Boolean(params.strictCloudOnly) || isStrictCloudExtractionRequest(params.contents, params.config) || isStructuredJsonRequest;
 
     // Read decoupled AI Engine config (Cloud API vs Local Office Ollama) independently from Network Mode (Cloud vs LAN)
     let preferOllama = false;
@@ -1624,7 +1625,7 @@ export const executeWebSearchGroundedCall = async (params: {
     for (const endpoint of candidateEndpoints) {
         try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 20000);
+            const timer = setTimeout(() => controller.abort(), 45000);
             const res = await fetch(endpoint, {
                 method: 'POST',
                 headers: {

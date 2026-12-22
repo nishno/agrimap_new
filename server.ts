@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { registerMessagingRoutes } from './server/messagingRoutes';
 import { generateSmartLocalTextAnswer, extractCleanUserQuery } from './src/services/smartLocalAiEngine.ts';
 import {
   dispatchMultiProviderAi,
@@ -162,17 +163,44 @@ export function isTransientGeminiOverload(err: any): boolean {
   );
 }
 
+const verifiedGeminiKeyModes = new Map<string, 'gemini_developer_api' | 'vertex_ai_express'>();
+
+export function recordVerifiedKeyMode(apiKey: string | undefined, mode: 'gemini_developer_api' | 'vertex_ai_express'): void {
+  const cleaned = cleanApiKey(apiKey);
+  if (cleaned) {
+    verifiedGeminiKeyModes.set(cleaned, mode);
+  }
+}
+
+export function getPreferredKeyMode(apiKey?: string): 'gemini_developer_api' | 'vertex_ai_express' {
+  const cleaned = cleanApiKey(apiKey);
+  if (cleaned && verifiedGeminiKeyModes.has(cleaned)) {
+    return verifiedGeminiKeyModes.get(cleaned)!;
+  }
+  return 'gemini_developer_api';
+}
+
 export function getModesToTryForKey(apiKey?: string): Array<'gemini_developer_api' | 'vertex_ai_express'> {
-  if (isVertexExpressApiKey(apiKey)) {
+  const cleaned = cleanApiKey(apiKey);
+  const verified = cleaned ? verifiedGeminiKeyModes.get(cleaned) : undefined;
+  if (verified === 'gemini_developer_api') {
+    return ['gemini_developer_api'];
+  }
+  if (verified === 'vertex_ai_express') {
     return ['vertex_ai_express', 'gemini_developer_api'];
+  }
+  // Modern Google AI Studio / Gemini Developer API keys can also use the "AQ." prefix.
+  // Always try Gemini Developer API first so valid AI Studio keys never trigger bogus Vertex 403 errors.
+  if (isVertexExpressApiKey(cleaned)) {
+    return ['gemini_developer_api', 'vertex_ai_express'];
   }
   return ['gemini_developer_api'];
 }
 
 export function sanitizeGeminiConfig(model: string, config?: any): any {
   const sanitized = config && typeof config === 'object' ? { ...config } : {};
-  // Gemini 4 models reject deprecated sampling parameters (temperature, topP, topK, candidateCount, thinkingBudget)
-  if (model.startsWith('gemini-4')) {
+  // Gemini 4 & Helium models reject deprecated sampling parameters (temperature, topP, topK, candidateCount, thinkingBudget)
+  if (model.startsWith('gemini-4') || model === 'gemini-helium') {
     delete sanitized.temperature;
     delete sanitized.topP;
     delete sanitized.topK;
@@ -180,12 +208,22 @@ export function sanitizeGeminiConfig(model: string, config?: any): any {
     if (sanitized.thinkingConfig && typeof sanitized.thinkingConfig === 'object') {
       const tc = { ...sanitized.thinkingConfig };
       delete tc.thinkingBudget;
-      if (typeof tc.thinkingLevel === 'string' && tc.thinkingLevel.toUpperCase() === 'MINIMAL') {
+      if (model.startsWith('gemini-4') && typeof tc.thinkingLevel === 'string' && tc.thinkingLevel.toUpperCase() === 'MINIMAL') {
         tc.thinkingLevel = 'LOW';
       }
       sanitized.thinkingConfig = Object.keys(tc).length > 0 ? tc : { thinkingLevel: 'LOW' };
     } else if (model === 'gemini-4-hydrogen') {
       sanitized.thinkingConfig = { thinkingLevel: 'LOW' };
+    }
+  } else if (model.startsWith('gemini-3.5')) {
+    if (sanitized.thinkingConfig && typeof sanitized.thinkingConfig === 'object') {
+      const tc = { ...sanitized.thinkingConfig };
+      delete tc.thinkingBudget;
+      if (Object.keys(tc).length > 0) {
+        sanitized.thinkingConfig = tc;
+      } else {
+        delete sanitized.thinkingConfig;
+      }
     }
   }
   return Object.keys(sanitized).length > 0 ? sanitized : undefined;
@@ -443,19 +481,27 @@ async function startServer() {
       credentials: false
     })
   );
-  app.use(express.json({ limit: '60mb' }));
+  app.use(
+    express.json({
+      limit: '60mb',
+      verify: (req: any, _res, buf) => {
+        req.rawBody = buf;
+      }
+    })
+  );
   app.use(express.urlencoded({ extended: true, limit: '60mb' }));
 
   // 1. Health & Server Status Endpoint
   app.get('/api/health', (req, res) => {
     const activeKey = resolveActiveServerKey();
-    const isVertex = isVertexExpressApiKey(activeKey);
+    const keyMode = activeKey ? getPreferredKeyMode(activeKey) : 'none';
+    const isVertex = keyMode === 'vertex_ai_express';
     res.json({
       status: 'healthy',
       time: new Date().toISOString(),
       service: 'AgriMap Pro Full-Stack Core',
       hasGeminiKey: Boolean(activeKey),
-      keyMode: activeKey ? (isVertex ? 'vertex_ai_express' : 'gemini_developer_api') : 'none',
+      keyMode,
       defaultModel: isVertex ? VERTEX_EXPRESS_DEFAULT_MODEL : PRIMARY_GEMINI_MODEL
     });
   });
@@ -465,7 +511,8 @@ async function startServer() {
     trackHubClient(req);
     const allKeys = listAllConfiguredGeminiKeys();
     const { key: activeKey, envVarName } = allKeys[0] || { key: '', envVarName: 'none' };
-    const isVertex = isVertexExpressApiKey(activeKey);
+    const keyMode = activeKey ? getPreferredKeyMode(activeKey) : 'none';
+    const isVertex = keyMode === 'vertex_ai_express';
     const effectiveDefaultModel = isVertex ? VERTEX_EXPRESS_DEFAULT_MODEL : PRIMARY_GEMINI_MODEL;
     const effectiveFallbackModel = isVertex ? VERTEX_EXPRESS_FALLBACK_MODEL : FALLBACK_GEMINI_MODEL;
     res.json({
@@ -478,12 +525,12 @@ async function startServer() {
           ? 'environment'
           : 'none',
       keySourceEnvVar: envVarName,
-      keyMode: activeKey ? (isVertex ? 'vertex_ai_express' : 'gemini_developer_api') : 'none',
+      keyMode,
       maskedKey: activeKey && activeKey.length >= 10 ? `${activeKey.slice(0, 6)}...${activeKey.slice(-4)}` : null,
       keyPreview: activeKey && activeKey.length >= 10 ? `${activeKey.slice(0, 6)}...${activeKey.slice(-4)}` : null,
       detectedGeminiEnvVars: allKeys.map((item) => ({
         envVarName: item.envVarName,
-        keyMode: isVertexExpressApiKey(item.key) ? 'vertex_ai_express' : 'gemini_developer_api',
+        keyMode: getPreferredKeyMode(item.key),
         maskedKey: item.key.length >= 10 ? `${item.key.slice(0, 6)}...${item.key.slice(-4)}` : 'short'
       })),
       defaultModel: effectiveDefaultModel,
@@ -600,6 +647,7 @@ async function startServer() {
           }
 
           if (succeededResult) {
+            recordVerifiedKeyMode(candidate.key, mode);
             const elapsed = Date.now() - startTime;
             aiHubStats.lastCloudStatusCode = 200;
             aiHubStats.lastCloudError = null;
@@ -1052,7 +1100,8 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       if (allCandidateKeys.length === 0) {
         throw new Error('SERVER_GEMINI_KEY_MISSING');
       }
-      let firstErr: any = null;
+      let primaryErr: any = null;
+      let fallbackErr: any = null;
       for (const candidate of allCandidateKeys) {
         for (const keyMode of getModesToTryForKey(candidate.key)) {
           const useVertex = keyMode === 'vertex_ai_express';
@@ -1073,11 +1122,12 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
                 ? await Promise.race([
                     apiPromise,
                     new Promise<never>((_, reject) =>
-                      setTimeout(() => reject(new Error('503 MODEL_SOFT_TIMEOUT_15000ms')), 15000)
+                      setTimeout(() => reject(new Error('503 MODEL_SOFT_TIMEOUT_45000ms')), 45000)
                     )
                   ])
                 : await apiPromise;
               if (response?.text?.trim()) {
+                recordVerifiedKeyMode(candidate.key, keyMode);
                 aiHubStats.cloudCallsSucceeded += 1;
                 aiHubStats.lastCloudStatusCode = 200;
                 aiHubStats.lastCloudError = null;
@@ -1085,12 +1135,13 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
                 return { text: response.text.trim(), modelUsed: candidateModel };
               }
             } catch (err: any) {
-              if (!firstErr) firstErr = err;
+              if (!useVertex && !primaryErr) primaryErr = err;
+              if (!fallbackErr) fallbackErr = err;
             }
           }
         }
       }
-      throw firstErr || new Error('Cloud Gemini unavailable for Feedback Agent');
+      throw primaryErr || fallbackErr || new Error('Cloud Gemini unavailable for Feedback Agent');
     };
 
     try {
@@ -1574,7 +1625,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
           const candidateModel = modelsToTry[i];
           const hasFallbackModel = i < modelsToTry.length - 1;
           try {
-            return await executeCall(candidateModel, hasFallbackModel ? 15000 : undefined);
+            return await executeCall(candidateModel, hasFallbackModel ? 45000 : undefined);
           } catch (err: any) {
             lastModelErr = err;
             const errStr = String(err?.message || err || '');
@@ -1583,7 +1634,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
             if (transient && i === 0) {
               await new Promise((r) => setTimeout(r, 750));
               try {
-                return await executeCall(candidateModel, hasFallbackModel ? 15000 : undefined);
+                return await executeCall(candidateModel, hasFallbackModel ? 45000 : undefined);
               } catch (retryErr: any) {
                 lastModelErr = retryErr;
               }
@@ -1605,32 +1656,42 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       if (allCandidateKeys.length === 0) {
         return await executeWithKeyAndMode(customKey, false);
       }
-      let firstErr: any = null;
+      let primaryDevApiErr: any = null;
+      let fallbackErr: any = null;
       for (const candidate of allCandidateKeys) {
-        for (const mode of getModesToTryForKey(candidate.key)) {
+        const modes = getModesToTryForKey(candidate.key);
+        for (const mode of modes) {
+          const useVertex = mode === 'vertex_ai_express';
           try {
-            return await executeWithKeyAndMode(candidate.key, mode === 'vertex_ai_express');
+            const result = await executeWithKeyAndMode(candidate.key, useVertex);
+            recordVerifiedKeyMode(candidate.key, mode);
+            return result;
           } catch (err: any) {
-            if (!firstErr) firstErr = err;
+            if (!useVertex && !primaryDevApiErr) primaryDevApiErr = err;
+            if (!fallbackErr) fallbackErr = err;
             const errStr = String(err?.message || err || '').toLowerCase();
-            const shouldTryNext =
-              isTransientGeminiOverload(err) ||
+            const isKeyOrAuthMismatch =
               errStr.includes('402') ||
               errStr.includes('prepayment') ||
               errStr.includes('403') ||
               errStr.includes('permission_denied') ||
               errStr.includes('401') ||
               errStr.includes('unauthenticated') ||
-              errStr.includes('400') ||
               errStr.includes('api_key_invalid') ||
               errStr.includes('api key not valid');
-            if (!shouldTryNext) {
+            const shouldTryNextModeOrKey = isKeyOrAuthMismatch || isTransientGeminiOverload(err);
+            if (!shouldTryNextModeOrKey) {
               throw err;
+            }
+            // If Gemini Developer API failed with a transient overload/timeout (not an auth/key mismatch),
+            // do not fall into vertex_ai_express for the same key (which would only return a bogus Vertex 403).
+            if (!useVertex && !isKeyOrAuthMismatch) {
+              break;
             }
           }
         }
       }
-      throw firstErr;
+      throw primaryDevApiErr || fallbackErr;
     };
 
     try {
@@ -1688,7 +1749,9 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       const isApiDisabled403 =
         lowerErr.includes('has not been used in project') ||
         lowerErr.includes('it is disabled') ||
-        lowerErr.includes('service_disabled');
+        lowerErr.includes('service_disabled') ||
+        lowerErr.includes('aiplatform.googleapis.com') ||
+        lowerErr.includes('are blocked');
       const isBilling403 =
         !isApiDisabled403 &&
         (rawErrMsg.includes('403') ||
@@ -1847,6 +1910,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
           for (let i = 0; i < modelsToTry.length; i++) {
             try {
               const result = await tryGrounded(candidate.key, modelsToTry[i], useVertex);
+              recordVerifiedKeyMode(candidate.key, mode);
               return res.json(result);
             } catch (err: any) {
               lastErr = err;
@@ -2120,6 +2184,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
                 res.write(`data: ${JSON.stringify({ text: chunk.text, modelUsed: candidateModel })}\n\n`);
               }
             }
+            recordVerifiedKeyMode(candidateKey.key, mode);
             aiHubStats.cloudCallsSucceeded++;
             aiHubStats.lastCloudStatusCode = 200;
             aiHubStats.lastCloudError = null;
@@ -2736,6 +2801,9 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     processedBillingWebhooks.add(orderId);
     return res.json({ received: true, orderId });
   });
+
+  // 6b. WhatsApp & Telegram Messaging Gateway, Webhooks, AI Agronomist Bot & Root Broadcast Engine
+  registerMessagingRoutes(app, () => getServerGenAI());
 
   // Serve standalone root firstpage.html for web preview/hosting
   app.get(['/firstpage', '/firstpage.html'], (req, res) => {

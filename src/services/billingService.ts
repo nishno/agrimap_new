@@ -27,6 +27,7 @@ import {
     saveUserAiQuota
 } from './geminiService';
 import { safeStorage } from './storageService';
+import { dispatchAutomatedAlert } from './messagingService';
 
 const getApiBaseUrl = (): string => {
     const envBase = String((import.meta as any).env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -476,6 +477,19 @@ export const approveBillingOrder = async (
             : o
     );
     saveLocalOrders(local);
+
+    // Non-blocking WhatsApp / Telegram billing confirmation notification
+    const primaryRecipientUser =
+        allUsers.find((u) => u.id === order.userId) ||
+        allUsers.find((u) => seatRecipients.includes(u.id)) ||
+        null;
+    dispatchAutomatedAlert({
+        organizationId: order.targetOrgId || null,
+        category: 'billing',
+        title: 'AgriMap Pro — შეკვეთა დადასტურდა',
+        body: `პაკეტი: ${order.itemName}\nთანხა: ${order.amountGel} ₾\nკოდი: ${order.referenceCode}\n${order.isUnlimited ? 'სტატუსი: Unlimited AI გააქტიურებულია' : `დარიცხული AI კრედიტები: +${order.tokensToCredit}`}`,
+        recipientUser: primaryRecipientUser
+    }).catch(() => {});
 
     return { success: true };
 };

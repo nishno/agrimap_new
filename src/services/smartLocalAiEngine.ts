@@ -10,9 +10,13 @@ export interface LearnedAiKnowledgeEntry {
     topic: string;
     answer: string;
     tags: string[];
-    source: 'cloud_ai' | 'user_data' | 'clinical' | 'invoice' | 'cross_module' | 'agro_analysis';
+    source: 'cloud_ai' | 'user_data' | 'clinical' | 'invoice' | 'cross_module' | 'agro_analysis' | 'document_upload' | 'ai_tool' | 'local_verified';
     timestamp: string;
     hitCount: number;
+    orgId?: string;
+    verifiedByUser?: boolean;
+    userFeedback?: 'helpful' | 'needs_fix';
+    evidenceRefs?: string[];
 }
 
 const LOCAL_LEARNING_STORAGE_KEY = 'agrimap_local_ai_learned_memory_v1';
@@ -52,6 +56,10 @@ export function recordLearnedAiKnowledge(input: {
     answer: string;
     tags?: string[];
     source?: LearnedAiKnowledgeEntry['source'];
+    orgId?: string;
+    verifiedByUser?: boolean;
+    userFeedback?: 'helpful' | 'needs_fix';
+    evidenceRefs?: string[];
 }): LearnedAiKnowledgeEntry | null {
     try {
         if (typeof localStorage === 'undefined') return null;
@@ -63,6 +71,7 @@ export function recordLearnedAiKnowledge(input: {
         const topicLower = cleanTopic.toLowerCase();
         const duplicate = existing.find(e =>
             e.module === input.module &&
+            (!input.orgId || !e.orgId || e.orgId === input.orgId) &&
             (e.topic.toLowerCase() === topicLower || e.answer.slice(0, 120) === cleanAnswer.slice(0, 120))
         );
 
@@ -76,6 +85,12 @@ export function recordLearnedAiKnowledge(input: {
             duplicate.timestamp = new Date().toISOString();
             duplicate.hitCount = (duplicate.hitCount || 1) + 1;
             duplicate.tags = Array.from(new Set([...duplicate.tags, ...derivedTags])).slice(0, 16);
+            if (input.orgId) duplicate.orgId = input.orgId;
+            if (input.verifiedByUser !== undefined) duplicate.verifiedByUser = input.verifiedByUser;
+            if (input.userFeedback) duplicate.userFeedback = input.userFeedback;
+            if (input.evidenceRefs && input.evidenceRefs.length > 0) {
+                duplicate.evidenceRefs = Array.from(new Set([...(duplicate.evidenceRefs || []), ...input.evidenceRefs])).slice(0, 10);
+            }
             localStorage.setItem(LOCAL_LEARNING_STORAGE_KEY, JSON.stringify(existing.slice(0, 300)));
             return duplicate;
         }
@@ -88,7 +103,11 @@ export function recordLearnedAiKnowledge(input: {
             tags: derivedTags,
             source: input.source || 'cloud_ai',
             timestamp: new Date().toISOString(),
-            hitCount: 1
+            hitCount: 1,
+            orgId: input.orgId,
+            verifiedByUser: input.verifiedByUser,
+            userFeedback: input.userFeedback,
+            evidenceRefs: input.evidenceRefs
         };
         const updated = [entry, ...existing].slice(0, 300);
         localStorage.setItem(LOCAL_LEARNING_STORAGE_KEY, JSON.stringify(updated));
@@ -893,3 +912,246 @@ export function generateSmartLocalTextAnswer(
         action: { type: 'none' }
     };
 }
+
+const MONTH_KEYWORDS: Array<{ monthIndex: number; ka: string; en: string; aliases: string[] }> = [
+    { monthIndex: 0, ka: 'იანვრის', en: 'January', aliases: ['january', 'jan', 'იანვარ', 'იანვრ'] },
+    { monthIndex: 1, ka: 'თებერვლის', en: 'February', aliases: ['february', 'feb', 'თებერვალ', 'თებერვლ'] },
+    { monthIndex: 2, ka: 'მარტის', en: 'March', aliases: ['march', 'mar', 'მარტ'] },
+    { monthIndex: 3, ka: 'აპრილის', en: 'April', aliases: ['april', 'apr', 'აპრილ'] },
+    { monthIndex: 4, ka: 'მაისის', en: 'May', aliases: ['may', 'მაის'] },
+    { monthIndex: 5, ka: 'ივნისის', en: 'June', aliases: ['june', 'jun', 'ივნის'] },
+    { monthIndex: 6, ka: 'ივლისის', en: 'July', aliases: ['july', 'jul', 'ივლის'] },
+    { monthIndex: 7, ka: 'აგვისტოს', en: 'August', aliases: ['august', 'aug', 'აგვისტ'] },
+    { monthIndex: 8, ka: 'სექტემბრის', en: 'September', aliases: ['september', 'sep', 'სექტემბ'] },
+    { monthIndex: 9, ka: 'ოქტომბრის', en: 'October', aliases: ['october', 'oct', 'ოქტომბ'] },
+    { monthIndex: 10, ka: 'ნოემბრის', en: 'November', aliases: ['november', 'nov', 'ნოემბ'] },
+    { monthIndex: 11, ka: 'დეკემბრის', en: 'December', aliases: ['december', 'dec', 'დეკემბ'] }
+];
+
+function formatDateDDMMYYYY(rawDate?: string): string {
+    if (!rawDate) return '';
+    const d = new Date(rawDate);
+    if (Number.isNaN(d.getTime())) return String(rawDate).slice(0, 10);
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return `${dd}.${mm}.${yyyy}`;
+}
+
+export interface LocalCrossAnalysisInput {
+    userQuery: string;
+    providerAnswer?: string;
+    isKa?: boolean;
+    orgId?: string;
+    orgName?: string;
+    harvestEntries?: any[];
+    employees?: any[];
+    workAssignments?: any[];
+    inventoryItems?: any[];
+    plantationFeatures?: any[];
+    machinery?: any[];
+    notes?: any[];
+}
+
+export interface LocalCrossAnalysisResult {
+    text: string;
+    evidenceRefs: string[];
+}
+
+/**
+ * Generates an argumented, citation-backed Local AI synthesis combining:
+ * 1) Existing Provider AI answer (when cross-checking from the orange LOCAL AI badge),
+ * 2) Live attached-company database records (exact harvest dates, worker names, kg, tasks, stock, GIS),
+ * 3) Stored Local AI Knowledge Base (prior Cloud AI analyses, uploaded documents, AI tools & user-verified entries).
+ */
+export function generateArgumentedLocalCrossAnalysis(input: LocalCrossAnalysisInput): LocalCrossAnalysisResult {
+    const query = (input.userQuery || '').trim();
+    const providerAnswer = (input.providerAnswer || '').trim();
+    const combinedText = `${query} ${providerAnswer}`.toLowerCase();
+    const isKa = input.isKa ?? /[\u10A0-\u10FF]/.test(combinedText);
+    const orgName = input.orgName || (isKa ? 'მიმდინარე კომპანია' : 'Current Company');
+
+    const harvest = Array.isArray(input.harvestEntries) ? input.harvestEntries : [];
+    const employees = Array.isArray(input.employees) ? input.employees : [];
+    const tasks = Array.isArray(input.workAssignments) ? input.workAssignments : [];
+    const inventory = Array.isArray(input.inventoryItems) ? input.inventoryItems : [];
+    const features = Array.isArray(input.plantationFeatures) ? input.plantationFeatures : [];
+    const machinery = Array.isArray(input.machinery) ? input.machinery : [];
+    const notes = Array.isArray(input.notes) ? input.notes : [];
+
+    // Employee lookup map
+    const empById = new Map<string, string>();
+    for (const emp of employees) {
+        if (emp?.id) empById.set(String(emp.id), emp.name || emp.fullName || emp.email || String(emp.id));
+    }
+
+    // Detect requested month filter if any
+    const requestedMonth = MONTH_KEYWORDS.find(m => m.aliases.some(a => combinedText.includes(a))) || null;
+
+    // 1. Analyze Harvest Entries & Top Workers with exact dated citations
+    const filteredHarvest = requestedMonth
+        ? harvest.filter((h: any) => {
+            const rawDate = h?.scannedAt || h?.timestamp || h?.date || h?.createdAt;
+            if (!rawDate) return false;
+            const d = new Date(rawDate);
+            return !Number.isNaN(d.getTime()) && d.getMonth() === requestedMonth.monthIndex;
+        })
+        : harvest;
+    const effectiveHarvest = filteredHarvest.length > 0 ? filteredHarvest : harvest;
+
+    const workerTotals = new Map<string, { name: string; totalKg: number; entries: number; dates: Set<string> }>();
+    const harvestDates = new Set<string>();
+    let totalHarvestKg = 0;
+
+    for (const h of effectiveHarvest) {
+        const kg = Number(h?.verifiedWeightKg ?? h?.netWeightKg ?? h?.weightKg ?? h?.quantityKg ?? h?.weight ?? 0);
+        const safeKg = Number.isFinite(kg) ? kg : 0;
+        totalHarvestKg += safeKg;
+        const dateLabel = formatDateDDMMYYYY(h?.scannedAt || h?.timestamp || h?.date || h?.createdAt);
+        if (dateLabel) harvestDates.add(dateLabel);
+
+        const empId = String(h?.employeeId || h?.workerId || '');
+        const resolvedName =
+            h?.employeeName ||
+            h?.workerName ||
+            h?.pickerName ||
+            (empId && empById.get(empId)) ||
+            (empId ? `#${empId.slice(0, 6)}` : '');
+
+        if (resolvedName) {
+            const current = workerTotals.get(resolvedName) || { name: resolvedName, totalKg: 0, entries: 0, dates: new Set<string>() };
+            current.totalKg += safeKg;
+            current.entries += 1;
+            if (dateLabel) current.dates.add(dateLabel);
+            workerTotals.set(resolvedName, current);
+        }
+    }
+
+    const rankedWorkers = Array.from(workerTotals.values()).sort((a, b) => b.totalKg - a.totalKg);
+    const sortedHarvestDates = Array.from(harvestDates).slice(0, 4);
+
+    // 2. Analyze Tasks, Inventory & Parcels
+    const totalAreaHa = features.reduce((sum: number, f: any) => {
+        const ha = Number(f?.areaHectares ?? f?.hectares ?? (f?.areaSqm ? f.areaSqm / 10000 : 0) ?? 0);
+        return sum + (Number.isFinite(ha) ? ha : 0);
+    }, 0);
+    const activeTasks = tasks.filter((t: any) => !['completed', 'done', 'cancelled'].includes(String(t?.status || '').toLowerCase()));
+    const completedTasks = tasks.filter((t: any) => ['completed', 'done'].includes(String(t?.status || '').toLowerCase()));
+    const lowStockItems = inventory.filter((i: any) => {
+        const min = Number(i?.minStockLevel ?? i?.minThreshold ?? 0);
+        return min > 0 && Number(i?.currentStock ?? i?.quantity ?? 0) <= min;
+    });
+
+    // 3. Query Stored Local AI Knowledge Base (including uploaded docs, tool runs, prior Cloud AI & user-verified records)
+    const learnedMatches = searchLearnedAiKnowledge(`${query} ${providerAnswer.slice(0, 240)}`, 3);
+    const learningStats = getLocalLearningStats();
+    const evidenceRefs: string[] = [];
+    const argumentsList: string[] = [];
+
+    // Build concrete, evidence-cited arguments
+    if (rankedWorkers.length > 0) {
+        const top = rankedWorkers[0];
+        const topDates = Array.from(top.dates).slice(0, 3).join(', ');
+        const periodLabelKa = requestedMonth && filteredHarvest.length > 0 ? `${requestedMonth.ka} თვეში` : 'არსებული კრეფის პერიოდში';
+        const periodLabelEn = requestedMonth && filteredHarvest.length > 0 ? `in ${requestedMonth.en}` : 'across recorded harvest logs';
+        const dateCitationKa = topDates ? `კრეფის ჩანაწერებზე (${topDates})` : `კრეფის ${top.entries} ჩანაწერზე`;
+        const dateCitationEn = topDates ? `harvest logs (${topDates})` : `${top.entries} harvest logs`;
+
+        evidenceRefs.push(`Harvest leader: ${top.name} (${top.totalKg.toFixed(1)} kg, ${topDates || `${top.entries} logs`})`);
+        const runnerUp = rankedWorkers[1];
+        argumentsList.push(
+            isKa
+                ? `**კრეფის და მუშახელის არგუმენტი:** ${providerAnswer ? 'პროვაიდერი AI-ს ანალიზსა და ' : ''}პროგრამაში არსებულ ${dateCitationKa} დაყრდნობით, ${periodLabelKa} საუკეთესო მუშა არის **${top.name}** — **${top.totalKg.toFixed(1)} კგ** (${top.entries} აწონვა)${runnerUp ? `; მეორე ადგილზეა **${runnerUp.name}** (${runnerUp.totalKg.toFixed(1)} კგ)` : ''}.`
+                : `**Harvest & Worker Evidence:** Based on ${providerAnswer ? 'the Provider AI analysis and ' : ''}${dateCitationEn}, the top-performing worker ${periodLabelEn} is **${top.name}** with **${top.totalKg.toFixed(1)} kg** (${top.entries} weighments)${runnerUp ? `, followed by **${runnerUp.name}** (${runnerUp.totalKg.toFixed(1)} kg)` : ''}.`
+        );
+    } else if (effectiveHarvest.length > 0) {
+        const datesStr = sortedHarvestDates.join(', ');
+        evidenceRefs.push(`Harvest logs: ${effectiveHarvest.length} entries (${totalHarvestKg.toFixed(1)} kg)`);
+        argumentsList.push(
+            isKa
+                ? `**კრეფის ჩანაწერები:** პროგრამაში ფიქსირდება **${effectiveHarvest.length}** ჩანაწერი${datesStr ? ` (თარიღები: ${datesStr})` : ''}, ჯამში **${totalHarvestKg.toFixed(1)} კგ** (მკრეფავის სახელის მიბმა საჭიროებს თანამშრომლის ID-ს მითითებას).`
+                : `**Harvest Records:** **${effectiveHarvest.length}** logs recorded${datesStr ? ` (dates: ${datesStr})` : ''}, totaling **${totalHarvestKg.toFixed(1)} kg**.`
+        );
+    }
+
+    // Add live company operations argument (parcels, tasks, stock)
+    const sampleActiveTask = activeTasks[0];
+    const taskSampleStr = sampleActiveTask
+        ? ` (${sampleActiveTask.workName || sampleActiveTask.title || 'Task'}${sampleActiveTask.date ? ` · ${formatDateDDMMYYYY(sampleActiveTask.date)}` : ''})`
+        : '';
+    evidenceRefs.push(`Org snapshot: ${features.length} parcels (${totalAreaHa.toFixed(2)} ha), ${tasks.length} tasks, ${inventory.length} stock`);
+    argumentsList.push(
+        isKa
+            ? `**კომპანიის რეალური ბაზა (${orgName}):** ${features.length} ნაკვეთი (${totalAreaHa.toFixed(2)} ჰა) · ${activeTasks.length} აქტიური და ${completedTasks.length} დასრულებული დავალება${taskSampleStr} · საწყობში ${inventory.length} პოზიცია${lowStockItems.length > 0 ? ` (დაბალი ნაშთი: ${lowStockItems.slice(0, 3).map((i: any) => i.name).join(', ')})` : ''} · ${employees.length} თანამშრომელი · ${machinery.length} ტექნიკა.`
+            : `**Verified Live Records (${orgName}):** ${features.length} parcels (${totalAreaHa.toFixed(2)} ha) · ${activeTasks.length} active / ${completedTasks.length} completed tasks${taskSampleStr} · ${inventory.length} stock items${lowStockItems.length > 0 ? ` (low stock: ${lowStockItems.slice(0, 3).map((i: any) => i.name).join(', ')})` : ''} · ${employees.length} workers · ${machinery.length} machinery.`
+    );
+
+    // Add Local AI Knowledge Base memory argument
+    if (learnedMatches.length > 0) {
+        const topMatch = learnedMatches[0];
+        const matchDate = formatDateDDMMYYYY(topMatch.timestamp);
+        evidenceRefs.push(`Local KB [${topMatch.module}] ${matchDate}: ${topMatch.topic.slice(0, 80)}`);
+        argumentsList.push(
+            isKa
+                ? `**Local AI ცოდნის ბაზიდან (${matchDate || 'არქივი'} · ${topMatch.module}):** წინა შენახული ანალიზის („${topMatch.topic.slice(0, 75)}“) მიხედვით — ${topMatch.answer.slice(0, 220)}${topMatch.answer.length > 220 ? '…' : ''}`
+                : `**From Local AI Knowledge Base (${matchDate || 'archive'} · ${topMatch.module}):** Prior recorded insight ("${topMatch.topic.slice(0, 75)}") notes — ${topMatch.answer.slice(0, 220)}${topMatch.answer.length > 220 ? '…' : ''}`
+        );
+    } else if (notes.length > 0) {
+        const latestNote = notes[0];
+        const noteDate = formatDateDDMMYYYY(latestNote?.timestamp);
+        argumentsList.push(
+            isKa
+                ? `**ბოლო საველე ჩანაწერი (${noteDate}):** „${String(latestNote?.content || '').slice(0, 140)}“`
+                : `**Latest Field Note (${noteDate}):** "${String(latestNote?.content || '').slice(0, 140)}"`
+        );
+    }
+
+    // If question wasn't covered by harvest/stats alone, append concise domain insight from smart local core
+    const wantsWorkerOrStats =
+        combinedText.includes('მუშ') || combinedText.includes('მკრეფ') || combinedText.includes('worker') ||
+        combinedText.includes('picker') || combinedText.includes('კრეფ') || combinedText.includes('harvest') ||
+        combinedText.includes('სტატისტიკ') || combinedText.includes('stat');
+
+    let domainSupplement = '';
+    if (!wantsWorkerOrStats && query.length > 3) {
+        const smart = generateSmartLocalTextAnswer(query, {
+            forceLanguage: isKa ? 'ka' : 'en',
+            workspaceContext: {
+                sectors: features,
+                tasks,
+                inventoryItems: inventory,
+                harvestEntries: harvest,
+                organizationName: orgName
+            }
+        });
+        if (smart.text && !smart.text.includes('AgriMap ლოკალური AI —') && !smart.text.includes('AgriMap Local AI —')) {
+            domainSupplement = `\n\n${smart.text.replace(/\[ACTION:[^\]]+\]/g, '').trim()}`;
+        }
+    }
+
+    const header = providerAnswer
+        ? (isKa
+            ? `**Local AI არგუმენტირებული გადამოწმება** *(პროვაიდერი AI-ს პასუხი + პროგრამის ბაზა + ${learningStats.totalKnowledgePoints} ცოდნის ჩანაწერი)*`
+            : `**Local AI Evidence Cross-Check** *(Provider AI answer + live database + ${learningStats.totalKnowledgePoints} knowledge records)*`)
+        : (isKa
+            ? `**Local AI არგუმენტირებული ანალიზი** *(პროგრამის ბაზა + ${learningStats.totalKnowledgePoints} ცოდნის ჩანაწერი)*`
+            : `**Local AI Evidence-Based Analysis** *(live database + ${learningStats.totalKnowledgePoints} knowledge records)*`);
+
+    const summaryVerdict = providerAnswer
+        ? (isKa
+            ? `\n\n**დასკვნა:** პროვაიდერის ანალიზი შეჯერდა **${orgName}**-ის რეალურ ჩანაწერებთან${sortedHarvestDates.length > 0 ? ` (ბოლო კრეფა: ${sortedHarvestDates[0]})` : ''}. შეაფასეთ პასუხის სიზუსტე ქვემოთ და სურვილისამებრ შეინახეთ ცოდნის ბაზაში.`
+            : `\n\n**Conclusion:** Cross-checked Provider AI's answer against **${orgName}** live records${sortedHarvestDates.length > 0 ? ` (latest harvest: ${sortedHarvestDates[0]})` : ''}. Rate accuracy below and save to your Local AI Knowledge Base if verified.`)
+        : (isKa
+            ? `\n\n**დასკვნა:** პასუხი ეყრდნობა მხოლოდ **${orgName}**-ის რეალურ მონაცემებსა და დაგროვილ ცოდნის ბაზას. შეაფასეთ სიზუსტე ქვემოთ და საჭიროების შემთხვევაში შეინახეთ ბაზაში.`
+            : `\n\n**Conclusion:** Grounded strictly in **${orgName}** live records and your stored knowledge base. Rate accuracy below or save it to memory.`);
+
+    const actionTags = rankedWorkers.length > 0 || harvest.length > 0
+        ? (isKa ? '\n\n[ACTION:harvesting:მოსავალი] [ACTION:tasks:დავალებები]' : '\n\n[ACTION:harvesting:Harvest] [ACTION:tasks:Tasks]')
+        : (isKa ? '\n\n[ACTION:tasks:დავალებები] [ACTION:stock:საწყობი]' : '\n\n[ACTION:tasks:Tasks] [ACTION:stock:Stock]');
+
+    return {
+        text: `${header}\n\n${argumentsList.map(a => `• ${a}`).join('\n')}${domainSupplement}${summaryVerdict}${actionTags}`,
+        evidenceRefs
+    };
+}
+

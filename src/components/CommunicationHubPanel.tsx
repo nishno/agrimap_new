@@ -30,7 +30,7 @@ import {
     MapIcon,
     BuildingStorefrontIcon
 } from './Icons';
-import { Megaphone, MessageSquare, Check, X, Compass, Crosshair, UserPlus } from 'lucide-react';
+import { Megaphone, MessageSquare, Check, X, Compass, Crosshair, UserPlus, Send } from 'lucide-react';
 import MapComponent, { type MapComponentProps } from './MapComponent';
 import ResizableDivider from './common/ResizableDivider';
 import { safeStorage } from '../services/storageService';
@@ -54,6 +54,8 @@ import AnnouncementsPanel from './communicator/AnnouncementsPanel';
 import MapCheckpointsLayer from './communicator/MapCheckpointsLayer';
 import CheckpointDetailsModal from './communicator/CheckpointDetailsModal';
 import CommunicatorAiAssistant from './communicator/CommunicatorAiAssistant';
+import { MessagingChannelsPanel } from './communicator/MessagingChannelsPanel';
+import { dispatchAutomatedAlert, buildQuickWhatsAppUrl } from '../services/messagingService';
 import {
     SmartDirectoryBar,
     MessageActionBadges,
@@ -277,12 +279,19 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
     } = props;
 
     // Google Chat & Google Meet removed from Communicator (kept in toolbars); Announcements is the primary tab.
-    const [mainTab, setMainTab] = useState<'AI_FINDER' | 'ANNOUNCEMENTS' | 'COMMUNICATOR' | 'PARTNERS' | 'JOIN_REQUESTS'>('ANNOUNCEMENTS');
+    const [mainTab, setMainTab] = useState<'AI_FINDER' | 'ANNOUNCEMENTS' | 'COMMUNICATOR' | 'PARTNERS' | 'CHANNELS' | 'JOIN_REQUESTS'>('ANNOUNCEMENTS');
+    const [syncPostToChannels, setSyncPostToChannels] = useState<boolean>(true);
     const [pendingAiQuery, setPendingAiQuery] = useState<string>('');
     const [processingJoinId, setProcessingJoinId] = useState<string | null>(null);
 
     useEffect(() => {
         try {
+            const pendingTab = sessionStorage.getItem('agrimap_pending_comm_tab');
+            if (pendingTab === 'CHANNELS') {
+                sessionStorage.removeItem('agrimap_pending_comm_tab');
+                setMainTab('CHANNELS');
+                setViewMode('panel');
+            }
             const stored = sessionStorage.getItem('agrimap_pending_comm_ai_query');
             if (stored && stored.trim()) {
                 sessionStorage.removeItem('agrimap_pending_comm_ai_query');
@@ -300,8 +309,16 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                 setViewMode('panel');
             }
         };
+        const onOpenWhatsAppChannels = () => {
+            setMainTab('CHANNELS');
+            setViewMode('panel');
+        };
         window.addEventListener('agrimap_communicator_ai_query', onExternalAiQuery);
-        return () => window.removeEventListener('agrimap_communicator_ai_query', onExternalAiQuery);
+        window.addEventListener('agrimap_open_whatsapp_channels', onOpenWhatsAppChannels);
+        return () => {
+            window.removeEventListener('agrimap_communicator_ai_query', onExternalAiQuery);
+            window.removeEventListener('agrimap_open_whatsapp_channels', onOpenWhatsAppChannels);
+        };
     }, []);
 
     const pendingJoinRequests = useMemo(
@@ -770,6 +787,18 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                             <SearchIcon size={15} className="shrink-0" />
                             <span>{isKa ? 'პარტნიორების ძიება' : 'Partners Find'}</span>
                         </button>
+                        <button
+                            type="button"
+                            onClick={() => setMainTab('CHANNELS')}
+                            className={`flex-1 py-3 px-3.5 flex items-center justify-center gap-2 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 h-full cursor-pointer ${
+                                mainTab === 'CHANNELS'
+                                    ? 'border-emerald-600 text-emerald-700 bg-white'
+                                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                            }`}
+                        >
+                            <Send size={15} className="shrink-0" />
+                            <span>WhatsApp / TG</span>
+                        </button>
                         {canManageJoinRequests && (
                             <button
                                 type="button"
@@ -1174,6 +1203,18 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                                     >
                                                         {isKa ? 'პასუხი' : 'Reply'}
                                                     </button>
+                                                    <a
+                                                        href={buildQuickWhatsAppUrl(
+                                                            '',
+                                                            `${post.title ? `${post.title}\n` : ''}${post.content || ''}`
+                                                        )}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 hover:underline flex items-center gap-1"
+                                                    >
+                                                        <Send size={11} />
+                                                        <span>WhatsApp</span>
+                                                    </a>
                                                     {post.isImportant && (
                                                         <span className="text-[11px] font-semibold text-amber-700">
                                                             {isKa ? '⭐ აპინულია' : '⭐ Pinned'}
@@ -1235,6 +1276,15 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                                         {tok}
                                                     </button>
                                                 ))}
+                                                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 whitespace-nowrap shrink-0 cursor-pointer ml-1 pl-2 border-l border-slate-200">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={syncPostToChannels}
+                                                        onChange={e => setSyncPostToChannels(e.target.checked)}
+                                                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                                    />
+                                                    <span>{isKa ? 'TG / WA სინქი' : 'TG / WA Sync'}</span>
+                                                </label>
                                             </div>
                                             <button
                                                 type="button"
@@ -1274,6 +1324,17 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                                         });
                                                     }
 
+                                                    // 2-Way Communicator -> Telegram / WhatsApp Cloud outbound sync
+                                                    if (syncPostToChannels) {
+                                                        dispatchAutomatedAlert({
+                                                            organizationId: orgScope !== 'personal' ? orgScope : null,
+                                                            category: 'communicator',
+                                                            title: postTitle || `${isKa ? 'AgriMap კომუნიკატორი' : 'AgriMap Communicator'} (${currentUser?.name || 'Team'})`,
+                                                            body: postContent,
+                                                            recipientUser: currentUser
+                                                        }).catch(() => {});
+                                                    }
+
                                                     setPostTitle('');
                                                     setPostContent('');
                                                     setReplyToPostId(null);
@@ -1300,6 +1361,35 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                     isKa={isKa}
                                 />
                             </>
+                        )}
+
+                        {/* Tab 2.5: WhatsApp & Telegram Channels */}
+                        {mainTab === 'CHANNELS' && (
+                            <div className="p-4 overflow-y-auto h-full bg-slate-50/70">
+                                <MessagingChannelsPanel
+                                    currentUser={currentUser}
+                                    activeOrganization={activeOrganization}
+                                    memberships={memberships}
+                                    allUsers={allUsers}
+                                    onImportInboundToCommunicator={(msg) => {
+                                        const orgScope =
+                                            activeOrgId && activeOrgId !== 'ALL'
+                                                ? activeOrgId
+                                                : currentUser?.currentOrgId || 'personal';
+                                        onAddPost({
+                                            title: `[${msg.channel.toUpperCase()}] ${msg.senderName}`,
+                                            content: msg.aiReply
+                                                ? `${msg.text}\n\nAI აგრონომის პასუხი:\n${msg.aiReply}`
+                                                : msg.text,
+                                            hubType: 'internal',
+                                            isDirectMessage: false,
+                                            organizationId: orgScope
+                                        });
+                                        setMainTab('COMMUNICATOR');
+                                        toast.success(isKa ? 'შეტყობინება დაემატა კომუნიკატორში' : 'Imported into Communicator');
+                                    }}
+                                />
+                            </div>
                         )}
 
                         {/* Tab 3: Partners Find */}

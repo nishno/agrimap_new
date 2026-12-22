@@ -46,7 +46,8 @@
         "location": { "type": "array", "items": { "type": "number" } },
         "isDiscoverable": { "type": "boolean" },
         "creatorId": { "type": "string" },
-        "identificationNumber": { "type": "string" }
+        "identificationNumber": { "type": "string" },
+        "roleModuleOverrides": { "type": "object", "description": "Founder-configured per-role module visibility toggles" }
       },
       "required": ["id", "uniqueId", "name", "type", "creatorId"]
     },
@@ -520,6 +521,67 @@
         "imagePurgedAfterAnalysis",
         "storedImageBytes"
       ]
+    },
+    "MessagingChannelConfig": {
+      "title": "MessagingChannelConfig",
+      "description": "Company-scoped WhatsApp & Telegram channel configuration and delegated manager RBAC",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "organizationId": { "type": "string", "maxLength": 128 },
+        "telegramEnabled": { "type": "boolean" },
+        "telegramGroupChatId": { "type": "string", "maxLength": 128 },
+        "whatsappEnabled": { "type": "boolean" },
+        "whatsappMode": { "type": "string", "enum": ["quick", "cloud_api", "both"] },
+        "allowedManagerUserIds": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "organizationId", "telegramEnabled", "whatsappEnabled", "allowedManagerUserIds", "updatedAt"]
+    },
+    "MessagingGroup": {
+      "title": "MessagingGroup",
+      "description": "Root Admin managed audience, Telegram, and WhatsApp groups",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 180 },
+        "groupType": { "type": "string", "enum": ["audience", "telegram_group", "whatsapp_group", "hybrid"] },
+        "memberUserIds": { "type": "array", "items": { "type": "string" } },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "groupType", "memberUserIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MessagingCampaign": {
+      "title": "MessagingCampaign",
+      "description": "Root Admin ad and promotional broadcast campaigns for Telegram and WhatsApp",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "channel": { "type": "string", "enum": ["telegram", "whatsapp_api", "whatsapp_quick", "both"] },
+        "status": { "type": "string", "enum": ["draft", "sending", "completed", "partial", "failed"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "body", "channel", "status", "createdBy", "createdAt"]
+    },
+    "MessagingDeliveryLog": {
+      "title": "MessagingDeliveryLog",
+      "description": "Outbound and inbound WhatsApp/Telegram audit log entries",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "organizationId": { "type": "string", "maxLength": 128 },
+        "actorUserId": { "type": "string", "maxLength": 128 },
+        "channel": { "type": "string", "enum": ["telegram", "whatsapp", "both"] },
+        "direction": { "type": "string", "enum": ["outbound", "inbound"] },
+        "status": { "type": "string", "enum": ["sent", "failed", "queued", "received"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "organizationId", "actorUserId", "channel", "direction", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -626,6 +688,22 @@
     "/plantTissueReports/{reportId}": {
       "schema": "PlantTissueReport",
       "description": "AI Plant Tissue Analysis diagnostic & yield prediction reports with zero stored image bytes"
+    },
+    "/messagingChannels/{channelId}": {
+      "schema": "MessagingChannelConfig",
+      "description": "Company-scoped WhatsApp & Telegram settings with founder-delegated manager permissions"
+    },
+    "/messagingGroups/{groupId}": {
+      "schema": "MessagingGroup",
+      "description": "Root Admin managed audience segments, Telegram groups/channels, and WhatsApp groups"
+    },
+    "/messagingCampaigns/{campaignId}": {
+      "schema": "MessagingCampaign",
+      "description": "Root Admin targeted promotional and advertisement campaigns"
+    },
+    "/messagingLogs/{logId}": {
+      "schema": "MessagingDeliveryLog",
+      "description": "Audit trail of WhatsApp and Telegram deliveries and inbound messages"
     }
   }
 }

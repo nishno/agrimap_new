@@ -34,6 +34,7 @@ import '../../lib/leafletSafety';
 import { extractSafePoints } from '../../lib/leafletSafety';
 import ResizableDivider from '../common/ResizableDivider';
 import { safeStorage } from '../../services/storageService';
+import { dispatchAutomatedAlert } from '../../services/messagingService';
 
 const parseSafeGeometry = (geom: any): [number, number][] => {
     return extractSafePoints(geom);
@@ -1240,8 +1241,10 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
 
     const isWeigher = useMemo(() => {
         if (!currentUser) return false;
-        const userRoleStr = (currentUser.role || '').toLowerCase();
-        const rolesList = (currentUser.roles || []).map(r => r.toLowerCase());
+        const userRoleStr = String(currentUser.role || '').toLowerCase();
+        const rolesList = (Array.isArray(currentUser.roles) ? currentUser.roles : [])
+            .filter(Boolean)
+            .map(r => String(r).toLowerCase());
         return userRoleStr === 'weigher' || rolesList.includes('weigher') || rolesList.includes('worker') || rolesList.includes('guest') || rolesList.includes('daily worker');
     }, [currentUser]);
 
@@ -1471,7 +1474,7 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
         // 2. IMPORTANT: If sectors are empty or no varieties, get from specific crop types in the sectors
         sectors.forEach(s => {
             if (s.cropType) {
-                const globalCrop = props.crops?.find(c => c.name.toLowerCase() === s.cropType?.toLowerCase());
+                const globalCrop = props.crops?.find(c => String(c?.name || '').toLowerCase() === String(s.cropType || '').toLowerCase());
                 if (globalCrop && globalCrop.varieties) {
                     globalCrop.varieties.forEach(v => varietySet.add(v));
                 }
@@ -1566,15 +1569,15 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
             let updatedItems = [...inventoryItems];
             let chargedMsgs: string[] = [];
 
-            const boxItem = updatedItems.find(i => i.category === 'Packaging' && i.name.toLowerCase().includes('box')) ||
-                            updatedItems.find(i => i.name.toLowerCase().includes('box'));
+            const boxItem = updatedItems.find(i => i.category === 'Packaging' && String(i?.name || '').toLowerCase().includes('box')) ||
+                            updatedItems.find(i => String(i?.name || '').toLowerCase().includes('box'));
             if (boxItem && boxes > 0) {
                 updatedItems = updatedItems.map(i => i.id === boxItem.id ? { ...i, currentStock: Math.max(0, i.currentStock - boxes) } : i);
                 chargedMsgs.push(`${boxes} boxes charged from stock (${boxItem.name})`);
             }
 
-            const punetItem = updatedItems.find(i => i.category === 'Packaging' && i.name.toLowerCase().includes('punet')) ||
-                             updatedItems.find(i => i.name.toLowerCase().includes('punet'));
+            const punetItem = updatedItems.find(i => i.category === 'Packaging' && String(i?.name || '').toLowerCase().includes('punet')) ||
+                             updatedItems.find(i => String(i?.name || '').toLowerCase().includes('punet'));
             if (punetItem && punets > 0) {
                 updatedItems = updatedItems.map(i => i.id === punetItem.id ? { ...i, currentStock: Math.max(0, i.currentStock - punets) } : i);
                 chargedMsgs.push(`${punets} punets charged from stock (${punetItem.name})`);
@@ -2568,6 +2571,13 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
 
         setIsCloseModalOpen(false);
         toast.success(`Vault Handshake Successful: Session ${identifier} Archived.`);
+        dispatchAutomatedAlert({
+            organizationId: event.organizationId || null,
+            category: 'harvest',
+            title: `კრეფა დასრულდა: ${event.name}`,
+            body: `სესია ${identifier} წარმატებით დაარქივდა.\nჯამური წმინდა წონა: ${totalYield.toFixed(1)} კგ.`,
+            recipientUser: currentUser || null
+        }).catch(() => {});
         onBack();
     };
 

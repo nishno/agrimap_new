@@ -24,6 +24,7 @@ import { HrManager, GroupManager, RoleManager, ToolsTeamHubWrapper, type ToolsVi
 import DailyLogManager from './SystemManagement/DailyLogManager';
 import ErpAuditControlView from './ErpAuditControlView';
 import CreateOrganizationModal from './CreateOrganizationModal';
+import { RoleModuleAccessMatrix } from './Founders/RoleModuleAccessMatrix';
 import {
     getTicketResolutionState,
     isCompanyJoinTicketPost,
@@ -1573,7 +1574,12 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
                 )}
 
                 {view === 'roles' && toolsProps && canEditRoles && (
-                    <div className="animate-fade-in">
+                    <div className="animate-fade-in space-y-6">
+                        <RoleModuleAccessMatrix
+                            activeOrg={organizations.find(o => o.id === activeOrgId) || null}
+                            onUpdateOrg={onUpdateOrg}
+                            isKa={isKa}
+                        />
                         <RoleManager {...toolsProps} />
                     </div>
                 )}

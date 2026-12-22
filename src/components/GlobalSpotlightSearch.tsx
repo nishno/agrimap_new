@@ -671,20 +671,20 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
             });
         }
 
-        // Google Chat Workspace
+        // WhatsApp Messaging Workspace
         if (onOpenChat) {
             items.push({
-                id: 'action-google-chat',
-                title: 'Google Chat Operations Workspace',
-                subtitle: 'Team channels, field worker DMs, task dispatch cards & agronomic discussions',
+                id: 'action-whatsapp-chat',
+                title: 'WhatsApp Messaging & Channels',
+                subtitle: 'Direct WhatsApp & Telegram field messaging, team replies & dispatch',
                 category: 'actions',
                 icon: <MessageSquare className="w-4 h-4 text-emerald-400" />,
-                badge: 'CHAT',
+                badge: 'WHATSAPP',
                 badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-                keywords: ['chat', 'google chat', 'message', 'team', 'space', 'dm', 'discussion', 'dispatch'],
+                keywords: ['whatsapp', 'chat', 'message', 'telegram', 'team', 'dm', 'discussion', 'dispatch'],
                 action: () => {
                     onOpenChat();
-                    recordSearch('Google Chat');
+                    recordSearch('WhatsApp');
                     onClose();
                 }
             });

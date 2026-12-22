@@ -17,7 +17,7 @@ import {
 import { exportToExcel } from '../utils/excelExporter';
 import { safeStorage } from '../services/storageService';
 import { godAIKnowledgeEngine } from '../new_engine/ai/GodAIKnowledgeEngine';
-import { generateSmartLocalTextAnswer, recordLearnedAiKnowledge } from '../services/smartLocalAiEngine';
+import { generateSmartLocalTextAnswer, recordLearnedAiKnowledge, generateArgumentedLocalCrossAnalysis } from '../services/smartLocalAiEngine';
 import { AIAssistantMode } from '../new_engine/types';
 
 interface AutonomousAction {
@@ -78,6 +78,46 @@ const triggerHarvestSalesExcelExport = (context: any): boolean => {
     return false;
 };
 
+const buildVerifiedCompanyStats = (context: any) => {
+    const features = Array.isArray(context?.plantationFeatures) ? context.plantationFeatures : [];
+    const harvest = Array.isArray(context?.harvestEntries) ? context.harvestEntries : [];
+    const tasks = Array.isArray(context?.workAssignments) ? context.workAssignments : [];
+    const inventory = Array.isArray(context?.inventoryItems) ? context.inventoryItems : [];
+    const employees = Array.isArray(context?.employees) ? context.employees : [];
+    const machinery = Array.isArray(context?.machinery) ? context.machinery : [];
+    const notes = Array.isArray(context?.notes) ? context.notes : [];
+
+    const totalAreaHa = features.reduce((sum: number, f: any) => {
+        const ha = Number(f?.areaHectares ?? f?.hectares ?? (f?.areaSqm ? f.areaSqm / 10000 : 0) ?? 0);
+        return sum + (Number.isFinite(ha) ? ha : 0);
+    }, 0);
+    const totalHarvestKg = harvest.reduce((sum: number, h: any) => {
+        const kg = Number(h?.netWeightKg ?? h?.weightKg ?? h?.quantityKg ?? h?.weight ?? 0);
+        return sum + (Number.isFinite(kg) ? kg : 0);
+    }, 0);
+    const activeTasks = tasks.filter((t: any) => !['completed', 'done', 'cancelled'].includes(String(t?.status || '').toLowerCase())).length;
+    const completedTasks = tasks.filter((t: any) => ['completed', 'done'].includes(String(t?.status || '').toLowerCase())).length;
+    const lowStockItems = inventory.filter((i: any) => Number(i?.currentStock ?? 0) <= Number(i?.minStockLevel ?? i?.minThreshold ?? 0) && Number(i?.minStockLevel ?? i?.minThreshold ?? 0) > 0).length;
+    const produceItems = inventory.filter((i: any) => i?.category === 'Produce' && !i?.isPrivate && i?.status !== 'COLD_STORAGE_RETURNED');
+
+    return {
+        orgName: context?.activeOrgName || context?.activeOrgId || 'Current Workspace',
+        parcelsCount: features.length,
+        totalAreaHa: Number(totalAreaHa.toFixed(2)),
+        harvestEntriesCount: harvest.length,
+        totalHarvestKg: Number(totalHarvestKg.toFixed(1)),
+        totalTasks: tasks.length,
+        activeTasks,
+        completedTasks,
+        inventoryCount: inventory.length,
+        lowStockItems,
+        produceBatchCount: produceItems.length,
+        employeesCount: employees.length,
+        machineryCount: machinery.length,
+        notesCount: notes.length
+    };
+};
+
 const generateAutonomousAssistantResponse = (
     command: string, 
     context: any, 
@@ -85,18 +125,51 @@ const generateAutonomousAssistantResponse = (
     errReason?: string
 ): AutonomousAssistantResult => {
     const lower = (command || '').toLowerCase().trim();
-    const isCreditDepleted = (errReason || '').includes('402') || (errReason || '').includes('429') || (errReason || '').includes('RESOURCE_EXHAUSTED') || (errReason || '').includes('prepayment');
-    const noticeFooter = isCreditDepleted 
-        ? '\n\n*(⚡ Answered via AgriMap Local Learning Core — Cloud Gemini credits depleted [HTTP 402]. Recharge at https://ai.studio/projects or update GEMINI_API_KEY in Settings > Secrets to restore live Cloud Gemini 4).* '
-        : '\n\n*(⚡ Answered via AgriMap Local Learning Core).*';
+    const isKaPrompt = /[\u10A0-\u10FF]/.test(command);
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const noticeFooter = isOffline
+        ? (isKaPrompt ? '\n\n*(ლოკალური AI · ოფლაინ რეჟიმი)*' : '\n\n*(Local AI · Offline mode)*')
+        : (isKaPrompt ? '\n\n*(ლოკალური AI · 0 ტოკენი)*' : '\n\n*(Local AI · 0 tokens)*');
 
-    const orgName = context?.activeOrgName || context?.activeOrgId || 'Attached Enterprise';
+    const stats = buildVerifiedCompanyStats(context);
+    const orgName = stats.orgName;
     const isSysAdmin = Boolean(
         context?.isSystemAdmin || 
         context?.currentUser?.isSystemAdmin || 
         context?.currentUser?.role === 'system_admin' ||
         (context?.currentUser?.roles as any)?.includes?.('system_admin')
     );
+
+    // Company live statistics summary (offline / explicit Local AI mode)
+    const isStatsQuery =
+        lower.includes('stat') || lower.includes('სტატისტიკ') || lower.includes('მიმოხილვ') ||
+        lower.includes('მონაცემ') || lower.includes('ანგარიშ') || lower.includes('summary') ||
+        lower.includes('report') || lower.includes('რამდენი') || lower.includes('მოსავალ') ||
+        lower.includes('მარაგ') || lower.includes('დავალებ') || lower.includes('audit') || lower.includes('ანალიზ');
+
+    if (isStatsQuery && !lower.includes('other compan') && !lower.includes('სხვა კომპანი')) {
+        const text = isKaPrompt
+            ? `**${orgName} — კომპანიის რეალური სტატისტიკა (ლოკალური გათვლა)**
+
+- **პლანტაცია / ნაკვეთები:** ${stats.parcelsCount} ობიექტი (${stats.totalAreaHa} ჰა)
+- **მოსავალი:** ${stats.totalHarvestKg} კგ (${stats.harvestEntriesCount} ჩანაწერი)
+- **დავალებები:** ${stats.activeTasks} აქტიური · ${stats.completedTasks} დასრულებული (სულ ${stats.totalTasks})
+- **საწყობი:** ${stats.inventoryCount} პოზიცია${stats.lowStockItems > 0 ? ` · ${stats.lowStockItems} დაბალი ნაშთი` : ''} · ${stats.produceBatchCount} პროდუქციის პარტია
+- **გუნდი და ტექნიკა:** ${stats.employeesCount} თანამშრომელი · ${stats.machineryCount} ტექნიკა · ${stats.notesCount} ჩანაწერი
+
+[ACTION:harvesting:მოსავალი] [ACTION:tasks:დავალებები] [ACTION:stock:საწყობი]${noticeFooter}`
+            : `**${orgName} — Verified Company Statistics (Local Computation)**
+
+- **Plantation / GIS:** ${stats.parcelsCount} features (${stats.totalAreaHa} ha)
+- **Harvest:** ${stats.totalHarvestKg} kg (${stats.harvestEntriesCount} entries)
+- **Tasks:** ${stats.activeTasks} active · ${stats.completedTasks} completed (${stats.totalTasks} total)
+- **Stock:** ${stats.inventoryCount} items${stats.lowStockItems > 0 ? ` · ${stats.lowStockItems} low-stock` : ''} · ${stats.produceBatchCount} produce batches
+- **Team & Fleet:** ${stats.employeesCount} workers · ${stats.machineryCount} machinery · ${stats.notesCount} notes
+
+[ACTION:harvesting:Harvest] [ACTION:tasks:Tasks] [ACTION:stock:Stock]${noticeFooter}`;
+
+        return { text, action: { type: 'none' } };
+    }
 
     // 0. Cross-Company Details & Tenant Radius Restriction
     const isCrossCompanyQuery = lower.includes('other compan') || lower.includes('competitor') || 
@@ -497,17 +570,92 @@ export const useAiAssistant = (language: string) => {
         if (!command.trim()) return;
         
         const effectiveMode = (context?.assistantMode || assistantMode) as AIAssistantMode;
-        const userMsg: AssistantMessage = { id: Date.now().toString(), type: 'user', text: command };
+        const requestedEngine: 'cloud' | 'local' = context?.engineMode === 'local' ? 'local' : 'cloud';
+        const isDeviceOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        const isKaPrompt = /[\u10A0-\u10FF]/.test(command) || language === 'ka';
+        const userMsg: AssistantMessage = { id: Date.now().toString(), type: 'user', text: command, timestamp: new Date().toISOString() };
         setAssistantMessages(prev => [...prev, userMsg]);
         setIsAssistantLoading(true);
 
+        // 1. User explicitly chose Local AI -> execute evidence-backed Local AI directly
+        if (requestedEngine === 'local') {
+            try {
+                const autonomous = generateAutonomousAssistantResponse(command, context, effectiveMode);
+                const isDirectAction = autonomous.action && autonomous.action.type !== 'none';
+                const localEvidence = generateArgumentedLocalCrossAnalysis({
+                    userQuery: command,
+                    isKa: isKaPrompt,
+                    orgId: context?.activeOrgId,
+                    orgName: context?.activeOrgName,
+                    harvestEntries: context?.harvestEntries || [],
+                    employees: context?.employees || [],
+                    workAssignments: context?.workAssignments || [],
+                    inventoryItems: context?.inventoryItems || [],
+                    plantationFeatures: context?.plantationFeatures || [],
+                    machinery: context?.machinery || [],
+                    notes: context?.notes || []
+                });
+                const botMsg: AssistantMessage = {
+                    id: (Date.now() + 1).toString(),
+                    type: 'bot',
+                    text: isDirectAction ? autonomous.text : localEvidence.text,
+                    timestamp: new Date().toISOString(),
+                    source: 'local',
+                    userPrompt: command,
+                    isAutonomousFallback: false,
+                    fallbackReason: 'Local AI selected by user (0 tokens)',
+                    modelUsed: 'local-ai-evidence-core'
+                };
+                setAssistantMessages(prev => [...prev, botMsg]);
+                if (isDirectAction && autonomous.action) {
+                    const title = autonomous.action.title || command;
+                    if (autonomous.action.type === 'task' && context?.onAddTask) context.onAddTask(title);
+                    else if (autonomous.action.type === 'reminder' && (context?.onAddReminder || context?.onAddTask)) {
+                        (context.onAddReminder || context.onAddTask)(title);
+                    } else if (autonomous.action.type === 'note' && context?.onAddNote) context.onAddNote(title);
+                    else if (autonomous.action.type === 'excel_export') {
+                        triggerHarvestSalesExcelExport(context);
+                        if (context?.setAppMode) context.setAppMode('stock');
+                    }
+                }
+            } finally {
+                setIsAssistantLoading(false);
+            }
+            return;
+        }
+
+        // 2. Cloud AI mode while OFFLINE -> NEVER auto-switch silently; ask user first!
+        if (isDeviceOffline) {
+            const promptText = isKaPrompt
+                ? `ინტერნეტთან კავშირი არ არის, რის გამოც Cloud AI პროვაიდერთან დაკავშირება შეუძლებელია.\n\nგსურთ გადაერთოთ **Local AI**-ზე და მიიღოთ არგუმენტირებული ლოკალური პასუხი პროგრამისა და ცოდნის ბაზის მიხედვით?`
+                : `No internet connection detected, so Cloud AI provider is currently unavailable.\n\nWould you like to switch to **Local AI** and receive an evidence-based local answer from your workspace database?`;
+
+            const botMsg: AssistantMessage = {
+                id: (Date.now() + 1).toString(),
+                type: 'bot',
+                text: promptText,
+                timestamp: new Date().toISOString(),
+                source: 'cloud',
+                userPrompt: command,
+                pendingCommand: command,
+                awaitingLocalConfirmation: true,
+                isAutonomousFallback: false,
+                fallbackReason: 'Offline — awaiting user confirmation for Local AI',
+                modelUsed: 'offline-prompt'
+            };
+            setAssistantMessages(prev => [...prev, botMsg]);
+            setIsAssistantLoading(false);
+            return;
+        }
+
         try {
+            const verifiedStats = buildVerifiedCompanyStats(context);
             const produceItemsList = (context?.inventoryItems || []).filter((i: any) => 
                 i.category === 'Produce' && !i.isPrivate && i.status !== 'COLD_STORAGE_RETURNED'
             );
             const produceLength = produceItemsList.length;
 
-            const notesList = (context?.notes || []).map((n: any) => ({
+            const notesList = (context?.notes || []).slice(0, 20).map((n: any) => ({
                 id: n.id,
                 content: n.content,
                 timestamp: n.timestamp,
@@ -598,13 +746,17 @@ export const useAiAssistant = (language: string) => {
             }
 
             const contextStr = context ? `
-            Context:
+            VERIFIED ATTACHED COMPANY SNAPSHOT (USE THESE EXACT NUMBERS FOR ALL COMPANY STATISTICS):
             - Active Mode: ${effectiveMode.toUpperCase()}
-            - Attached Company: ${context?.activeOrgName || 'Current Enterprise'}
-            - Global Field & Voice Notes Index (${notesList.length} notes total): ${JSON.stringify(notesList)}
-            - Harvest Entries: ${JSON.stringify(context.harvestEntries || [])}
-            - Current Work Assignments: ${JSON.stringify(context.workAssignments || [])}
-            - System Harvest Sales / Produce Record Count: ${produceLength}
+            - Attached Company: ${verifiedStats.orgName}
+            - Plantation Features / Parcels: ${verifiedStats.parcelsCount} (${verifiedStats.totalAreaHa} ha total)
+            - Harvest Totals: ${verifiedStats.totalHarvestKg} kg across ${verifiedStats.harvestEntriesCount} entries
+            - Tasks: ${verifiedStats.activeTasks} active, ${verifiedStats.completedTasks} completed (${verifiedStats.totalTasks} total)
+            - Warehouse Stock: ${verifiedStats.inventoryCount} items (${verifiedStats.lowStockItems} low stock), ${produceLength} produce batches
+            - Workforce & Fleet: ${verifiedStats.employeesCount} employees, ${verifiedStats.machineryCount} machinery units
+            - Field & Voice Notes (${notesList.length} shown): ${JSON.stringify(notesList)}
+            - Recent Harvest Entries (up to 15): ${JSON.stringify((context.harvestEntries || []).slice(0, 15))}
+            - Recent Work Assignments (up to 15): ${JSON.stringify((context.workAssignments || []).slice(0, 15))}
             - Current Date: ${new Date().toISOString().split('T')[0]}
             ${modeContextStr}
             ` : '';
@@ -630,14 +782,16 @@ export const useAiAssistant = (language: string) => {
             `;
 
             const response = await executeGeminiCall({
+                strictCloudOnly: true,
+                taskCategory: effectiveMode === 'expert' || effectiveMode === 'god_ai' ? 'agronomy_deep' : 'daily_assistant',
                 contents: `${modeRolePrompt}
                 The user says: "${command}". 
                 ${contextStr}
                 ${sopGuidance}
                 
-                You are the AgriMap AI System Navigator & Copilot (${PRIMARY_GEMINI_MODEL}):
-                - Give direct, structured, accurate guidance based ONLY on real attached workspace data and actual AgriMap Pro modules. Never invent nonexistent metrics or screens.
-                - TENANT RADIUS: Remember that in Standard and Expert mode, you operate strictly within the radius of attached company "${context?.activeOrgName || 'Current Enterprise'}". Only the ROOT AI ASSISTANT (God AI mode, authorized for Root / Super Admins) can analyze details of other companies.
+                You are the AgriMap AI Assistant (${PRIMARY_GEMINI_MODEL}):
+                - Give direct, concise, accurate guidance based ONLY on real attached workspace data and actual AgriMap Pro modules. Never invent nonexistent metrics or screens.
+                - TENANT RADIUS: Remember that in Standard and Expert mode, you operate strictly within the radius of attached company "${verifiedStats.orgName}". Only the ROOT AI ASSISTANT (God AI mode, authorized for Root / Super Admins) can analyze details of other companies.
                 - DIRECT IN-APP FORWARDING: At the end of your text answer, include 1 to 3 clickable module action tags in exact format [ACTION:mode:Button Label] matching the modules referenced in your analysis. Valid modes: design, harvesting, stock, tasks, agronomy, ai, labs, accounting, founders, profile, tools, tools:feedback_agent, marketplace, community, guide.
                 - If they ask to generate a harvest sale Excel: Set 'action.type' to 'excel_export'.
                 - Respond in the user's language (Georgian if the prompt is Georgian, English if English).`,
@@ -700,7 +854,8 @@ export const useAiAssistant = (language: string) => {
                     module: 'ai_assistant',
                     topic: command.slice(0, 260),
                     answer: replyText.slice(0, 1200),
-                    source: 'cloud_ai'
+                    source: 'cloud_ai',
+                    orgId: context?.activeOrgId || undefined
                 });
                 godAIKnowledgeEngine.recordModuleAiEvent({
                     module: 'assistant',
@@ -716,7 +871,9 @@ export const useAiAssistant = (language: string) => {
             const botMsg: AssistantMessage = { 
                 id: (Date.now() + 1).toString(), 
                 type: 'bot', 
-                text: replyText, 
+                text: replyText,
+                timestamp: new Date().toISOString(),
+                userPrompt: command,
                 source: isLocal ? 'local' : 'cloud',
                 isAutonomousFallback: isLocal,
                 fallbackReason,
@@ -757,69 +914,105 @@ export const useAiAssistant = (language: string) => {
             }
         } catch (error: any) {
             const errStr = error?.message || String(error);
-            console.warn("[AI Assistant] Remote Gemini call encountered error:", errStr);
+            const isKaErr = /[\u10A0-\u10FF]/.test(command) || language === 'ka';
+            console.warn("[AI Assistant] Cloud Gemini call failed in strict Cloud mode:", errStr);
 
-            if (isLocalAiDisabled()) {
-                const failMsg = `⚠️ **Cloud Gemini API Error**: ${errStr}\n\n*Notice: Local AI fallback is currently **DISABLED** in Labs Intelligence. To resolve this:*\n1. Check or update your **Gemini API Key** in Labs > Intelligence or ⚙️ AI Settings.\n2. Or re-enable **Local Autonomous AI** in Labs > Intelligence to use offline knowledge.`;
-                const botMsg: AssistantMessage = {
-                    id: (Date.now() + 1).toString(),
-                    type: 'bot',
-                    text: failMsg,
-                    source: 'cloud',
-                    isAutonomousFallback: false,
-                    fallbackReason: `Strict Cloud Gemini API mode: ${errStr}`,
-                    fallbackCode: 500,
-                    modelUsed: 'gemini-error'
-                };
-                setAssistantMessages(prev => [...prev, botMsg]);
-                return;
-            }
-            
-            const autonomous = generateAutonomousAssistantResponse(command, context, effectiveMode, errStr);
-            const isPrepayment = errStr.includes('402') || errStr.includes('prepayment');
-            const isQuota = errStr.includes('429') || errStr.includes('RESOURCE_EXHAUSTED');
-            const isKey = errStr.includes('400') || errStr.includes('API_KEY');
+            // STRICT SEPARATION: Ask user explicitly before generating a Local AI response.
+            const failMsg = isKaErr
+                ? `Cloud AI პროვაიდერთან კავშირი დროებით ვერ შედგა (${errStr}).\n\nგსურთ მიიღოთ **Local AI** არგუმენტირებული პასუხი პროგრამისა და ცოდნის ბაზის მიხედვით?`
+                : `Cloud AI provider is temporarily unreachable (${errStr}).\n\nWould you like to receive an argumented **Local AI** answer using your workspace database and knowledge base?`;
 
-            const fallbackReason = isPrepayment
-                ? 'Google Gemini prepayment credits depleted ($0 balance on AI Studio project).'
-                : isQuota
-                ? 'Gemini request quota or rate limit exceeded (HTTP 429).'
-                : isKey
-                ? 'Invalid or expired Gemini API key.'
-                : errStr || 'Answered via Local Knowledge Engine.';
-            const fallbackCode = isPrepayment ? 402 : isQuota ? 429 : 500;
-            
-            const botMsg: AssistantMessage = { 
-                id: (Date.now() + 1).toString(), 
-                type: 'bot', 
-                text: autonomous.text,
-                source: 'local',
-                isAutonomousFallback: true,
-                fallbackReason,
-                fallbackCode,
-                modelUsed: 'autonomous-agri-core'
+            const botMsg: AssistantMessage = {
+                id: (Date.now() + 1).toString(),
+                type: 'bot',
+                text: failMsg,
+                timestamp: new Date().toISOString(),
+                userPrompt: command,
+                pendingCommand: command,
+                awaitingLocalConfirmation: true,
+                source: 'cloud',
+                isAutonomousFallback: false,
+                fallbackReason: errStr,
+                fallbackCode: error?.statusCode || 503,
+                modelUsed: 'gemini-error'
             };
             setAssistantMessages(prev => [...prev, botMsg]);
-
-            if (autonomous.action && autonomous.action.type !== 'none') {
-                const title = autonomous.action.title || command;
-                if (autonomous.action.type === 'task') {
-                    if (context?.onAddTask) context.onAddTask(title);
-                } else if (autonomous.action.type === 'reminder') {
-                    if (context?.onAddReminder) context.onAddReminder(title);
-                    else if (context?.onAddTask) context.onAddTask(title);
-                } else if (autonomous.action.type === 'note') {
-                    if (context?.onAddNote) context.onAddNote(title);
-                } else if (autonomous.action.type === 'excel_export') {
-                    triggerHarvestSalesExcelExport(context);
-                    if (context?.setAppMode) {
-                        context.setAppMode('stock');
-                    }
-                }
-            }
         } finally {
             setIsAssistantLoading(false);
         }
+    };
+
+    const handleRequestLocalCrossAnalysis = (messageId: string, context: any) => {
+        const target = assistantMessages.find(m => m.id === messageId);
+        if (!target) return;
+
+        const userPrompt = target.pendingCommand || target.userPrompt || '';
+        const hasProviderAnswer = !target.awaitingLocalConfirmation && target.source !== 'local';
+        const isKaMode = /[\u10A0-\u10FF]/.test(`${userPrompt} ${target.text}`) || language === 'ka';
+
+        const crossResult = generateArgumentedLocalCrossAnalysis({
+            userQuery: userPrompt || target.text.slice(0, 180),
+            providerAnswer: hasProviderAnswer ? target.text : undefined,
+            isKa: isKaMode,
+            orgId: context?.activeOrgId,
+            orgName: context?.activeOrgName,
+            harvestEntries: context?.harvestEntries || [],
+            employees: context?.employees || [],
+            workAssignments: context?.workAssignments || [],
+            inventoryItems: context?.inventoryItems || [],
+            plantationFeatures: context?.plantationFeatures || [],
+            machinery: context?.machinery || [],
+            notes: context?.notes || []
+        });
+
+        const localReply: AssistantMessage = {
+            id: `${Date.now()}_local`,
+            type: 'bot',
+            text: crossResult.text,
+            timestamp: new Date().toISOString(),
+            source: 'local',
+            userPrompt: userPrompt || target.text.slice(0, 180),
+            isLocalCrossCheck: hasProviderAnswer,
+            parentMessageId: messageId,
+            isAutonomousFallback: false,
+            modelUsed: 'local-ai-evidence-core'
+        };
+
+        setAssistantMessages(prev => [
+            ...prev.map(m =>
+                m.id === messageId
+                    ? { ...m, awaitingLocalConfirmation: false, localAnalysisChecked: true }
+                    : m
+            ),
+            localReply
+        ]);
+    };
+
+    const handleRateAssistantMessage = (messageId: string, rating: 'helpful' | 'needs_fix') => {
+        setAssistantMessages(prev =>
+            prev.map(m => (m.id === messageId ? { ...m, userSatisfaction: rating } : m))
+        );
+    };
+
+    const handleSaveMessageToKnowledgeBase = (messageId: string, orgId?: string): boolean => {
+        const target = assistantMessages.find(m => m.id === messageId);
+        if (!target || !target.text) return false;
+        const saved = recordLearnedAiKnowledge({
+            module: target.isLocalCrossCheck ? 'local_ai_cross_check' : 'ai_assistant_verified',
+            topic: (target.userPrompt || target.text.slice(0, 120)).slice(0, 260),
+            answer: target.text.slice(0, 1300),
+            source: 'local_verified',
+            orgId,
+            verifiedByUser: true,
+            userFeedback: target.userSatisfaction || 'helpful'
+        });
+        if (saved) {
+            setAssistantMessages(prev =>
+                prev.map(m => (m.id === messageId ? { ...m, savedToKnowledgeBase: true } : m))
+            );
+            return true;
+        }
+        return false;
     };
 
     const handleMarketAnalysis = async (query: string) => {
@@ -828,7 +1021,15 @@ export const useAiAssistant = (language: string) => {
         try {
             const result = await generateAgriBusinessAnalysis(query, language);
             setMarketAnalysisResult(result.analysis);
-            setSources(result.sources); 
+            setSources(result.sources);
+            if (result?.analysis?.summary) {
+                recordLearnedAiKnowledge({
+                    module: 'market_analysis_tool',
+                    topic: query.slice(0, 220),
+                    answer: result.analysis.summary.slice(0, 1200),
+                    source: 'ai_tool'
+                });
+            }
         } catch (err: any) {
             const errStr = err?.message || String(err);
             if (errStr.includes("GEMINI_KEY_MISSING") || errStr.includes("key is missing")) {
@@ -849,6 +1050,14 @@ export const useAiAssistant = (language: string) => {
         try {
             const result = await generateSoilAnalysis(data, language);
             setSoilAnalysisResult(result);
+            if (result) {
+                recordLearnedAiKnowledge({
+                    module: 'soil_analysis_tool',
+                    topic: `Soil pH ${data.ph ?? 'N/A'} / N:${data.nitrogen ?? '-'} P:${data.phosphorus ?? '-'} K:${data.potassium ?? '-'}`,
+                    answer: JSON.stringify(result).slice(0, 1100),
+                    source: 'ai_tool'
+                });
+            }
         } catch (err: any) {
             const errStr = err?.message || String(err);
             if (errStr.includes("GEMINI_KEY_MISSING") || errStr.includes("key is missing")) {
@@ -877,6 +1086,14 @@ export const useAiAssistant = (language: string) => {
             
             const result = await analyzePlantDisease(base64Data, file.type, language);
             setPlantDiseaseAnalysis(result);
+            if (result) {
+                recordLearnedAiKnowledge({
+                    module: 'plant_disease_tool',
+                    topic: `Plant Diagnostic: ${file.name} (${result.diseaseName || 'Analysis'})`,
+                    answer: `${result.diseaseName || ''}: ${result.description || ''} | ${(result.treatmentPlan || []).join('; ')}`.slice(0, 1200),
+                    source: 'ai_tool'
+                });
+            }
         } catch (err) {
             setAiError('Failed to analyze plant disease.');
         } finally {
@@ -890,6 +1107,14 @@ export const useAiAssistant = (language: string) => {
         try {
             const result = await generateDocumentComparison(docs, language);
             setDocumentAnalysisResult(result);
+            if (result) {
+                recordLearnedAiKnowledge({
+                    module: 'document_analysis',
+                    topic: `Documents: ${docs.map(d => d.fileName).join(', ').slice(0, 220)}`,
+                    answer: String(result).slice(0, 1200),
+                    source: 'document_upload'
+                });
+            }
         } catch (err) {
             setAiError('Failed to compare documents.');
         } finally {
@@ -911,6 +1136,14 @@ export const useAiAssistant = (language: string) => {
             
             const result = await analyzeAgriImage(base64Data, file.type, language);
             setAgriImageAnalysis(result);
+            if (result) {
+                recordLearnedAiKnowledge({
+                    module: 'agri_image_tool',
+                    topic: `Agri Image: ${file.name} (${result.subject || 'Inspection'})`,
+                    answer: `${result.subject}: ${result.condition} | ${result.metrics} | ${(result.recommendations || []).join('; ')}`.slice(0, 1200),
+                    source: 'ai_tool'
+                });
+            }
         } catch (err) {
             setAiError('Failed to analyze agricultural image.');
         } finally {
@@ -939,6 +1172,9 @@ export const useAiAssistant = (language: string) => {
         agriImageAnalysis,
         setAgriImageAnalysis,
         handleSendCommand,
+        handleRequestLocalCrossAnalysis,
+        handleRateAssistantMessage,
+        handleSaveMessageToKnowledgeBase,
         handleMarketAnalysis,
         handleSoilAnalysis,
         handlePlantDiseaseAnalysis,

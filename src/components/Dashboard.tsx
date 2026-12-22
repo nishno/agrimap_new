@@ -52,7 +52,7 @@ import { IntercomPopUpModal } from './IntercomPopUpModal';
 import { DashboardWidgetCard } from './DashboardWidgetCard';
 import { getWidgetTitle } from '../lib/widgetLocalization';
 import { getSavedDashboardLayout, saveDashboardLayout, normalizeDashboardLayout, DEFAULT_DASHBOARD_LAYOUT } from '../utils/dashboardLayoutStorage';
-import { Maximize2, Cpu, Calendar, Grid, Sprout, ShoppingBag, Briefcase, Tractor, Users, ArrowUpToLine, ArrowUpDown, Move, ChevronUp, ChevronDown, Check, Compass, ExternalLink, Plane, Layers, CloudRain, ShieldCheck, Sliders } from 'lucide-react';
+import { Maximize2, Cpu, Calendar, Grid, Sprout, ShoppingBag, Briefcase, Tractor, Users, ArrowUpToLine, ArrowUpDown, Move, ChevronUp, ChevronDown, Check, Compass, ExternalLink, Plane, Layers, CloudRain, ShieldCheck, Sliders, LayoutGrid } from 'lucide-react';
 import { safeStorage } from '../services/storageService';
 import { MapCanvasContextMenu } from './MapCanvasContextMenu';
 import { MapWorkTaskModal } from './MapWorkTaskModal';
@@ -62,7 +62,8 @@ import {
   resolveEffectiveRole,
   getRoleAllowedDashboardWidgets,
   getRolePopupCapabilities,
-  isWorkerRole
+  isWorkerRole,
+  getRoleLabelKa
 } from '../utils/roleAccessPolicy';
 import AgronomistPlantationsOverviewWidget from './AgronomistPlantationsOverviewWidget';
 
@@ -161,9 +162,10 @@ const WidgetManagerModal: React.FC<{
         { type: 'guest_stats', label: getWidgetTitle('guest_stats', 'Global Stats', t), defaultSpan: 2 },
         { type: 'crops_summary', label: getWidgetTitle('crops_summary', 'Crops & Varieties', t), defaultSpan: 1 },
     ];
-    const allKnownTypes = allowedWidgetTypes
-        ? rawKnownTypes.filter(item => allowedWidgetTypes.includes(item.type))
-        : rawKnownTypes;
+    const allowedTypeSet = useMemo(
+        () => (allowedWidgetTypes ? new Set<string>(allowedWidgetTypes) : null),
+        [allowedWidgetTypes]
+    );
 
     // Local working copy of layout for seamless reordering & sizing inside modal
     const [localLayout, setLocalLayout] = useState<DashboardWidget[]>([]);
@@ -177,6 +179,10 @@ const WidgetManagerModal: React.FC<{
     }, [isOpen, layout]);
 
     if (!isOpen) return null;
+
+    const modalLayout = allowedTypeSet
+        ? localLayout.filter(w => allowedTypeSet.has(w.type))
+        : localLayout;
 
     const getEffectiveVisible = (w: DashboardWidget): boolean => {
         if (w.manualVisibilityOverride) {
@@ -218,22 +224,27 @@ const WidgetManagerModal: React.FC<{
         commitLayout(next);
     };
 
-    const moveWidget = (index: number, direction: 'up' | 'down' | 'top') => {
-        const copy = [...localLayout];
+    const moveWidget = (modalIndex: number, direction: 'up' | 'down' | 'top') => {
+        const visibleIds = modalLayout.map(w => w.id);
+        if (modalIndex < 0 || modalIndex >= visibleIds.length) return;
         if (direction === 'top') {
-            if (index === 0) return;
-            const [item] = copy.splice(index, 1);
-            copy.unshift(item);
+            if (modalIndex === 0) return;
+            const [id] = visibleIds.splice(modalIndex, 1);
+            visibleIds.unshift(id);
         } else if (direction === 'up') {
-            if (index === 0) return;
-            const [item] = copy.splice(index, 1);
-            copy.splice(index - 1, 0, item);
+            if (modalIndex === 0) return;
+            const [id] = visibleIds.splice(modalIndex, 1);
+            visibleIds.splice(modalIndex - 1, 0, id);
         } else if (direction === 'down') {
-            if (index === copy.length - 1) return;
-            const [item] = copy.splice(index, 1);
-            copy.splice(index + 1, 0, item);
+            if (modalIndex === visibleIds.length - 1) return;
+            const [id] = visibleIds.splice(modalIndex, 1);
+            visibleIds.splice(modalIndex + 1, 0, id);
         }
-        commitLayout(copy);
+        const byId = new Map(localLayout.map(w => [w.id, w]));
+        const reorderedVisible = visibleIds.map(id => byId.get(id)!).filter(Boolean);
+        const visibleSet = new Set(visibleIds);
+        const remaining = localLayout.filter(w => !visibleSet.has(w.id));
+        commitLayout([...reorderedVisible, ...remaining]);
     };
 
     const handleHideAll = () => {
@@ -371,7 +382,7 @@ const WidgetManagerModal: React.FC<{
                         </div>
                     </div>
 
-                    {localLayout.map((widget, idx) => {
+                    {modalLayout.map((widget, idx) => {
                         const isVisible = getEffectiveVisible(widget);
                         const span = widget.colSpan ?? 1;
                         const statusNote =
@@ -436,7 +447,7 @@ const WidgetManagerModal: React.FC<{
                                         <button
                                             type="button"
                                             onClick={() => moveWidget(idx, 'down')}
-                                            disabled={idx === localLayout.length - 1}
+                                            disabled={idx === modalLayout.length - 1}
                                             title={t('dash.card.move_down')}
                                             className="p-1 hover:bg-white rounded-lg disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer"
                                         >
@@ -689,6 +700,16 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
     return () => window.removeEventListener('agrimap_open_company_registration', handleOpenCompanyReg);
   }, []);
 
+  // Ensure Leaflet recalculates viewport dimensions immediately when toggling fullscreen map
+  useEffect(() => {
+    const t1 = window.setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+    const t2 = window.setTimeout(() => window.dispatchEvent(new Event('resize')), 260);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [isMapFullScreen]);
+
   const activeOrg = useMemo(() => {
     return props.organizations?.find(o => o.id === activeOrgId) || null;
   }, [props.organizations, activeOrgId]);
@@ -910,85 +931,247 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       () => getRoleAllowedDashboardWidgets(effectiveRole),
       [effectiveRole]
   );
-  const canShowDashboardMap = !props.personalOnly && effectiveRole !== 'Accountant' && !isWorkerRole(effectiveRole);
+  const effectiveAllowedWidgets = useMemo<DashboardWidgetType[]>(() => {
+      if (!props.personalOnly) return allowedRoleWidgets;
+      const personalAllowed = new Set<DashboardWidgetType>([
+          'profile_verification',
+          'onboarding_navigator',
+          'choose_goal',
+          'weather',
+          'daily_news',
+          'tasks',
+          'planner',
+          'team_hubs',
+          'market_feed',
+          'crops_summary',
+          'guest_stats'
+      ]);
+      return allowedRoleWidgets.filter(type => personalAllowed.has(type));
+  }, [allowedRoleWidgets, props.personalOnly]);
+
+  const [showInlineMap, setShowInlineMap] = useState(false);
+  const canShowDashboardMap = showInlineMap && !props.personalOnly && effectiveRole !== 'Accountant' && !isWorkerRole(effectiveRole);
+  const canToggleInlineMap = !props.personalOnly && effectiveRole !== 'Accountant' && !isWorkerRole(effectiveRole);
+  const roleDisplayLabel = useMemo(() => getRoleLabelKa(effectiveRole, isKa), [effectiveRole, isKa]);
 
   const sortedWidgets = useMemo(() => {
-      const allowedSet = new Set<string>(allowedRoleWidgets);
-      const visible = normalizedLayout.filter(w => {
-          if (!allowedSet.has(w.type)) return false;
-          if (w.type === 'ai_stream' && props.personalOnly) {
-              return false;
-          }
-          return isWidgetEffectivelyVisible(w);
-      });
+      const allowedSet = new Set<string>(effectiveAllowedWidgets);
+      return normalizedLayout
+          .filter(w => {
+              if (!allowedSet.has(w.type)) return false;
+              if (w.type === 'ai_stream' && props.personalOnly) return false;
+              return isWidgetEffectivelyVisible(w);
+          })
+          .sort((a, b) => a.order - b.order);
+  }, [normalizedLayout, props.personalOnly, onboardingStatus, effectiveAllowedWidgets]);
 
-      if (props.personalOnly) {
-          const allowedPersonal = new Set([
-              'profile_verification',
-              'onboarding_navigator',
-              'choose_goal',
-              'weather',
-              'daily_news',
-              'guest_stats',
-              'tasks',
-              'team_hubs'
-          ]);
-          return visible.filter(w => allowedPersonal.has(w.type)).sort((a, b) => a.order - b.order);
-      }
-      return visible.sort((a, b) => a.order - b.order);
-  }, [normalizedLayout, props.personalOnly, onboardingStatus, allowedRoleWidgets]);
-
-  // Drag-and-drop state for dashboard widgets
+  // Smooth pointer-based drag-and-drop state for dashboard widgets (works across mouse, touch & iframes)
   const [draggedWidgetId, setDraggedWidgetId] = useState<string | null>(null);
   const [dragOverWidgetId, setDragOverWidgetId] = useState<string | null>(null);
+  const [dragDropPosition, setDragDropPosition] = useState<'before' | 'after' | null>(null);
+  const [dragGhost, setDragGhost] = useState<{ x: number; y: number; title: string } | null>(null);
 
-  const handleDragStart = (e: React.DragEvent, id: string) => {
-      e.dataTransfer.setData('text/plain', id);
-      e.dataTransfer.effectAllowed = 'move';
-      setDraggedWidgetId(id);
-  };
-
-  const handleDragOver = (e: React.DragEvent, id: string) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      if (dragOverWidgetId !== id) {
-          setDragOverWidgetId(id);
-      }
-  };
-
-  const handleDragLeave = (e: React.DragEvent, id: string) => {
-      if (dragOverWidgetId === id) {
-          setDragOverWidgetId(null);
-      }
-  };
-
-  const handleDropOnWidget = (e: React.DragEvent, targetId: string) => {
-      e.preventDefault();
-      setDragOverWidgetId(null);
-      const sourceId = draggedWidgetId || e.dataTransfer.getData('text/plain');
-      setDraggedWidgetId(null);
-      if (!sourceId || sourceId === targetId) return;
-
-      const currentList = [...sortedWidgets];
-      const sourceIdx = currentList.findIndex(w => w.id === sourceId);
-      const targetIdx = currentList.findIndex(w => w.id === targetId);
-      if (sourceIdx === -1 || targetIdx === -1) return;
-
-      const [item] = currentList.splice(sourceIdx, 1);
-      currentList.splice(targetIdx, 0, item);
-
-      const updatedLayout = normalizedLayout.map(w => {
-          const newIdx = currentList.findIndex(sw => sw.id === w.id);
-          if (newIdx !== -1) {
-              return { ...w, order: newIdx };
-          }
-          return w;
-      }).sort((a, b) => a.order - b.order);
+  const commitVisibleOrder = (reorderedVisible: DashboardWidget[]) => {
+      const visibleIds = new Set(reorderedVisible.map(w => w.id));
+      const hiddenWidgets = normalizedLayout
+          .filter(w => !visibleIds.has(w.id))
+          .sort((a, b) => a.order - b.order);
+      const updatedLayout = [...reorderedVisible, ...hiddenWidgets].map((w, index) => ({
+          ...w,
+          order: index
+      }));
 
       if (onSetDashboardLayout) {
           onSetDashboardLayout(updatedLayout);
       }
       saveDashboardLayout(updatedLayout, props.currentUser?.id);
+  };
+
+  const handleOpenWidgetModule = (widget: DashboardWidget) => {
+      const navigate = (mode: string) => {
+          if (props.onNavigateMode) {
+              props.onNavigateMode(mode as any);
+          } else {
+              window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: mode }));
+          }
+      };
+
+      switch (widget.type) {
+          case 'profile_verification':
+          case 'onboarding_navigator':
+          case 'choose_goal':
+              if (props.onOpenProfile) props.onOpenProfile();
+              else navigate('profile');
+              return;
+          case 'system_command_center':
+              if (props.onOpenHelp) props.onOpenHelp();
+              else navigate('guide');
+              return;
+          case 'ai_stream':
+              navigate('ai');
+              return;
+          case 'agronomy_quick':
+          case 'seedling_summary':
+          case 'seedling_health':
+          case 'seedling_stats':
+          case 'crops_summary':
+              navigate('agronomy');
+              return;
+          case 'tasks':
+              navigate('tasks');
+              return;
+          case 'planner':
+              navigate('system');
+              return;
+          case 'weather':
+          case 'hardware_labs':
+              navigate('labs');
+              return;
+          case 'team_hubs':
+          case 'daily_news':
+              navigate('community');
+              return;
+          case 'field_summary':
+              navigate('design');
+              return;
+          case 'harvest_pulse':
+              navigate('harvesting');
+              return;
+          case 'attendance':
+          case 'guest_stats':
+              navigate('founders');
+              return;
+          case 'market_feed':
+              navigate('marketplace');
+              return;
+          default:
+              navigate('dashboard');
+      }
+  };
+
+  const handlePointerDragStart = (e: React.PointerEvent, sourceWidget: DashboardWidget) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const title = getWidgetTitle(sourceWidget.type, sourceWidget.title, t);
+      const snapshotList = [...sortedWidgets];
+
+      let isDragging = false;
+      let latestTargetId: string | null = null;
+      let latestPosition: 'before' | 'after' = 'before';
+      let scrollRafId: number | null = null;
+      let lastClientY = startY;
+
+      const findScrollContainer = (): HTMLElement | null => {
+          const el = document.getElementById(`dashboard-widget-${sourceWidget.id}`);
+          let parent = el?.parentElement || null;
+          while (parent) {
+              const style = window.getComputedStyle(parent);
+              if (/(auto|scroll)/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight) {
+                  return parent;
+              }
+              parent = parent.parentElement;
+          }
+          return null;
+      };
+
+      const scrollContainer = findScrollContainer();
+
+      const runAutoScroll = () => {
+          if (!isDragging) return;
+          const edge = 85;
+          const vh = window.innerHeight;
+          let delta = 0;
+          if (lastClientY < edge) {
+              delta = -Math.ceil(((edge - lastClientY) / edge) * 16);
+          } else if (lastClientY > vh - edge) {
+              delta = Math.ceil(((lastClientY - (vh - edge)) / edge) * 16);
+          }
+          if (delta !== 0) {
+              if (scrollContainer) scrollContainer.scrollBy(0, delta);
+              else window.scrollBy(0, delta);
+          }
+          scrollRafId = window.requestAnimationFrame(runAutoScroll);
+      };
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+          const dx = moveEv.clientX - startX;
+          const dy = moveEv.clientY - startY;
+          lastClientY = moveEv.clientY;
+
+          if (!isDragging) {
+              if (Math.hypot(dx, dy) < 4) return;
+              isDragging = true;
+              setDraggedWidgetId(sourceWidget.id);
+              document.body.style.userSelect = 'none';
+              document.body.style.cursor = 'grabbing';
+              scrollRafId = window.requestAnimationFrame(runAutoScroll);
+          }
+
+          setDragGhost({ x: moveEv.clientX, y: moveEv.clientY, title });
+
+          // Detect which dashboard widget card is currently under the pointer
+          const els = document.elementsFromPoint(moveEv.clientX, moveEv.clientY);
+          let foundCard: HTMLElement | null = null;
+          for (const el of els) {
+              const cardEl = (el as HTMLElement).closest?.('[data-dashboard-widget-id]') as HTMLElement | null;
+              if (cardEl && cardEl.dataset.dashboardWidgetId && cardEl.dataset.dashboardWidgetId !== sourceWidget.id) {
+                  foundCard = cardEl;
+                  break;
+              }
+          }
+
+          if (foundCard && foundCard.dataset.dashboardWidgetId) {
+              const rect = foundCard.getBoundingClientRect();
+              const isLowerHalf = moveEv.clientY > rect.top + rect.height * 0.55;
+              const nextPos: 'before' | 'after' = isLowerHalf ? 'after' : 'before';
+              latestTargetId = foundCard.dataset.dashboardWidgetId;
+              latestPosition = nextPos;
+              setDragOverWidgetId(latestTargetId);
+              setDragDropPosition(nextPos);
+          } else {
+              latestTargetId = null;
+              setDragOverWidgetId(null);
+              setDragDropPosition(null);
+          }
+      };
+
+      const cleanup = () => {
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('pointerup', cleanup);
+          window.removeEventListener('pointercancel', cleanup);
+          window.removeEventListener('blur', cleanup);
+          if (scrollRafId !== null) window.cancelAnimationFrame(scrollRafId);
+          document.body.style.userSelect = '';
+          document.body.style.cursor = '';
+
+          if (isDragging && latestTargetId && latestTargetId !== sourceWidget.id) {
+              const currentList = [...snapshotList];
+              const sourceIdx = currentList.findIndex(w => w.id === sourceWidget.id);
+              if (sourceIdx !== -1) {
+                  const [moved] = currentList.splice(sourceIdx, 1);
+                  const targetIdx = currentList.findIndex(w => w.id === latestTargetId);
+                  if (targetIdx !== -1) {
+                      const insertIdx = latestPosition === 'after' ? targetIdx + 1 : targetIdx;
+                      currentList.splice(insertIdx, 0, moved);
+                      commitVisibleOrder(currentList);
+                  }
+              }
+          }
+
+          setDraggedWidgetId(null);
+          setDragOverWidgetId(null);
+          setDragDropPosition(null);
+          setDragGhost(null);
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', cleanup);
+      window.addEventListener('pointercancel', cleanup);
+      window.addEventListener('blur', cleanup);
   };
 
   const handleMoveToTop = (id: string) => {
@@ -997,19 +1180,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       if (idx <= 0) return;
       const [item] = currentList.splice(idx, 1);
       currentList.unshift(item);
-
-      const updatedLayout = normalizedLayout.map(w => {
-          const newIdx = currentList.findIndex(sw => sw.id === w.id);
-          if (newIdx !== -1) {
-              return { ...w, order: newIdx };
-          }
-          return w;
-      }).sort((a, b) => a.order - b.order);
-
-      if (onSetDashboardLayout) {
-          onSetDashboardLayout(updatedLayout);
-      }
-      saveDashboardLayout(updatedLayout, props.currentUser?.id);
+      commitVisibleOrder(currentList);
   };
 
   const handleMoveStep = (id: string, direction: 'up' | 'down') => {
@@ -1021,19 +1192,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
 
       const [item] = currentList.splice(idx, 1);
       currentList.splice(targetIdx, 0, item);
-
-      const updatedLayout = normalizedLayout.map(w => {
-          const newIdx = currentList.findIndex(sw => sw.id === w.id);
-          if (newIdx !== -1) {
-              return { ...w, order: newIdx };
-          }
-          return w;
-      }).sort((a, b) => a.order - b.order);
-
-      if (onSetDashboardLayout) {
-          onSetDashboardLayout(updatedLayout);
-      }
-      saveDashboardLayout(updatedLayout, props.currentUser?.id);
+      commitVisibleOrder(currentList);
   };
 
   const handleToggleWidgetVisible = (id: string) => {
@@ -1061,13 +1220,13 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       }
   };
 
-  const handleUpdateDimensions = (id: string, colSpan?: 1 | 2 | 3, heightPx?: number) => {
+  const handleUpdateDimensions = (id: string, colSpan?: 1 | 2 | 3, heightPx?: number | null) => {
       const updated = normalizedLayout.map(w => {
           if (w.id === id || w.type === id) {
               return {
                   ...w,
                   colSpan: colSpan !== undefined ? colSpan : w.colSpan,
-                  heightPx: heightPx !== undefined ? heightPx : w.heightPx
+                  heightPx: heightPx === null ? undefined : (heightPx !== undefined ? heightPx : w.heightPx)
               };
           }
           return w;
@@ -1270,10 +1429,27 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       }
   };
 
+  const handleOpenMapPlanner = () => {
+    if (isMapFullScreen) {
+      onSetIsMapFullScreen(false);
+    }
+    if (props.onNavigateMode) {
+      props.onNavigateMode('design');
+    } else {
+      window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'design' }));
+    }
+  };
+
   const renderMapSection = () => (
     <div className={`w-full transition-all ${isMapFullScreen ? 'm-0 p-0' : 'my-4 md:my-6'}`}>
-      <div className={`bg-white rounded-[2.5rem] shadow-sm p-1.5 md:p-2 border border-slate-100 transition-all relative ${isMapFullScreen ? 'fixed inset-0 z-[3000] rounded-none' : 'w-full h-[480px] md:h-[620px]'}`}>
-        <div className="h-full w-full relative overflow-hidden rounded-[2rem]">
+      <div
+        className={`bg-white dark:bg-slate-900 transition-all ${
+          isMapFullScreen
+            ? 'fixed inset-0 z-[3500] w-screen h-[100dvh] rounded-none p-0 border-0'
+            : 'relative w-full h-[480px] md:h-[620px] rounded-[2.5rem] shadow-sm p-1.5 md:p-2 border border-slate-100 dark:border-slate-800'
+        }`}
+      >
+        <div className={`h-full w-full relative overflow-hidden ${isMapFullScreen ? 'rounded-none' : 'rounded-[2rem]'}`}>
           <MapComponent
             {...props}
             onFeatureDrawn={props.onFeatureDrawn as any}
@@ -1309,15 +1485,39 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             </div>
           )}
 
-          {/* Top-Right Clean Fullscreen Toggle Button */}
-          <div className="absolute top-3.5 right-14 sm:right-16 z-[1050]">
+          {/* Top-Right Map Quick Controls: Open Map Planner + Reliable Fullscreen Toggle */}
+          <div
+            data-smart-floating="self"
+            className="absolute top-3.5 right-14 sm:right-16 z-[1100] flex items-center gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={handleOpenMapPlanner}
+              title={isKa ? 'რუკის დამგეგმავში გახსნა (Map Planner)' : 'Open in Map Planner'}
+              className="h-9 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-lg border border-emerald-400/50 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
+            >
+              <Compass className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{isKa ? 'Map Planner' : 'Map Planner'}</span>
+            </button>
             <button
               type="button"
               onClick={() => onSetIsMapFullScreen(!isMapFullScreen)}
-              title={isMapFullScreen ? (isKa ? 'დახურვა' : 'Exit Fullscreen') : (isKa ? 'სრული ეკრანი' : 'Fullscreen')}
-              className="p-2 bg-white/95 hover:bg-white text-slate-700 hover:text-indigo-600 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200/90 transition-all cursor-pointer hover:scale-105 active:scale-95"
+              title={isMapFullScreen ? (isKa ? 'სრული ეკრანიდან გამოსვლა' : 'Exit Fullscreen') : (isKa ? 'რუკის გაშლა სრულ ეკრანზე' : 'Expand Map Fullscreen')}
+              aria-label={isMapFullScreen ? (isKa ? 'სრული ეკრანიდან გამოსვლა' : 'Exit Fullscreen') : (isKa ? 'სრული ეკრანი' : 'Fullscreen')}
+              className={`h-9 px-2.5 backdrop-blur-md rounded-xl shadow-lg border transition-all cursor-pointer active:scale-95 flex items-center gap-1.5 text-xs font-semibold ${
+                isMapFullScreen
+                  ? 'bg-slate-900/95 hover:bg-slate-800 text-white border-slate-700'
+                  : 'bg-white/95 hover:bg-white text-slate-700 hover:text-emerald-700 border-slate-200/90'
+              }`}
             >
-              {isMapFullScreen ? <ArrowsPointingInIcon className="w-4 h-4" /> : <ArrowsPointingOutIcon className="w-4 h-4" />}
+              {isMapFullScreen ? (
+                <>
+                  <ArrowsPointingInIcon className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">{isKa ? 'დახურვა' : 'Exit'}</span>
+                </>
+              ) : (
+                <ArrowsPointingOutIcon className="w-4 h-4 shrink-0" />
+              )}
             </button>
           </div>
 
@@ -1511,22 +1711,89 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   );
     
   return (
-      <main className={`module-dashboard flex-1 bg-slate-50 overflow-y-auto ${isMapFullScreen ? 'p-0' : 'p-4 md:p-8'} safe-area-bottom`}>
-        <div className={isMapFullScreen ? "h-full w-full" : "max-w-7xl mx-auto space-y-6 md:space-y-8 pb-24 md:pb-8"}>
+      <main className={`module-dashboard flex-1 bg-slate-50 dark:bg-slate-950 overflow-y-auto overflow-x-hidden ${isMapFullScreen ? 'p-0' : 'p-4 md:p-6 lg:p-8'} safe-area-bottom`}>
+        <div className={isMapFullScreen ? "h-full w-full" : "max-w-6xl mx-auto space-y-5 pb-20 lg:pb-8"}>
           {isMapFullScreen ? (
             renderMapSection()
           ) : (
             <>
-            <div className="flex justify-between items-end">
-                <div className="h-40 md:h-52 w-full rounded-[2.5rem] bg-cover bg-center bg-no-repeat p-6 md:p-10 flex flex-col justify-center text-white relative shadow-2xl overflow-hidden group" style={{ backgroundImage: "linear-gradient(rgba(0,0,0,0.4), rgba(0,0,0,0.5)), url('https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&q=80&w=2000')" }}>
-                    <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-500"></div>
-                    <div className="relative z-10">
-                        <h2 className="text-2xl md:text-4xl font-black tracking-tighter uppercase" style={{textShadow: '0 4px 12px rgba(0,0,0,0.5)'}}>{t('dash.title')}</h2>
-                        <p className="mt-2 text-sm md:text-lg text-white/90 font-medium max-w-lg" style={{textShadow: '0 2px 6px rgba(0,0,0,0.5)'}}>{t('dash.subtitle')}</p>
+            <div className="relative z-[1150] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm min-h-[168px] md:min-h-[196px] flex flex-col justify-end">
+                {/* Sunset plantation photography with measured contrast scrim */}
+                <div className="absolute inset-0 rounded-2xl overflow-hidden bg-gradient-to-br from-emerald-950 via-slate-900 to-amber-950 pointer-events-none">
+                    <img
+                      src="/src/assets/images/dashboard_sunset_plantation_1797859765150.jpg"
+                      alt={isKa ? 'პლანტაცია მზის ჩასვლისას' : 'Plantation at sunset'}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-950/55 to-slate-950/40" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-slate-950/15" />
+                </div>
+
+                <div className="relative z-10 p-5 md:p-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs font-medium text-amber-200/90">
+                            <span>{roleDisplayLabel}</span>
+                            {activeOrgObj?.name && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">{activeOrgObj.name}</span>
+                              </>
+                            )}
+                        </div>
+                        <h2 className="mt-1 text-2xl md:text-3xl font-bold tracking-tight text-white text-balance">
+                            {props.currentUser && !props.currentUser.isGuest
+                              ? (isKa ? `გამარჯობა, ${props.currentUser.name?.split(' ')[0] || ''}` : `Welcome back, ${props.currentUser.name?.split(' ')[0] || ''}`)
+                              : t('dash.title')}
+                        </h2>
+                        <p className="mt-1 text-xs md:text-sm text-slate-200/85">
+                            {isKa ? 'თქვენი პერსონალური სამუშაო გარემო და პლანტაციის მიმოხილვა' : 'Your personal workspace and plantation overview'}
+                        </p>
                     </div>
-                    <button onClick={() => setIsManageModalOpen(true)} className="absolute bottom-6 right-6 bg-white/20 hover:bg-white/40 backdrop-blur-xl border border-white/30 text-white px-4 py-2 rounded-2xl text-xs font-black uppercase tracking-widest transition-all hover:scale-105 active:scale-95 shadow-xl cursor-pointer">
-                        <WrenchScrewdriverIcon className="h-4 w-4 mr-2 inline-block" /> {t('dash.layout.btn')}
-                    </button>
+
+                    <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+                        {canToggleInlineMap && (
+                          <button
+                            type="button"
+                            onClick={() => setShowInlineMap(v => !v)}
+                            className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 backdrop-blur-md transition-colors cursor-pointer ${
+                              showInlineMap
+                                ? 'bg-white/25 border-white/40 text-white'
+                                : 'bg-slate-950/45 border-white/20 text-white/90 hover:bg-slate-950/65 hover:text-white'
+                            }`}
+                          >
+                            <Compass className="w-4 h-4 shrink-0" />
+                            <span>{showInlineMap ? (isKa ? 'რუკის დამალვა' : 'Hide Map') : (isKa ? 'რუკის ჩვენება' : 'Show Map')}</span>
+                          </button>
+                        )}
+
+                        <div className="relative group/ws">
+                            <button
+                              type="button"
+                              onClick={() => setIsManageModalOpen(true)}
+                              aria-describedby="workspace-builder-tooltip"
+                              className="min-h-[42px] px-4.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white border border-emerald-400/50 shadow-lg shadow-slate-950/40 text-xs font-bold tracking-wide flex items-center gap-2 transition-all cursor-pointer"
+                            >
+                              <LayoutGrid className="w-4 h-4 shrink-0" />
+                              <span>Workspace</span>
+                            </button>
+
+                            <div
+                              id="workspace-builder-tooltip"
+                              role="tooltip"
+                              className="pointer-events-none opacity-0 translate-y-1 group-hover/ws:opacity-100 group-hover/ws:translate-y-0 group-focus-within/ws:opacity-100 group-focus-within/ws:translate-y-0 transition-all duration-150 absolute right-0 top-full mt-2.5 w-72 sm:w-80 z-[1200] rounded-xl bg-slate-950/95 text-slate-100 border border-slate-700/80 shadow-2xl p-3.5 text-left backdrop-blur-md"
+                            >
+                              <p className="text-xs font-bold text-emerald-400">
+                                {isKa ? 'შექმენი შენი სამუშაო გარემო' : 'Build Your Personal Workspace'}
+                              </p>
+                              <p className="mt-1 text-[11px] leading-relaxed text-slate-200/90">
+                                {isKa
+                                  ? 'აქედან ქმნით და აწყობთ თქვენს პერსონალურ დაშბორდს — ჩართეთ ან გამორთეთ ვიჯეტები, შეცვალეთ ზომები და დაალაგეთ სამუშაო ბლოკები.'
+                                  : 'Create and tailor your own workspace here — show or hide widgets, adjust card widths, and arrange your daily tools.'}
+                              </p>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -1547,39 +1814,66 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               />
             )}
 
-            {/* TOP POSITION MAP */}
-            {canShowDashboardMap && mapPosition === 'top' && renderMapSection()}
+            {/* OPT-IN INLINE MAP */}
+            {canShowDashboardMap && renderMapSection()}
 
-            {/* WITH PROFILE POSITION MAP (UPPER WITH PROFILE TOOL WIDGET!) */}
-            {canShowDashboardMap && mapPosition === 'with_profile' && renderMapSection()}
-
-            {/* UPPER POSITION MAP (MOVED UPPER ABOVE WIDGETS!) */}
-            {canShowDashboardMap && mapPosition === 'upper' && renderMapSection()}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
-                {sortedWidgets.map(widget => (
-                    <DashboardWidgetCard
-                        key={widget.id}
-                        widget={widget}
-                        onOpenWindow={(w) => setExpandedWidget(w)}
-                        onUpdateDimensions={handleUpdateDimensions}
-                        onMoveToTop={handleMoveToTop}
-                        onMoveStep={handleMoveStep}
-                        onHideWidget={handleToggleWidgetVisible}
-                        onDragStart={handleDragStart}
-                        onDragOver={handleDragOver}
-                        onDragLeave={handleDragLeave}
-                        onDrop={handleDropOnWidget}
-                        isDragOver={dragOverWidgetId === widget.id}
-                        isDragged={draggedWidgetId === widget.id}
+            {sortedWidgets.length === 0 ? (
+                <div className="bg-white dark:bg-slate-900 rounded-3xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center flex flex-col items-center justify-center gap-3">
+                    <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                        {isKa ? 'დაფაზე ამჟამად არცერთი ვიჯეტი არ არის ჩართული' : 'No widgets are currently visible on your dashboard'}
+                    </p>
+                    <p className="text-xs text-slate-500 max-w-md">
+                        {isKa
+                            ? 'გახსენით სამუშაო სივრცის პარამეტრები და ჩართეთ თქვენთვის სასურველი ვიჯეტები.'
+                            : 'Open Workspace Manager to enable the widgets you want on your dashboard.'}
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => setIsManageModalOpen(true)}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                     >
-                        {renderWidget(widget)}
-                    </DashboardWidgetCard>
-                ))}
-            </div>
+                        {isKa ? 'სამუშაო სივრცის გახსნა' : 'Open Workspace Manager'}
+                    </button>
+                </div>
+            ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 grid-flow-row-dense gap-4 md:gap-5 items-stretch">
+                    {sortedWidgets.map((widget, idx) => (
+                        <DashboardWidgetCard
+                            key={widget.id}
+                            widget={widget}
+                            widgetLabel={getWidgetTitle(widget.type, widget.title, t)}
+                            canMoveUp={idx > 0}
+                            canMoveDown={idx < sortedWidgets.length - 1}
+                            onOpenWindow={(w) => setExpandedWidget(w)}
+                            onOpenModule={handleOpenWidgetModule}
+                            onUpdateDimensions={handleUpdateDimensions}
+                            onMoveToTop={handleMoveToTop}
+                            onMoveStep={handleMoveStep}
+                            onHideWidget={handleToggleWidgetVisible}
+                            onPointerDragStart={handlePointerDragStart}
+                            isDragOver={dragOverWidgetId === widget.id}
+                            dropPosition={dragOverWidgetId === widget.id ? dragDropPosition : null}
+                            isDragged={draggedWidgetId === widget.id}
+                        >
+                            {renderWidget(widget)}
+                        </DashboardWidgetCard>
+                    ))}
+                </div>
+            )}
 
-            {/* BOTTOM POSITION MAP */}
-            {canShowDashboardMap && mapPosition === 'bottom' && renderMapSection()}
+            {/* Floating cursor preview while dragging a widget via 6-dots handle */}
+            {dragGhost && (
+                <div
+                    style={{
+                        left: `${dragGhost.x + 14}px`,
+                        top: `${dragGhost.y + 14}px`
+                    }}
+                    className="fixed z-[9999] pointer-events-none px-3.5 py-2 rounded-2xl bg-slate-900/95 text-white text-xs font-bold shadow-2xl border border-emerald-400/50 flex items-center gap-2 backdrop-blur-md"
+                >
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="max-w-[220px] truncate">{dragGhost.title}</span>
+                </div>
+            )}
             </>
           )}
         </div>
@@ -1771,7 +2065,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
             mapPosition={mapPosition}
             onUpdateMapPosition={handleSetMapPosition}
             onboardingStatus={onboardingStatus}
-            allowedWidgetTypes={allowedRoleWidgets}
+            allowedWidgetTypes={effectiveAllowedWidgets}
         />
 
         {activeOrgId && (

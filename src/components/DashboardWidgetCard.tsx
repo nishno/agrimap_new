@@ -1,36 +1,56 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import type { DashboardWidget } from '../types';
-import { 
-    GripVertical, Maximize2, MoveHorizontal, MoveVertical, 
-    ArrowUpToLine, ChevronUp, ChevronDown, Check, MoreVertical, EyeOff
+import {
+    GripVertical, Maximize2, MoveHorizontal, MoveVertical,
+    ArrowUpToLine, ChevronUp, ChevronDown, MoreVertical, X,
+    ExternalLink, RotateCcw
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
+import {
+    useSmartAnchorPosition,
+    computeSafeDropdownPlacement,
+    type SmartAnchorSlot
+} from '../utils/smartCollisionLayout';
 
 interface DashboardWidgetCardProps {
     widget: DashboardWidget;
+    widgetLabel?: string;
+    canMoveUp?: boolean;
+    canMoveDown?: boolean;
     isDragged?: boolean;
     isDragOver?: boolean;
-    onDragStart: (e: React.DragEvent, id: string) => void;
-    onDragOver: (e: React.DragEvent, id: string) => void;
-    onDragLeave: (e: React.DragEvent, id: string) => void;
-    onDrop: (e: React.DragEvent, id: string) => void;
+    dropPosition?: 'before' | 'after' | null;
+    onPointerDragStart: (e: React.PointerEvent, widget: DashboardWidget) => void;
     onOpenWindow: (widget: DashboardWidget) => void;
-    onUpdateDimensions: (id: string, colSpan?: 1 | 2 | 3, heightPx?: number) => void;
+    onOpenModule?: (widget: DashboardWidget) => void;
+    onUpdateDimensions: (id: string, colSpan?: 1 | 2 | 3, heightPx?: number | null) => void;
     onMoveToTop?: (id: string) => void;
     onMoveStep?: (id: string, direction: 'up' | 'down') => void;
     onHideWidget?: (id: string) => void;
     children: React.ReactNode;
 }
 
+const RAIL_SLOT_PRIORITY: SmartAnchorSlot[] = [
+    'top-right',
+    'below-header-right',
+    'mid-right',
+    'bottom-right',
+    'outer-right-mid',
+    'top-left',
+    'mid-left',
+    'bottom-left',
+];
+
 export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
     widget,
+    canMoveUp = true,
+    canMoveDown = true,
     isDragged,
     isDragOver,
-    onDragStart,
-    onDragOver,
-    onDragLeave,
-    onDrop,
+    dropPosition,
+    onPointerDragStart,
     onOpenWindow,
+    onOpenModule,
     onUpdateDimensions,
     onMoveToTop,
     onMoveStep,
@@ -40,27 +60,50 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
     const { t, language } = useLanguage();
     const isKa = language === 'ka';
     const cardRef = useRef<HTMLDivElement>(null);
+    const railRef = useRef<HTMLDivElement>(null);
+    const menuTriggerRef = useRef<HTMLButtonElement>(null);
+    const didResizeDragRef = useRef(false);
+
     const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const [menuPlacement, setMenuPlacement] = useState<{ vertical: 'down' | 'up'; horizontal: 'left' | 'right' }>({
+        vertical: 'down',
+        horizontal: 'left',
+    });
     const [isResizing, setIsResizing] = useState(false);
     const [activeHandle, setActiveHandle] = useState<'left' | 'right' | 'bottom' | 'top' | 'corner' | null>(null);
+    const [liveSizePreview, setLiveSizePreview] = useState<{ span: 1 | 2 | 3; height?: number } | null>(null);
 
-    // Current dimensions
+    // Current persisted dimensions
     const colSpan = widget.colSpan || 1;
     const heightPx = widget.heightPx;
 
-    // Determine Tailwind grid column span classes
-    const colSpanClass = 
-        colSpan === 3 ? 'sm:col-span-2 lg:col-span-3' :
-        colSpan === 2 ? 'sm:col-span-2 lg:col-span-2' :
+    const { placement: railPlacement, style: railStyle, recalculate: recalculateRail } = useSmartAnchorPosition(
+        railRef,
+        cardRef,
+        [colSpan, heightPx, isMenuOpen],
+        RAIL_SLOT_PRIORITY
+    );
+
+    const dropdownPositionClass = useMemo(() => {
+        const horiz = menuPlacement.horizontal === 'right' ? 'left-full ml-2' : 'right-full mr-2';
+        const vert = menuPlacement.vertical === 'up' ? 'bottom-0' : 'top-0';
+        return `${horiz} ${vert}`;
+    }, [menuPlacement]);
+
+    // 3-column responsive grid span (matches Dashboard grid: grid-cols-1 md:grid-cols-2 lg:grid-cols-3)
+    const colSpanClass =
+        colSpan === 3 ? 'md:col-span-2 lg:col-span-3' :
+        colSpan === 2 ? 'md:col-span-2 lg:col-span-2' :
         'col-span-1';
 
-    // Live Resize Drag Handling for Edges
+    // Live pointer-drag edge & corner resizing
     const handlePointerDown = (
-        e: React.PointerEvent, 
+        e: React.PointerEvent,
         edge: 'left' | 'right' | 'bottom' | 'top' | 'corner'
     ) => {
         e.preventDefault();
         e.stopPropagation();
+        didResizeDragRef.current = false;
         setIsResizing(true);
         setActiveHandle(edge);
 
@@ -70,49 +113,73 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
         const startHeight = cardRef.current ? cardRef.current.offsetHeight : (heightPx || 340);
 
         let latestColSpan: 1 | 2 | 3 = startColSpan;
-        let latestHeight: number = startHeight;
+        let latestHeight: number | undefined = heightPx;
+        let hasVerticalChange = false;
+
+        setLiveSizePreview({ span: startColSpan, height: startHeight });
 
         const onPointerMove = (moveEv: PointerEvent) => {
             const deltaX = moveEv.clientX - startX;
             const deltaY = moveEv.clientY - startY;
 
-            // Handle horizontal resizing (Right / Left edges & Corner)
+            if (Math.abs(deltaX) > 5 || Math.abs(deltaY) > 5) {
+                didResizeDragRef.current = true;
+            }
+
             if (edge === 'right' || edge === 'corner') {
-                if (deltaX > 140) {
-                    latestColSpan = Math.min(3, startColSpan + 2) as 1 | 2 | 3;
-                } else if (deltaX > 60) {
-                    latestColSpan = Math.min(3, startColSpan + 1) as 1 | 2 | 3;
-                } else if (deltaX < -140) {
-                    latestColSpan = Math.max(1, startColSpan - 2) as 1 | 2 | 3;
-                } else if (deltaX < -60) {
-                    latestColSpan = Math.max(1, startColSpan - 1) as 1 | 2 | 3;
+                let nextSpan = startColSpan;
+                if (deltaX > 150) {
+                    nextSpan = Math.min(3, startColSpan + 2) as 1 | 2 | 3;
+                } else if (deltaX > 55) {
+                    nextSpan = Math.min(3, startColSpan + 1) as 1 | 2 | 3;
+                } else if (deltaX < -150) {
+                    nextSpan = Math.max(1, startColSpan - 2) as 1 | 2 | 3;
+                } else if (deltaX < -55) {
+                    nextSpan = Math.max(1, startColSpan - 1) as 1 | 2 | 3;
+                }
+                if (nextSpan !== latestColSpan) {
+                    latestColSpan = nextSpan;
+                    onUpdateDimensions(widget.id, latestColSpan, latestHeight);
                 }
             } else if (edge === 'left') {
-                if (deltaX < -140) {
-                    latestColSpan = Math.min(3, startColSpan + 2) as 1 | 2 | 3;
-                } else if (deltaX < -60) {
-                    latestColSpan = Math.min(3, startColSpan + 1) as 1 | 2 | 3;
-                } else if (deltaX > 140) {
-                    latestColSpan = Math.max(1, startColSpan - 2) as 1 | 2 | 3;
-                } else if (deltaX > 60) {
-                    latestColSpan = Math.max(1, startColSpan - 1) as 1 | 2 | 3;
+                let nextSpan = startColSpan;
+                if (deltaX < -150) {
+                    nextSpan = Math.min(3, startColSpan + 2) as 1 | 2 | 3;
+                } else if (deltaX < -55) {
+                    nextSpan = Math.min(3, startColSpan + 1) as 1 | 2 | 3;
+                } else if (deltaX > 150) {
+                    nextSpan = Math.max(1, startColSpan - 2) as 1 | 2 | 3;
+                } else if (deltaX > 55) {
+                    nextSpan = Math.max(1, startColSpan - 1) as 1 | 2 | 3;
+                }
+                if (nextSpan !== latestColSpan) {
+                    latestColSpan = nextSpan;
+                    onUpdateDimensions(widget.id, latestColSpan, latestHeight);
                 }
             }
 
-            // Handle vertical resizing (Bottom / Top edges & Corner)
             if (edge === 'bottom' || edge === 'corner') {
-                const newH = Math.max(220, Math.min(900, startHeight + deltaY));
-                latestHeight = Math.round(newH);
+                hasVerticalChange = true;
+                const newH = Math.max(200, Math.min(960, Math.round(startHeight + deltaY)));
+                latestHeight = newH;
                 if (cardRef.current) {
-                    cardRef.current.style.minHeight = `${latestHeight}px`;
+                    cardRef.current.style.height = `${newH}px`;
+                    cardRef.current.style.minHeight = `${newH}px`;
                 }
             } else if (edge === 'top') {
-                const newH = Math.max(220, Math.min(900, startHeight - deltaY));
-                latestHeight = Math.round(newH);
+                hasVerticalChange = true;
+                const newH = Math.max(200, Math.min(960, Math.round(startHeight - deltaY)));
+                latestHeight = newH;
                 if (cardRef.current) {
-                    cardRef.current.style.minHeight = `${latestHeight}px`;
+                    cardRef.current.style.height = `${newH}px`;
+                    cardRef.current.style.minHeight = `${newH}px`;
                 }
             }
+
+            setLiveSizePreview({
+                span: latestColSpan,
+                height: hasVerticalChange ? latestHeight : startHeight
+            });
         };
 
         const cleanup = () => {
@@ -122,7 +189,11 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
             window.removeEventListener('blur', cleanup);
             setIsResizing(false);
             setActiveHandle(null);
-            onUpdateDimensions(widget.id, latestColSpan, latestHeight);
+            setLiveSizePreview(null);
+            if (didResizeDragRef.current) {
+                onUpdateDimensions(widget.id, latestColSpan, hasVerticalChange ? latestHeight : heightPx);
+            }
+            window.requestAnimationFrame(recalculateRail);
         };
 
         window.addEventListener('pointermove', onPointerMove);
@@ -131,262 +202,366 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
         window.addEventListener('blur', cleanup);
     };
 
-    // Quick click on side arrow toggles column width
     const handleSideClick = (e: React.MouseEvent) => {
         e.stopPropagation();
-        const nextColSpan = (colSpan % 3 + 1) as 1 | 2 | 3;
+        if (didResizeDragRef.current) {
+            didResizeDragRef.current = false;
+            return;
+        }
+        const nextColSpan = ((colSpan % 3) + 1) as 1 | 2 | 3;
         onUpdateDimensions(widget.id, nextColSpan, heightPx);
     };
 
-    // Quick click on vertical arrow toggles height preset
     const handleVerticalClick = (e: React.MouseEvent) => {
         e.stopPropagation();
-        const currentH = heightPx || 340;
-        let nextH = 340;
-        if (currentH < 300) nextH = 380;
-        else if (currentH < 440) nextH = 540;
-        else nextH = 260;
-        onUpdateDimensions(widget.id, colSpan, nextH);
+        if (didResizeDragRef.current) {
+            didResizeDragRef.current = false;
+            return;
+        }
+        const currentH = heightPx || (cardRef.current?.offsetHeight ?? 340);
+        if (currentH < 300) {
+            onUpdateDimensions(widget.id, colSpan, 400);
+        } else if (currentH < 480) {
+            onUpdateDimensions(widget.id, colSpan, 580);
+        } else {
+            onUpdateDimensions(widget.id, colSpan, null);
+        }
+    };
+
+    const handleToggleMenu = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        setIsMenuOpen((prev) => {
+            const next = !prev;
+            if (next && menuTriggerRef.current) {
+                const preferredSide = railPlacement?.side === 'left' ? 'right' : 'left';
+                const safePos = computeSafeDropdownPlacement(
+                    menuTriggerRef.current.getBoundingClientRect(),
+                    220,
+                    310,
+                    preferredSide
+                );
+                setMenuPlacement(safePos);
+            }
+            return next;
+        });
     };
 
     return (
         <div
             ref={cardRef}
             id={`dashboard-widget-${widget.id}`}
-            draggable={false}
-            onDragOver={(e) => onDragOver(e, widget.id)}
-            onDragLeave={(e) => onDragLeave(e, widget.id)}
-            onDrop={(e) => onDrop(e, widget.id)}
-            style={{ minHeight: heightPx ? `${heightPx}px` : undefined }}
+            data-dashboard-widget-id={widget.id}
+            onMouseEnter={recalculateRail}
+            onFocusCapture={recalculateRail}
+            style={
+                heightPx
+                    ? { height: `${heightPx}px`, minHeight: `${heightPx}px` }
+                    : undefined
+            }
             className={`relative group/card transition-all duration-200 flex flex-col ${colSpanClass} ${
-                isDragged ? 'opacity-30 scale-[0.98]' : ''
+                isMenuOpen ? 'z-40' : isResizing ? 'z-30' : 'hover:z-20'
             } ${
-                isDragOver ? 'ring-4 ring-indigo-500 ring-offset-4 rounded-[2.6rem] scale-[1.01]' : ''
+                isDragged ? 'opacity-40 scale-[0.98] ring-2 ring-dashed ring-emerald-500 rounded-[2.2rem]' : ''
+            } ${
+                isDragOver ? 'ring-4 ring-emerald-500 ring-offset-2 rounded-[2.2rem] scale-[1.01]' : ''
+            } ${
+                isResizing ? 'ring-2 ring-indigo-500/80 ring-offset-2 rounded-[2.2rem] select-none' : ''
             }`}
         >
-            {/* INLINE TOP-RIGHT MICRO-CONTROLS (ALWAYS VISIBLE & TOUCH FRIENDLY ON TABLETS & PHONES) */}
-            <div className="absolute top-3 sm:top-4 right-3 sm:right-4 z-30 flex items-center gap-1 bg-white/95 hover:bg-white backdrop-blur-md px-1.5 py-1 rounded-2xl shadow-md border border-slate-200/90 transition-opacity opacity-90 lg:opacity-0 lg:group-hover/card:opacity-100 touch-manipulation">
-                {/* One-Tap Move Up for Tablets & Mobile */}
-                {onMoveStep && (
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onMoveStep(widget.id, 'up');
-                        }}
-                        title={t('dash.card.move_up') || 'Move Up'}
-                        className="p-1.5 text-slate-500 hover:text-indigo-600 rounded-lg hover:bg-slate-100 active:bg-indigo-100 transition-colors cursor-pointer min-w-[28px] min-h-[28px] flex items-center justify-center"
-                    >
-                        <ChevronUp size={14} />
-                    </button>
-                )}
-
-                {/* One-Tap Move Down for Tablets & Mobile */}
-                {onMoveStep && (
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onMoveStep(widget.id, 'down');
-                        }}
-                        title={t('dash.card.move_down') || 'Move Down'}
-                        className="p-1.5 text-slate-500 hover:text-indigo-600 rounded-lg hover:bg-slate-100 active:bg-indigo-100 transition-colors cursor-pointer min-w-[28px] min-h-[28px] flex items-center justify-center"
-                    >
-                        <ChevronDown size={14} />
-                    </button>
-                )}
-
-                {/* Drag Handle to Move & Reorder on Desktop */}
-                <button
-                    type="button"
-                    draggable
-                    onDragStart={(e) => onDragStart(e, widget.id)}
-                    title={t('dash.card.drag_to_move')}
-                    className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 cursor-grab active:cursor-grabbing transition-colors hidden sm:flex items-center justify-center"
+            {/* DROP TARGET INDICATOR BADGE WHEN DRAGGING ANOTHER WIDGET OVER THIS CARD */}
+            {isDragOver && (
+                <div
+                    className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-bold shadow-lg flex items-center gap-1.5 ${
+                        dropPosition === 'after' ? 'bottom-3' : 'top-3'
+                    }`}
                 >
-                    <GripVertical size={13} />
-                </button>
+                    <span>
+                        {dropPosition === 'after'
+                            ? (isKa ? 'ჩასმა ამ ვიჯეტის შემდეგ' : 'Drop after this widget')
+                            : (isKa ? 'ჩასმა ამ ადგილას' : 'Drop here')}
+                    </span>
+                </div>
+            )}
 
-                {/* Move / Order Quick Options Menu */}
+            {/* COMPACT VERTICAL 3-BUTTON RAIL: 1) X Hide, 2) 3-Dots Side Menu, 3) 6-Dots Easy Drag */}
+            <div
+                ref={railRef}
+                data-smart-floating="self"
+                style={railStyle}
+                className={`absolute z-30 flex flex-col items-center gap-0.5 bg-white/95 dark:bg-slate-900/95 hover:bg-white dark:hover:bg-slate-900 backdrop-blur-md p-1 rounded-xl shadow-lg border border-slate-200/90 dark:border-slate-700/90 transition-[opacity,top,left] duration-150 touch-manipulation ${
+                    isMenuOpen || isDragged
+                        ? 'opacity-100'
+                        : 'opacity-90 lg:opacity-0 lg:group-hover/card:opacity-100 lg:focus-within:opacity-100'
+                }`}
+            >
+                {/* 1. Hide / Remove from Dashboard (X) */}
+                {onHideWidget && (
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setIsMenuOpen(false);
+                            onHideWidget(widget.id);
+                        }}
+                        title={isKa ? 'დაშბორდიდან გაქრობა' : 'Hide from dashboard'}
+                        aria-label={isKa ? 'დაშბორდიდან გაქრობა' : 'Hide from dashboard'}
+                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
+                    >
+                        <X size={14} />
+                    </button>
+                )}
+
+                {/* 2. 3-Dots Side Popover (1x/2x/3x, Up/Down/Top, Open in Big Window, Go to Module) */}
                 <div className="relative">
                     <button
+                        ref={menuTriggerRef}
                         type="button"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            setIsMenuOpen(prev => !prev);
-                        }}
-                        title={t('dash.card.move_top')}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer min-w-[28px] min-h-[28px] flex items-center justify-center"
+                        onClick={handleToggleMenu}
+                        title={isKa ? 'პარამეტრები (ზომა, გადაადგილება, მოდული)' : 'Widget options (size, move, module)'}
+                        aria-label={isKa ? 'ვიჯეტის პარამეტრები' : 'Widget options'}
+                        aria-expanded={isMenuOpen}
+                        className={`w-7 h-7 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                            isMenuOpen
+                                ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
                     >
                         <MoreVertical size={14} />
                     </button>
+
                     {isMenuOpen && (
                         <>
-                            {/* Touch backdrop to close menu cleanly */}
-                            <div 
-                                className="fixed inset-0 z-40 bg-transparent" 
+                            <div
+                                data-smart-ignore="true"
+                                className="fixed inset-0 z-40 bg-transparent"
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     setIsMenuOpen(false);
-                                }} 
+                                }}
                             />
-                            <div 
-                                className="absolute right-0 top-full mt-1.5 w-48 bg-white rounded-2xl shadow-2xl border border-slate-200 p-1.5 z-50 text-slate-700 text-xs font-bold animate-in fade-in zoom-in-95 duration-100"
+                            <div
+                                className={`absolute ${dropdownPositionClass} w-56 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-1.5 z-50 text-slate-700 dark:text-slate-200 text-xs font-semibold animate-in fade-in zoom-in-95 duration-100`}
                             >
+                                {/* Width 1x / 2x / 3x */}
+                                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                    {isKa ? 'სიგანე' : t('dash.card.width')}
+                                </div>
+                                <div className="flex gap-1 px-1 pb-1.5">
+                                    {([1, 2, 3] as const).map((w) => (
+                                        <button
+                                            key={w}
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                onUpdateDimensions(widget.id, w, heightPx);
+                                                setIsMenuOpen(false);
+                                            }}
+                                            className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                                colSpan === w
+                                                    ? 'bg-emerald-600 text-white shadow-xs'
+                                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                            }`}
+                                        >
+                                            {w}x
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+                                {/* Move Up / Down / Top */}
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        onMoveToTop?.(widget.id);
-                                        setIsMenuOpen(false);
-                                    }}
-                                    className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-indigo-50 hover:text-indigo-600 rounded-xl transition-colors cursor-pointer"
-                                >
-                                    <ArrowUpToLine size={14} className="text-indigo-600" />
-                                    <span>{t('dash.card.move_top')}</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => {
+                                    disabled={!canMoveUp}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
                                         onMoveStep?.(widget.id, 'up');
                                         setIsMenuOpen(false);
                                     }}
-                                    className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-slate-50 rounded-xl transition-colors cursor-pointer"
+                                    className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors disabled:opacity-35 cursor-pointer"
                                 >
-                                    <ChevronUp size={14} className="text-slate-500" />
-                                    <span>{t('dash.card.move_up')}</span>
+                                    <ChevronUp size={14} className="text-slate-500 shrink-0" />
+                                    <span>{isKa ? 'ზემოთ აწევა' : t('dash.card.move_up')}</span>
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => {
+                                    disabled={!canMoveDown}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
                                         onMoveStep?.(widget.id, 'down');
                                         setIsMenuOpen(false);
                                     }}
-                                    className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-slate-50 rounded-xl transition-colors cursor-pointer"
+                                    className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors disabled:opacity-35 cursor-pointer"
                                 >
-                                    <ChevronDown size={14} className="text-slate-500" />
-                                    <span>{t('dash.card.move_down')}</span>
+                                    <ChevronDown size={14} className="text-slate-500 shrink-0" />
+                                    <span>{isKa ? 'ქვემოთ ჩამოწევა' : t('dash.card.move_down')}</span>
                                 </button>
-                            <div className="my-1 border-t border-slate-100" />
-                            <div className="px-2 py-1 text-[9px] font-black uppercase tracking-wider text-slate-400">{t('dash.card.width')}</div>
-                            <div className="flex gap-1 px-1">
-                                {[1, 2, 3].map(w => (
+                                <button
+                                    type="button"
+                                    disabled={!canMoveUp}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onMoveToTop?.(widget.id);
+                                        setIsMenuOpen(false);
+                                    }}
+                                    className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors disabled:opacity-35 cursor-pointer"
+                                >
+                                    <ArrowUpToLine size={14} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                                    <span>{isKa ? 'თავში ატანა' : t('dash.card.move_top')}</span>
+                                </button>
+
+                                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+                                {/* Open in Big Floating Window */}
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenWindow(widget);
+                                        setIsMenuOpen(false);
+                                    }}
+                                    className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-emerald-50 dark:hover:bg-emerald-500/15 hover:text-emerald-700 dark:hover:text-emerald-300 rounded-xl transition-colors cursor-pointer"
+                                >
+                                    <Maximize2 size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                    <span>{isKa ? 'დიდ ფანჯარაში გამოტანა' : 'Open in Big Window'}</span>
+                                </button>
+
+                                {/* Go to Full Module */}
+                                {onOpenModule && (
                                     <button
-                                        key={w}
                                         type="button"
-                                        onClick={() => {
-                                            onUpdateDimensions(widget.id, w as 1 | 2 | 3, heightPx);
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onOpenModule(widget);
                                             setIsMenuOpen(false);
                                         }}
-                                        className={`flex-1 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${
-                                            colSpan === w ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                        }`}
+                                        className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-sky-50 dark:hover:bg-sky-500/15 hover:text-sky-700 dark:hover:text-sky-300 rounded-xl transition-colors cursor-pointer"
                                     >
-                                        {w}x
+                                        <ExternalLink size={14} className="text-sky-600 dark:text-sky-400 shrink-0" />
+                                        <span>{isKa ? 'მოდულში გადასვლა' : 'Go to Module'}</span>
                                     </button>
-                                ))}
+                                )}
+
+                                {/* Reset Height if customized */}
+                                {heightPx && (
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onUpdateDimensions(widget.id, colSpan, null);
+                                            setIsMenuOpen(false);
+                                        }}
+                                        className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                                    >
+                                        <RotateCcw size={14} className="text-slate-500 shrink-0" />
+                                        <span>{isKa ? 'ავტო-სიმაღლე' : 'Reset Auto Height'}</span>
+                                    </button>
+                                )}
                             </div>
-                            {onHideWidget && (
-                                <>
-                                    <div className="my-1 border-t border-slate-100" />
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            onHideWidget(widget.id);
-                                            setIsMenuOpen(false);
-                                        }}
-                                        className="w-full flex items-center gap-2 px-2.5 py-2 text-left text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
-                                    >
-                                        <EyeOff size={14} className="text-rose-500" />
-                                        <span>{isKa ? 'დაფაზე დამალვა' : 'Hide from Dashboard'}</span>
-                                    </button>
-                                </>
-                            )}
-                        </div>
-                    </>
-                )}
+                        </>
+                    )}
                 </div>
 
-                {/* Open in Floating Window Button */}
-                <button
-                    type="button"
-                    onClick={() => onOpenWindow(widget)}
-                    title={t('dash.card.open_window')}
-                    className="p-1.5 text-indigo-600 hover:text-indigo-800 rounded-lg hover:bg-indigo-50 transition-colors cursor-pointer"
+                {/* 3. 6-Dots Drag Handle — Grab & move smoothly to ANY spot on Dashboard */}
+                <div
+                    role="button"
+                    tabIndex={0}
+                    onPointerDown={(e) => {
+                        setIsMenuOpen(false);
+                        onPointerDragStart(e, widget);
+                    }}
+                    title={isKa ? 'დააჭირეთ და გადაიტანეთ ნებისმიერ ადგილას დაშბორდზე' : 'Hold and drag anywhere on dashboard'}
+                    aria-label={isKa ? 'ვიჯეტის გადატანა' : 'Drag widget'}
+                    className={`w-7 h-7 flex items-center justify-center rounded-lg cursor-grab active:cursor-grabbing touch-none select-none transition-colors ${
+                        isDragged
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15'
+                    }`}
                 >
-                    <Maximize2 size={13} />
-                </button>
+                    <GripVertical size={15} />
+                </div>
             </div>
 
-            {/* LIVE RESIZING ARROWS ON SIDES (TOUCH & HOVER) */}
-            {/* RIGHT SIDE (Width Resize) */}
-            <div 
-                title={t('dash.card.resize_width')}
+            {/* LIVE RESIZE DIMENSION BADGE */}
+            {isResizing && liveSizePreview && (
+                <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-40 px-2.5 py-1 rounded-full bg-slate-900/90 text-white text-[11px] font-bold shadow-lg flex items-center gap-1.5">
+                    <span className="text-emerald-400">{liveSizePreview.span}x</span>
+                    {liveSizePreview.height && (
+                        <>
+                            <span className="opacity-40">·</span>
+                            <span>{liveSizePreview.height}px</span>
+                        </>
+                    )}
+                </div>
+            )}
+
+            {/* LIVE RESIZING HANDLES ON ALL SIDES & CORNER */}
+            <div
+                title={isKa ? 'გაჭიმეთ სიგანის შესაცვლელად' : t('dash.card.resize_width')}
                 onPointerDown={(e) => handlePointerDown(e, 'right')}
                 onClick={handleSideClick}
-                className="group/edge-r absolute -right-2 top-4 bottom-4 w-4 cursor-ew-resize z-20 flex items-center justify-center select-none"
+                className="group/edge-r absolute -right-2 top-5 bottom-5 w-4 cursor-ew-resize z-20 flex items-center justify-center select-none touch-none"
             >
-                <div className={`w-5 h-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -mr-1.5 ${
+                <div className={`w-5 h-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -mr-1 ${
                     activeHandle === 'right' ? 'opacity-100 scale-110' : 'opacity-0 group-hover/edge-r:opacity-100 hover:scale-110'
                 }`}>
                     <MoveHorizontal size={12} className="stroke-[2.5]" />
                 </div>
             </div>
 
-            {/* LEFT SIDE (Width Resize) */}
-            <div 
-                title={t('dash.card.resize_width')}
+            <div
+                title={isKa ? 'გაჭიმეთ სიგანის შესაცვლელად' : t('dash.card.resize_width')}
                 onPointerDown={(e) => handlePointerDown(e, 'left')}
                 onClick={handleSideClick}
-                className="group/edge-l absolute -left-2 top-4 bottom-4 w-4 cursor-ew-resize z-20 flex items-center justify-center select-none"
+                className="group/edge-l absolute -left-2 top-5 bottom-5 w-4 cursor-ew-resize z-20 flex items-center justify-center select-none touch-none"
             >
-                <div className={`w-5 h-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -ml-1.5 ${
+                <div className={`w-5 h-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -ml-1 ${
                     activeHandle === 'left' ? 'opacity-100 scale-110' : 'opacity-0 group-hover/edge-l:opacity-100 hover:scale-110'
                 }`}>
                     <MoveHorizontal size={12} className="stroke-[2.5]" />
                 </div>
             </div>
 
-            {/* BOTTOM SIDE (Height Resize) */}
-            <div 
-                title={t('dash.card.resize_height')}
+            <div
+                title={isKa ? 'გაჭიმეთ სიმაღლის შესაცვლელად' : t('dash.card.resize_height')}
                 onPointerDown={(e) => handlePointerDown(e, 'bottom')}
                 onClick={handleVerticalClick}
-                className="group/edge-b absolute -bottom-2 left-6 right-6 h-4 cursor-ns-resize z-20 flex items-center justify-center select-none"
+                className="group/edge-b absolute -bottom-2 left-6 right-6 h-4 cursor-ns-resize z-20 flex items-center justify-center select-none touch-none"
             >
-                <div className={`h-5 w-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -mb-1.5 ${
+                <div className={`h-5 w-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -mb-1 ${
                     activeHandle === 'bottom' ? 'opacity-100 scale-110' : 'opacity-0 group-hover/edge-b:opacity-100 hover:scale-110'
                 }`}>
                     <MoveVertical size={12} className="stroke-[2.5]" />
                 </div>
             </div>
 
-            {/* TOP SIDE (Height Resize) */}
-            <div 
-                title={t('dash.card.resize_height')}
+            <div
+                title={isKa ? 'გაჭიმეთ სიმაღლის შესაცვლელად' : t('dash.card.resize_height')}
                 onPointerDown={(e) => handlePointerDown(e, 'top')}
                 onClick={handleVerticalClick}
-                className="group/edge-t absolute -top-2 left-6 right-6 h-4 cursor-ns-resize z-20 flex items-center justify-center select-none"
+                className="group/edge-t absolute -top-2 left-6 right-14 h-3.5 cursor-ns-resize z-20 flex items-center justify-center select-none touch-none"
             >
-                <div className={`h-5 w-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -mt-1.5 ${
+                <div className={`h-5 w-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -mt-1 ${
                     activeHandle === 'top' ? 'opacity-100 scale-110' : 'opacity-0 group-hover/edge-t:opacity-100 hover:scale-110'
                 }`}>
                     <MoveVertical size={12} className="stroke-[2.5]" />
                 </div>
             </div>
 
-            {/* BOTTOM-RIGHT CORNER (Simultaneous Width & Height) */}
-            <div 
-                title={t('dash.card.resize_corner')}
+            <div
+                title={isKa ? 'ზომის შეცვლა (სიგანე და სიმაღლე)' : t('dash.card.resize_corner')}
                 onPointerDown={(e) => handlePointerDown(e, 'corner')}
-                className="group/corner absolute -bottom-1.5 -right-1.5 w-5 h-5 cursor-nwse-resize z-20 flex items-center justify-center select-none"
+                className="group/corner absolute -bottom-1.5 -right-1.5 w-6 h-6 cursor-nwse-resize z-30 flex items-center justify-center select-none touch-none"
             >
-                <div className={`w-3.5 h-3.5 bg-indigo-600/80 rounded-full transition-all duration-150 ${
-                    activeHandle === 'corner' ? 'opacity-100 scale-125 bg-indigo-600 ring-2 ring-indigo-300' : 'opacity-0 group-hover/corner:opacity-100 hover:scale-125'
+                <div className={`w-3.5 h-3.5 rounded-full bg-indigo-600/85 shadow-sm transition-all duration-150 ${
+                    activeHandle === 'corner'
+                        ? 'opacity-100 scale-125 bg-indigo-600 ring-2 ring-indigo-300'
+                        : 'opacity-40 lg:opacity-0 lg:group-hover/card:opacity-80 group-hover/corner:opacity-100 group-hover/corner:scale-125'
                 }`} />
             </div>
 
             {/* WIDGET BODY */}
-            <div className="flex-1 flex flex-col h-full">
+            <div className={`flex-1 flex flex-col min-h-0 h-full ${heightPx ? 'overflow-y-auto custom-scrollbar rounded-[2.2rem]' : ''}`}>
                 {children}
             </div>
         </div>

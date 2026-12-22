@@ -415,31 +415,31 @@ service cloud.firestore {
 
     match /{collection}/{docId} {
       allow list: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets', 'messagingChannels', 'messagingGroups', 'messagingCampaigns', 'messagingLogs', 'messagingLinkTokens']) && (
         isAdmin() || 
         (resource != null && (isMemberOf(resource.data.get('organizationId', null)) || resource.data.get('createdBy', '') == request.auth.uid))
       );
       allow get: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets', 'messagingChannels', 'messagingGroups', 'messagingCampaigns', 'messagingLogs', 'messagingLinkTokens']) && (
         isAdmin() ||
         resource == null || 
         isMemberOf(resource.data.get('organizationId', null)) ||
         resource.data.get('createdBy', '') == request.auth.uid
       );
       allow create: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets', 'messagingChannels', 'messagingGroups', 'messagingCampaigns', 'messagingLogs', 'messagingLinkTokens']) && (
         isAdmin() ||
         isMemberOf(request.resource.data.get('organizationId', null)) ||
         request.resource.data.get('createdBy', '') == request.auth.uid
       );
       allow update: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets', 'messagingChannels', 'messagingGroups', 'messagingCampaigns', 'messagingLogs', 'messagingLinkTokens']) && (
         isAdmin() ||
         isMemberOf(resource.data.get('organizationId', null)) ||
         resource.data.get('createdBy', '') == request.auth.uid
       );
       allow delete: if isAuthenticated() && 
-        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets']) && (
+        !(collection in ['alerts', 'cropVarieties', 'listings', 'bids', 'reviews', 'forumPosts', 'deviceRegistry', 'systemNotifications', 'agronomistDiagnoses', 'liveTelemetry', 'soilTelemetry', 'joinRequests', 'clinicalRecords', 'workerActivities', 'partnerProfiles', 'feedbackTickets', 'knowledgeIndex', 'privateAiRequests', 'aiWallets', 'messagingChannels', 'messagingGroups', 'messagingCampaigns', 'messagingLogs', 'messagingLinkTokens']) && (
         isAdmin() ||
         isOrgAdmin(resource.data.get('organizationId', null)) ||
         resource.data.get('createdBy', '') == request.auth.uid
@@ -1153,6 +1153,100 @@ service cloud.firestore {
 
     match /admin_daily_digests/{digestId} {
       allow get, list, create, update, delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // WhatsApp & Telegram Channels, Delegated RBAC, Groups & Ad Engine
+    // ===============================================================
+    function isValidMessagingChannel(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'telegramEnabled', 'whatsappEnabled', 'allowedManagerUserIds', 'updatedAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.organizationId is string && data.organizationId.size() > 0 && data.organizationId.size() <= 128 &&
+        data.telegramEnabled is bool &&
+        data.whatsappEnabled is bool &&
+        data.allowedManagerUserIds is list && data.allowedManagerUserIds.size() <= 100 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isDelegatedChannelManager(data) {
+      return isAuthenticated() &&
+        data != null &&
+        request.auth.uid in data.get('allowedManagerUserIds', []);
+    }
+
+    match /messagingChannels/{channelId} {
+      allow get: if isAuthenticated() && (
+        isAdmin() ||
+        resource == null ||
+        isMemberOf(existing().organizationId) ||
+        isDelegatedChannelManager(existing())
+      );
+      allow list: if isAuthenticated() && (
+        isAdmin() ||
+        isMemberOf(existing().organizationId) ||
+        isDelegatedChannelManager(existing())
+      );
+      allow create: if isAuthenticated() &&
+        isValidMessagingChannel(incoming()) &&
+        incoming().id == channelId && (
+          isAdmin() ||
+          isOrgAdmin(incoming().organizationId)
+        );
+      allow update: if isAuthenticated() &&
+        isValidMessagingChannel(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().organizationId == existing().organizationId && (
+          isAdmin() ||
+          isOrgAdmin(existing().organizationId) ||
+          (
+            isDelegatedChannelManager(existing()) &&
+            incoming().allowedManagerUserIds == existing().allowedManagerUserIds
+          )
+        );
+      allow delete: if isAuthenticated() && (
+        isAdmin() ||
+        isOrgAdmin(existing().organizationId)
+      );
+    }
+
+    match /messagingGroups/{groupId} {
+      allow get: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && request.auth.uid in existing().get('memberUserIds', []))
+      );
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    match /messagingCampaigns/{campaignId} {
+      allow get, list, create, update, delete: if isAdmin();
+    }
+
+    match /messagingLogs/{logId} {
+      allow get, list: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && (
+          existing().get('actorUserId', '') == request.auth.uid ||
+          (existing().get('organizationId', '') != '' && isOrgAdmin(existing().organizationId))
+        ))
+      );
+      allow create: if isAuthenticated() &&
+        incoming().get('actorUserId', '') == request.auth.uid &&
+        incoming().get('channel', '') in ['telegram', 'whatsapp', 'both'] &&
+        incoming().get('direction', '') in ['outbound', 'inbound'] &&
+        incoming().get('status', '') in ['sent', 'failed', 'queued', 'received'];
+      allow update, delete: if isAdmin();
+    }
+
+    match /messagingLinkTokens/{tokenId} {
+      allow get, list: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && existing().get('userId', '') == request.auth.uid)
+      );
+      allow create: if isAuthenticated() && incoming().get('userId', '') == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && existing().get('userId', '') == request.auth.uid)
+      );
     }
   }
 }

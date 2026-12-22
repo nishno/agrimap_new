@@ -7,13 +7,11 @@ import {
   Crown, Leaf, Briefcase, TrendingUp, Layers, Eye, EyeOff, History, FileText, Stethoscope,
   Maximize2, Minimize2, Minus, X, ArrowLeftRight, ArrowUpDown, MoreHorizontal,
   Calendar, FileSpreadsheet, FolderOpen, Search, Server, BookOpen, Bot,
-  ArrowRight, Send, Loader2, Terminal, Copy
+  ArrowRight, Send, Loader2, Terminal, Copy, ThumbsUp, ThumbsDown, BookmarkPlus, BookmarkCheck, CornerUpLeft
 } from 'lucide-react';
 import { extractAiNavigationLinks, navigateWithAiLink } from '../utils/aiModuleLinks';
-const AiAnalysisSuite = React.lazy(() => import('./AiAnalysisSuite'));
 const AiAnalysisModal = React.lazy(() => import('./AiAnalysisModal'));
 const GlobalVoiceNotesModal = React.lazy(() => import('./GlobalVoiceNotesModal'));
-const HelpAiAssistantChat = React.lazy(() => import('./Help/HelpAiAssistantChat').then(m => ({ default: m.HelpAiAssistantChat })));
 const GodAIIntelligenceHubModal = React.lazy(() => import('../new_engine/ui/GodAIIntelligenceHubModal').then(m => ({ default: m.GodAIIntelligenceHubModal })));
 import { AIAssistantMode } from '../new_engine/types';
 import { safeStorage } from '../services/storageService';
@@ -63,7 +61,10 @@ declare global {
 
 interface GlobalAssistantPanelProps {
   messages: AssistantMessage[];
-  onSendCommand: (command: string) => void;
+  onSendCommand: (command: string, opts?: { engineMode?: 'cloud' | 'local' }) => void;
+  onRequestLocalCrossAnalysis?: (messageId: string) => void;
+  onRateMessage?: (messageId: string, rating: 'helpful' | 'needs_fix') => void;
+  onSaveMessageToKnowledgeBase?: (messageId: string) => boolean;
   isLoading: boolean;
   activeModuleName?: string;
   notes?: Note[];
@@ -100,6 +101,8 @@ interface GlobalAssistantPanelProps {
   onAddTask?: (task: any) => void;
   onAddNutritionPlan?: (plan: any) => void;
   onOpenFeedbackAgent?: () => void;
+  hideFloatingLauncher?: boolean;
+  onReturnDockToHeader?: () => void;
 }
 
 const Message: React.FC<{
@@ -108,7 +111,22 @@ const Message: React.FC<{
   onOpenSettings?: () => void;
   onNavigateMode?: (mode: AppMode) => void;
   onAfterNavigate?: () => void;
-}> = ({ message, isKa = true, onOpenSettings, onNavigateMode, onAfterNavigate }) => {
+  onRequestLocalCrossAnalysis?: (messageId: string) => void;
+  onRetryCloud?: (command: string) => void;
+  onRateMessage?: (messageId: string, rating: 'helpful' | 'needs_fix') => void;
+  onSaveMessageToKnowledgeBase?: (messageId: string) => boolean;
+}> = ({
+  message,
+  isKa = true,
+  onOpenSettings,
+  onNavigateMode,
+  onAfterNavigate,
+  onRequestLocalCrossAnalysis,
+  onRetryCloud,
+  onRateMessage,
+  onSaveMessageToKnowledgeBase
+}) => {
+    const [showTouchLocalPrompt, setShowTouchLocalPrompt] = useState(false);
     const isUser = message.type === 'user';
     const isError = message.type === 'error';
     const isLocal = !isUser && !isError && (
@@ -128,39 +146,131 @@ const Message: React.FC<{
     }, [message.text, isUser, isError, isKa]);
 
     const isKeyIssue = isError && (message.text.includes("Key") || message.text.includes("Quota") || message.text.includes("429") || message.text.includes("Settings"));
+    const isSubstantiveBotAnswer = !isUser && !isError && !message.awaitingLocalConfirmation && message.id !== '1';
+    const showOrangeLocalBadge = isSubstantiveBotAnswer && !isLocal && Boolean(onRequestLocalCrossAnalysis);
+    const showFeedbackBar = isSubstantiveBotAnswer && (isLocal || Boolean(message.userPrompt));
 
     const handleCopy = () => {
         navigator.clipboard?.writeText(parsed.cleanText);
         toast.success(isKa ? 'პასუხი კოპირებულია' : 'Response copied');
     };
 
+    const handleLocalBadgeClick = () => {
+        if (!onRequestLocalCrossAnalysis) return;
+        const isCoarsePointer = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+        if (isCoarsePointer && !showTouchLocalPrompt) {
+            setShowTouchLocalPrompt(true);
+            return;
+        }
+        setShowTouchLocalPrompt(false);
+        onRequestLocalCrossAnalysis(message.id);
+    };
+
+    const handleSaveToKb = () => {
+        if (!onSaveMessageToKnowledgeBase) return;
+        const ok = onSaveMessageToKnowledgeBase(message.id);
+        if (ok) {
+            toast.success(isKa ? 'პასუხი შენახულია Local AI ცოდნის ბაზაში' : 'Saved to Local AI Knowledge Base');
+        }
+    };
+
     return (
         <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
             <div
-                className={`max-w-[88%] px-4 py-3 rounded-xl text-sm leading-relaxed whitespace-pre-wrap ${
+                className={`max-w-[92%] px-3.5 py-2.5 rounded-xl text-[13px] leading-relaxed whitespace-pre-wrap ${
                     isUser
                         ? 'bg-slate-900 text-white'
                         : isError
                         ? 'bg-rose-50 border border-rose-200 text-rose-900'
                         : isLocal
-                        ? 'bg-amber-50/70 border border-amber-200 text-slate-900'
-                        : 'bg-slate-100 border border-slate-200 text-slate-800'
+                        ? 'bg-amber-50/75 border border-amber-200/90 text-slate-900'
+                        : 'bg-slate-50 border border-slate-200 text-slate-800'
                 }`}
             >
                 <div className="leading-relaxed font-sans">{parsed.cleanText}</div>
 
+                {/* Offline / Provider-unavailable explicit confirmation buttons */}
+                {message.awaitingLocalConfirmation && (
+                    <div className="mt-2.5 pt-2 border-t border-slate-200/80 flex flex-wrap items-center gap-1.5">
+                        {onRequestLocalCrossAnalysis && (
+                            <button
+                                type="button"
+                                onClick={() => onRequestLocalCrossAnalysis(message.id)}
+                                className="ai-panel-btn rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                                <span translate="no" className="notranslate">Local AI</span>
+                                <span>{isKa ? 'პასუხის მიღება' : 'Get Local Answer'}</span>
+                            </button>
+                        )}
+                        {onRetryCloud && (message.pendingCommand || message.userPrompt) && (
+                            <button
+                                type="button"
+                                onClick={() => onRetryCloud(message.pendingCommand || message.userPrompt || '')}
+                                className="ai-panel-btn rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium transition-colors cursor-pointer"
+                            >
+                                {isKa ? 'ხელახლა ცდა' : 'Retry Cloud'}
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {/* Compact Footer with Engine Label, Orange LOCAL AI Cross-Check Trigger & Copy */}
                 {!isUser && !isError && (
-                    <div className="flex items-center justify-between gap-3 pt-2.5 mt-2.5 border-t border-slate-200/80 text-[11px] text-slate-500 font-mono tabular-nums">
-                        <span>
-                            {message.timestamp
-                                ? new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                                : ''}
-                            {isLocal ? (isKa ? ' · ლოკალური ცოდნის ბაზა' : ' · Local Core') : ''}
-                        </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-2 border-t border-slate-200/80 text-[10.5px] text-slate-500 font-mono tabular-nums">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="truncate">
+                                {message.timestamp
+                                    ? new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                    : ''}
+                                <span translate="no" className="notranslate">
+                                    {isLocal ? ' · Local AI' : ' · Cloud AI'}
+                                </span>
+                            </span>
+
+                            {/* Subtle Orange LOCAL AI indicator with Hover / Touch prompt */}
+                            {showOrangeLocalBadge && (
+                                <div className="relative group/local inline-flex items-center">
+                                    <button
+                                        type="button"
+                                        onClick={handleLocalBadgeClick}
+                                        onBlur={() => setTimeout(() => setShowTouchLocalPrompt(false), 180)}
+                                        className="notranslate inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 hover:bg-orange-100 border border-orange-200/90 text-[9.5px] font-semibold tracking-tight text-orange-600 hover:text-orange-700 transition-colors cursor-pointer whitespace-nowrap"
+                                        translate="no"
+                                        aria-label={isKa ? 'გსურთ მიიღოთ ლოკალური AI პასუხიც?' : 'Would you like a Local AI answer too?'}
+                                    >
+                                        <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" />
+                                        <span>LOCAL AI{message.localAnalysisChecked ? ' ✓' : ''}</span>
+                                    </button>
+                                    <div
+                                        className={`absolute bottom-full left-0 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-sans font-medium whitespace-nowrap shadow-lg z-30 transition-opacity duration-150 ${
+                                            showTouchLocalPrompt
+                                                ? 'opacity-100 pointer-events-auto'
+                                                : 'opacity-0 group-hover/local:opacity-100 pointer-events-none'
+                                        }`}
+                                    >
+                                        <span>{isKa ? 'გსურთ მიიღოთ ლოკალური AI პასუხიც?' : 'Get Local AI answer too?'}</span>
+                                        {showTouchLocalPrompt && (
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setShowTouchLocalPrompt(false);
+                                                    onRequestLocalCrossAnalysis?.(message.id);
+                                                }}
+                                                className="ml-1.5 px-1.5 py-0.5 rounded bg-orange-500 text-white text-[9.5px] font-semibold cursor-pointer"
+                                            >
+                                                {isKa ? 'დიახ' : 'Yes'}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
                         <button
                             type="button"
                             onClick={handleCopy}
-                            className="hover:text-slate-900 transition-colors inline-flex items-center gap-1 cursor-pointer font-sans"
+                            className="hover:text-slate-900 transition-colors inline-flex items-center gap-1 cursor-pointer font-sans shrink-0"
                             title={isKa ? 'კოპირება' : 'Copy'}
                         >
                             <Copy className="w-3 h-3" />
@@ -169,20 +279,86 @@ const Message: React.FC<{
                     </div>
                 )}
 
+                {/* Post-Answer Accuracy & Save to Local AI Knowledge Base Bar */}
+                {showFeedbackBar && (onRateMessage || onSaveMessageToKnowledgeBase) && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 mt-1.5 border-t border-slate-200/60 text-[10px] font-sans">
+                        <div className="flex items-center gap-1 text-slate-500">
+                            <span>{isKa ? 'სწორია პასუხი?' : 'Accurate?'}</span>
+                            {onRateMessage && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => onRateMessage(message.id, 'helpful')}
+                                        className={`px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 transition-colors cursor-pointer ${
+                                            message.userSatisfaction === 'helpful'
+                                                ? 'bg-emerald-100 text-emerald-800 font-semibold'
+                                                : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                                        }`}
+                                        title={isKa ? 'სწორია / კმაყოფილი ვარ' : 'Accurate / Helpful'}
+                                    >
+                                        <ThumbsUp className="w-2.5 h-2.5" />
+                                        <span>{isKa ? 'დიახ' : 'Yes'}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => onRateMessage(message.id, 'needs_fix')}
+                                        className={`px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 transition-colors cursor-pointer ${
+                                            message.userSatisfaction === 'needs_fix'
+                                                ? 'bg-rose-100 text-rose-800 font-semibold'
+                                                : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                                        }`}
+                                        title={isKa ? 'დასაზუსტებელია' : 'Needs improvement'}
+                                    >
+                                        <ThumbsDown className="w-2.5 h-2.5" />
+                                        <span>{isKa ? 'არა' : 'No'}</span>
+                                    </button>
+                                </>
+                            )}
+                        </div>
+
+                        {onSaveMessageToKnowledgeBase && (
+                            <button
+                                type="button"
+                                onClick={handleSaveToKb}
+                                disabled={Boolean(message.savedToKnowledgeBase)}
+                                className={`px-2 py-0.5 rounded inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                                    message.savedToKnowledgeBase
+                                        ? 'bg-emerald-50 text-emerald-700 font-semibold cursor-default'
+                                        : 'bg-white hover:bg-orange-50 text-slate-600 hover:text-orange-700 border border-slate-200 hover:border-orange-200 font-medium'
+                                }`}
+                                title={isKa ? 'შეინახეთ ცოდნის ბაზაში მომავალი Local AI ანალიზებისთვის' : 'Save to Local AI Knowledge Base'}
+                            >
+                                {message.savedToKnowledgeBase ? (
+                                    <>
+                                        <BookmarkCheck className="w-2.5 h-2.5" />
+                                        <span>{isKa ? 'შენახულია ბაზაში' : 'Saved to KB'}</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <BookmarkPlus className="w-2.5 h-2.5" />
+                                        <span>{isKa ? 'შენახვა ბაზაში' : 'Save to KB'}</span>
+                                    </>
+                                )}
+                            </button>
+                        )}
+                    </div>
+                )}
+
                 {isKeyIssue && onOpenSettings && (
                     <button
                         type="button"
                         onClick={onOpenSettings}
-                        className="mt-2.5 text-xs font-semibold text-slate-900 bg-white hover:bg-slate-50 border border-slate-300 px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="mt-2 ai-panel-btn font-semibold text-slate-900 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
-                        <Settings className="w-3.5 h-3.5 text-slate-600" />
+                        <Settings className="w-3 h-3 text-slate-600" />
                         {isKa ? 'Gemini API პარამეტრები' : 'Configure Gemini API Key'}
                     </button>
                 )}
             </div>
 
+            {/* Ultra-compact container-scaled module links so chat space remains dominant */}
             {!isUser && !isError && parsed.links.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 mt-2 max-w-[88%]">
+                <div className="flex flex-wrap items-center gap-1 mt-1.5 max-w-[92%]">
                     {parsed.links.map((link, idx) => (
                         <button
                             key={`${link.mode}-${link.subTab || ''}-${idx}`}
@@ -191,10 +367,10 @@ const Message: React.FC<{
                                 navigateWithAiLink(link, onNavigateMode);
                                 onAfterNavigate?.();
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-900 text-slate-900 hover:text-white border border-slate-300 hover:border-slate-900 text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                            className="ai-panel-nav-chip rounded-md bg-slate-50 hover:bg-slate-900 text-slate-700 hover:text-white border border-slate-200 hover:border-slate-900 font-medium transition-colors inline-flex items-center gap-1 cursor-pointer"
                         >
                             <span>{link.label}</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
+                            <ArrowRight className="w-2.5 h-2.5 shrink-0" />
                         </button>
                     ))}
                 </div>
@@ -206,6 +382,9 @@ const Message: React.FC<{
 const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({ 
   messages, 
   onSendCommand, 
+  onRequestLocalCrossAnalysis,
+  onRateMessage,
+  onSaveMessageToKnowledgeBase,
   isLoading,
   activeModuleName = 'Dashboard',
   notes = [],
@@ -233,19 +412,29 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   onNavigateMode,
   onAddTask,
   onAddNutritionPlan,
-  onOpenFeedbackAgent
+  onOpenFeedbackAgent,
+  hideFloatingLauncher = false,
+  onReturnDockToHeader
 }) => {
   const { language } = useLanguage();
   const isKa = language === 'ka';
   const [inputValue, setInputValue] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(true);
-  const [assistantView, setAssistantView] = useState<'guide' | 'chat' | 'analysis'>('guide');
+  const [engineMode, setEngineMode] = useState<'cloud' | 'local'>(() => {
+    return safeStorage.getItem('agrimap_assistant_engine') === 'local' ? 'local' : 'cloud';
+  });
+  const [dismissedSessionSaveId, setDismissedSessionSaveId] = useState<string | null>(null);
   const [analysisInitialTool, setAnalysisInitialTool] = useState<'disease' | 'document' | 'agro_image' | 'history'>('disease');
   const [isAnalysisModalOpen, setIsAnalysisModalOpen] = useState(false);
   const [isEnlarged, setIsEnlarged] = useState<boolean>(() => {
     return safeStorage.getItem('agrimap_assistant_enlarged') === 'true';
   });
+
+  const handleEngineSwitch = (nextEngine: 'cloud' | 'local') => {
+    setEngineMode(nextEngine);
+    safeStorage.setItem('agrimap_assistant_engine', nextEngine);
+  };
 
   // Live viewport dimensions so the AI Assistant scales dynamically across phones, tablets, laptops & desktops
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => ({
@@ -253,7 +442,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
     height: typeof window !== 'undefined' ? (window.visualViewport?.height || window.innerHeight) : 800
   }));
 
-  // Window Custom Dimensions (Live Resizing)
+  // Window Custom Dimensions (Live Resizing) — generous height so chat viewport stays spacious
   const [panelSize, setPanelSize] = useState<{ width: number; height: number }>(() => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? (window.visualViewport?.height || window.innerHeight) : 800;
@@ -263,14 +452,14 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
         const parsed = JSON.parse(stored);
         if (Number.isFinite(parsed?.width) && Number.isFinite(parsed?.height)) {
           return {
-            width: Math.max(300, Math.min(vw - 16, parsed.width)),
-            height: Math.max(360, Math.min(vh - 20, parsed.height)),
+            width: Math.max(320, Math.min(vw - 16, parsed.width)),
+            height: Math.max(420, Math.min(vh - 20, parsed.height)),
           };
         }
       } catch (e) {}
     }
-    const defaultW = vw < 640 ? Math.max(296, vw - 16) : Math.min(460, vw - 24);
-    const defaultH = Math.min(580, vh - 24);
+    const defaultW = vw < 640 ? Math.max(296, vw - 16) : Math.min(480, vw - 24);
+    const defaultH = Math.min(640, vh - 24);
     return { width: defaultW, height: defaultH };
   });
 
@@ -319,12 +508,12 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   const [isGodAIHubOpen, setIsGodAIHubOpen] = useState(false);
   const [isGoogleHubOpen, setIsGoogleHubOpen] = useState(false);
 
-  const hasOpenAssistantWindow =
-    !isCollapsed || isAnalysisModalOpen || isVoiceNotesOpen || isGodAIHubOpen || isGoogleHubOpen || isSettingsOpen;
+  const hasOpenBlockingModal =
+    isAnalysisModalOpen || isVoiceNotesOpen || isGodAIHubOpen || isGoogleHubOpen;
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('agrimap_overlay_state', { detail: { isOpen: hasOpenAssistantWindow } }));
-  }, [hasOpenAssistantWindow]);
+    window.dispatchEvent(new CustomEvent('agrimap_overlay_state', { detail: { isOpen: hasOpenBlockingModal } }));
+  }, [hasOpenBlockingModal]);
 
   useEffect(() => {
     const handleCloseTopOverlay = () => {
@@ -361,6 +550,17 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   const [isDockVisible, setIsDockVisible] = useState<boolean>(() => {
     return safeStorage.getItem('agrimap_floating_dock_enabled') !== 'false';
   });
+
+  useEffect(() => {
+    const handleShowCornerDock = () => {
+      setIsDockVisible(true);
+      setIsDockMinimized(false);
+      safeStorage.setItem('agrimap_floating_dock_enabled', 'true');
+      safeStorage.setItem('agrimap_floating_dock_minimized', 'false');
+    };
+    window.addEventListener('agrimap_show_corner_dock', handleShowCornerDock);
+    return () => window.removeEventListener('agrimap_show_corner_dock', handleShowCornerDock);
+  }, []);
 
   const toggleDockMinimized = useCallback((explicit?: boolean) => {
     setIsDockMinimized(prev => {
@@ -402,9 +602,9 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
     return () => window.removeEventListener('agrimap_toggle_floating_dock', handleToggle);
   }, [toggleDockVisibility, toggleDockMinimized]);
 
-  const { isSystemAdmin, hasPrivilegedGoogleAiAccess } = useMemo(() => {
+  const { isSystemAdmin, isSuperRootAdmin, hasPrivilegedGoogleAiAccess } = useMemo(() => {
     if (!currentUser || currentUser.isGuest) {
-      return { isSystemAdmin: false, hasPrivilegedGoogleAiAccess: false };
+      return { isSystemAdmin: false, isSuperRootAdmin: false, hasPrivilegedGoogleAiAccess: false };
     }
 
     const normalizedEmail = (currentUser.email || '').trim().toLowerCase();
@@ -468,6 +668,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
 
     return {
       isSystemAdmin: sysAdminDetected,
+      isSuperRootAdmin: Boolean(sysAdminDetected || rootDetected),
       hasPrivilegedGoogleAiAccess: Boolean(
         sysAdminDetected || rootDetected || privilegedRoleDetected || isOrgCreator
       ),
@@ -534,16 +735,31 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   useEffect(() => {
     const handleOpenNotes = () => setIsVoiceNotesOpen(true);
     const handleOpenAssistant = () => {
-      setAssistantView('guide');
       setIsCollapsed(false);
+    };
+    const handleOpenGodAi = () => {
+      if (isSuperRootAdmin) {
+        setIsGodAIHubOpen(true);
+      }
+    };
+    const handleOpenGoogleHub = () => setIsGoogleHubOpen(true);
+    const handleOpenDiagnostics = () => {
+      setAnalysisInitialTool('disease');
+      setIsAnalysisModalOpen(true);
     };
     window.addEventListener('agrimap_open_voice_notes', handleOpenNotes);
     window.addEventListener('agrimap_open_assistant', handleOpenAssistant);
+    window.addEventListener('agrimap_open_god_ai', handleOpenGodAi);
+    window.addEventListener('agrimap_open_google_hub', handleOpenGoogleHub);
+    window.addEventListener('agrimap_open_ai_diagnostics', handleOpenDiagnostics);
     return () => {
       window.removeEventListener('agrimap_open_voice_notes', handleOpenNotes);
       window.removeEventListener('agrimap_open_assistant', handleOpenAssistant);
+      window.removeEventListener('agrimap_open_god_ai', handleOpenGodAi);
+      window.removeEventListener('agrimap_open_google_hub', handleOpenGoogleHub);
+      window.removeEventListener('agrimap_open_ai_diagnostics', handleOpenDiagnostics);
     };
-  }, []);
+  }, [isSuperRootAdmin]);
 
   // Viewport resize clamping to ensure chat never slips off-screen or becomes inaccessible
   useEffect(() => {
@@ -806,13 +1022,13 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
     recognition.onresult = (event) => {
         const transcript = event.results[0][0].transcript;
         setInputValue(transcript);
-        onSendCommand(transcript);
+        onSendCommand(transcript, { engineMode });
     };
     
     recognition.onerror = (event) => {
         console.error("Speech recognition error:", event.error);
         if (event.error === 'not-allowed') {
-            alert("Microphone access was denied. Please allow microphone access in your browser settings to use voice commands.");
+            toast.error(isKa ? "მიკროფონზე წვდომა აკრძალულია." : "Microphone access denied.");
         }
         setInputValue("");
     };
@@ -831,7 +1047,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     if (inputValue.trim() && !isLoading) {
-      onSendCommand(inputValue.trim());
+      onSendCommand(inputValue.trim(), { engineMode });
       setInputValue('');
     }
   };
@@ -839,11 +1055,13 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   if (isCollapsed) {
     return (
       <>
+        {!hideFloatingLauncher && (
+        <>
         {/* Discreet Edge Restorer when floating dock is completely hidden/disabled */}
         {!isDockVisible && (
           <div 
             style={{ position: 'fixed', right: '0px', bottom: '90px', zIndex: 8500 }}
-            className="hidden lg:block select-none pointer-events-auto"
+            className="block select-none pointer-events-auto"
           >
             <button
               type="button"
@@ -871,7 +1089,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 ...(commsPos ? { left: `${commsPos.x}px`, top: `${commsPos.y}px` } : {}),
                 zIndex: 8500
             }}
-            className={`hidden lg:block select-none pointer-events-auto ${!commsPos ? 'right-3 sm:right-4 bottom-24 lg:bottom-20' : ''}`}
+            className={`block select-none pointer-events-auto ${!commsPos ? 'right-3 sm:right-4 bottom-24 lg:bottom-20' : ''}`}
           >
             <div className="relative group/dots">
               <button
@@ -915,10 +1133,10 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 ...(commsPos ? { left: `${commsPos.x}px`, top: `${commsPos.y}px` } : {}),
                 zIndex: 8500
             }}
-            className={`hidden lg:block select-none pointer-events-auto max-h-[calc(100dvh-7rem)] lg:max-h-[calc(100vh-1.5rem)] ${!commsPos ? 'right-3 sm:right-3.5 bottom-24 lg:bottom-5' : ''}`}
+            className={`block select-none pointer-events-auto max-h-[calc(100dvh-7rem)] lg:max-h-[calc(100vh-1.5rem)] ${!commsPos ? 'right-3 sm:right-3.5 bottom-24 lg:bottom-5' : ''}`}
           >
             <div className="flex flex-col items-center gap-1.5 group">
-                {/* Piece 0: Drag Handle, Minimize to ..., Alignment Correction, & Hide Tool */}
+                {/* Piece 0: Drag Handle, Minimize to ..., Alignment Correction, & Return to Top Bar */}
                 <div className="flex items-center gap-1 p-1 bg-[#FAFBF8] rounded-full border border-stone-200/90 shadow-md backdrop-blur-md transition-opacity">
                     {/* Drag Handle */}
                     <div 
@@ -958,14 +1176,20 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                         <RefreshCw size={11} className="hover:rotate-180 transition-transform duration-300" />
                     </button>
 
-                    {/* Hide / Disable Floating Dock */}
+                    {/* Return to Top Bar / Hide Floating Dock */}
                     <button
                         type="button"
-                        onClick={() => toggleDockVisibility(false)}
-                        className="p-1 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-all cursor-pointer flex items-center justify-center"
-                        title={isKa ? "პანელის დამალვა (ჩართვა ეკრანის კუთხიდან ან მენიუდან)" : "Hide Floating Dock (Can re-enable from edge or menu)"}
+                        onClick={() => {
+                            if (onReturnDockToHeader) {
+                                onReturnDockToHeader();
+                            } else {
+                                toggleDockVisibility(false);
+                            }
+                        }}
+                        className="p-1 text-emerald-700 hover:text-white hover:bg-emerald-600 rounded-full transition-all cursor-pointer flex items-center justify-center"
+                        title={isKa ? "პანელის ზემოთ მენიუში დაბრუნება" : "Return panel back to top bar"}
                     >
-                        <EyeOff size={11} />
+                        <CornerUpLeft size={12} />
                     </button>
                 </div>
 
@@ -1011,7 +1235,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                       </div>
                     )}
 
-                    {/* 3. Google Chat Button (Admins, Founders, Co-Founders, Root & System Admins only) */}
+                    {/* 3. WhatsApp Messaging Button */}
                     {hasPrivilegedGoogleAiAccess && (
                       <div className="relative group/btn">
                           <button
@@ -1020,13 +1244,13 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                                   if (onOpenChat) onOpenChat();
                                   else window.dispatchEvent(new CustomEvent('agrimap_open_chat'));
                               }}
-                              className="w-10 h-10 xl:w-11 xl:h-11 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 hover:from-blue-500 hover:to-indigo-400 text-white shadow-lg shadow-blue-950/20 flex items-center justify-center transition-all transform hover:scale-110 active:scale-95 cursor-pointer border border-blue-300/40 relative"
-                              title={isKa ? "Google Chat & საველე ინტერკომი" : "Google Chat - Field Spaces & Team Intercom"}
+                              className="w-10 h-10 xl:w-11 xl:h-11 rounded-full bg-gradient-to-tr from-emerald-600 to-green-500 hover:from-emerald-500 hover:to-green-400 text-white shadow-lg shadow-emerald-950/20 flex items-center justify-center transition-all transform hover:scale-110 active:scale-95 cursor-pointer border border-emerald-300/40 relative"
+                              title={isKa ? "WhatsApp & გუნდის შეტყობინებები" : "WhatsApp - Business & Team Messaging"}
                           >
                               <MessageSquare className="w-[18px] h-[18px] xl:w-5 xl:h-5 text-white" />
                           </button>
                           <div className="absolute right-full mr-3 top-1/2 -translate-y-1/2 px-2.5 py-1 bg-[#FAFBF8] text-stone-800 text-[11px] font-bold rounded-xl whitespace-nowrap shadow-xl border border-stone-200 opacity-0 group-hover/btn:opacity-100 pointer-events-none transition-all duration-150 transform translate-x-2 group-hover/btn:translate-x-0 z-50">
-                              Google Chat
+                              WhatsApp
                           </div>
                       </div>
                     )}
@@ -1054,21 +1278,20 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                         </div>
                     </div>
 
-                    {/* 5. AI Assistant (Starts on AI Guide Assistant) */}
+                    {/* 5. AI Assistant */}
                     <div className="relative group/btn">
                         <button
                             type="button"
                             onClick={() => {
-                                setAssistantView('guide');
                                 setIsCollapsed(false);
                             }}
                             className="w-10 h-10 xl:w-11 xl:h-11 rounded-full bg-gradient-to-tr from-cyan-600 via-teal-500 to-emerald-500 hover:from-cyan-500 hover:to-emerald-400 text-white shadow-lg shadow-cyan-950/20 flex items-center justify-center transition-all transform hover:scale-110 active:scale-95 cursor-pointer border border-cyan-300/40 relative"
-                            title={isKa ? "AI გზამკვლევი ასისტენტი & დიაგნოსტიკა" : "AI Guide Assistant & Diagnostics"}
+                            title={isKa ? "AI ასისტენტი" : "AI Assistant"}
                         >
                             <Sparkles className="w-[18px] h-[18px] xl:w-5 xl:h-5 text-white" />
                         </button>
                         <div className="absolute right-full mr-3 top-1/2 -translate-y-1/2 px-2.5 py-1 bg-[#FAFBF8] text-stone-800 text-[11px] font-bold rounded-xl whitespace-nowrap shadow-xl border border-stone-200 opacity-0 group-hover/btn:opacity-100 pointer-events-none transition-all duration-150 transform translate-x-2 group-hover/btn:translate-x-0 z-50">
-                            {isKa ? 'AI ასისტენტი & გზამკვლევი' : 'AI Guide Assistant'}
+                            <span translate="no">AI</span> {isKa ? 'ასისტენტი' : 'Assistant'}
                         </div>
                     </div>
 
@@ -1094,14 +1317,14 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                       </div>
                     )}
 
-                    {/* 7. God AI Hub / Root Console Button (Admins, Founders, Co-Founders, Root & System Admins only) */}
-                    {hasPrivilegedGoogleAiAccess && (
+                    {/* 7. God AI Hub / Root Console Button — STRICTLY Super Root Admin only */}
+                    {isSuperRootAdmin && (
                       <div className="relative group/btn">
                           <button
                               type="button"
                               onClick={() => setIsGodAIHubOpen(true)}
                               className="w-10 h-10 xl:w-11 xl:h-11 rounded-full bg-gradient-to-tr from-amber-600 via-amber-500 to-yellow-500 hover:from-amber-500 hover:to-yellow-400 text-white shadow-lg shadow-amber-950/30 flex items-center justify-center transition-all transform hover:scale-110 active:scale-95 cursor-pointer border-2 border-amber-300/50 relative"
-                              title={isSystemAdmin ? (isKa ? "Root AI ასისტენტი & God AI კონსოლი (სუპერ ადმინი - ყველა კომპანია)" : "Root AI Assistant & God AI Console (Super Admin - All Companies)") : (isKa ? "God AI & აგრონომიული PM კონსოლი" : "God AI & Agronomy PM Console")}
+                              title="God AI (Super Root)"
                           >
                               <Crown className="w-[18px] h-[18px] xl:w-5 xl:h-5 text-white" />
                               <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
@@ -1110,13 +1333,15 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                               </span>
                           </button>
                           <div className="absolute right-full mr-3 top-1/2 -translate-y-1/2 px-2.5 py-1 bg-[#FAFBF8] text-stone-800 text-[11px] font-bold rounded-xl whitespace-nowrap shadow-xl border border-stone-200 opacity-0 group-hover/btn:opacity-100 pointer-events-none transition-all duration-150 transform translate-x-2 group-hover/btn:translate-x-0 z-50">
-                              {isKa ? 'God AI კონსოლი' : 'God AI Console'}
+                              <span translate="no">God AI</span>
                           </div>
                       </div>
                     )}
                 </div>
             </div>
           </div>
+        )}
+        </>
         )}
 
         {/* Global Voice Notes Modal (mounted strictly on demand) */}
@@ -1136,8 +1361,8 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
             </React.Suspense>
         )}
 
-        {/* God AI & Agronomy PM Intelligence Hub Modal (mounted strictly on demand) */}
-        {hasPrivilegedGoogleAiAccess && isGodAIHubOpen && (
+        {/* God AI & Agronomy PM Intelligence Hub Modal — STRICTLY Super Root Admin only */}
+        {isSuperRootAdmin && isGodAIHubOpen && (
           <React.Suspense fallback={null}>
           <GodAIIntelligenceHubModal
               isOpen={isGodAIHubOpen}
@@ -1145,7 +1370,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
               activeOrgId={activeOrgId}
               activeOrgName={activeOrgName}
               currentUser={currentUser}
-              isSystemAdmin={isSystemAdmin || hasPrivilegedGoogleAiAccess}
+              isSystemAdmin={isSuperRootAdmin}
               currentAiMode={currentAiMode}
               onSetAiMode={(mode) => {
                   if (onSetAiMode) onSetAiMode(mode);
@@ -1159,6 +1384,22 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
               nutritionPlans={nutritionPlans}
               notes={notes}
               onNavigateToTasks={onNavigateToTasks}
+          />
+          </React.Suspense>
+        )}
+
+        {/* AI Analysis Suite Dedicated Pop-up Modal (mounted strictly on demand) */}
+        {isAnalysisModalOpen && (
+          <React.Suspense fallback={null}>
+          <AiAnalysisModal
+              isOpen={isAnalysisModalOpen}
+              onClose={() => setIsAnalysisModalOpen(false)}
+              initialTool={analysisInitialTool}
+              activeOrgId={activeOrgId}
+              activeOrgName={activeOrgName}
+              currentUser={currentUser}
+              onAddTask={onAddTask}
+              onAddNutritionPlan={onAddNutritionPlan}
           />
           </React.Suspense>
         )}
@@ -1219,7 +1460,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                           </button>
                         )}
 
-                        {/* Google Chat (Admins, Founders, Co-Founders, Root & System Admins only) */}
+                        {/* WhatsApp Business & Team Messaging */}
                         {hasPrivilegedGoogleAiAccess && (
                           <button
                               type="button"
@@ -1228,14 +1469,16 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                                   if (onOpenChat) onOpenChat();
                                   else window.dispatchEvent(new CustomEvent('agrimap_open_chat'));
                               }}
-                              className="p-3.5 bg-slate-950 hover:bg-blue-950/40 border border-slate-800 hover:border-blue-500/50 rounded-2xl flex flex-col gap-2 transition-all text-left cursor-pointer group"
+                              className="p-3.5 bg-slate-950 hover:bg-emerald-950/40 border border-slate-800 hover:border-emerald-500/50 rounded-2xl flex flex-col gap-2 transition-all text-left cursor-pointer group"
                           >
-                              <div className="p-2 rounded-xl bg-blue-500/20 text-blue-400 w-fit group-hover:scale-110 transition-transform">
+                              <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400 w-fit group-hover:scale-110 transition-transform">
                                   <MessageSquare size={18} />
                               </div>
                               <div>
-                                  <span className="font-bold text-white block">Google Chat</span>
-                                  <span className="text-[10px] text-slate-400">Team spaces & field intercom dispatch</span>
+                                  <span className="font-bold text-white block">WhatsApp</span>
+                                  <span className="text-[10px] text-slate-400">
+                                      {isKa ? 'WhatsApp ბიზნეს შეტყობინებები და ალერტები' : 'Direct WhatsApp messaging & field alerts'}
+                                  </span>
                               </div>
                           </button>
                         )}
@@ -1299,7 +1542,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                             type="button"
                             onClick={() => {
                                 setIsGoogleHubOpen(false);
-                                setAssistantView('guide');
+                                setEngineMode('cloud');
                                 setIsCollapsed(false);
                             }}
                             className="p-3.5 bg-slate-950 hover:bg-cyan-950/40 border border-slate-800 hover:border-cyan-500/50 rounded-2xl flex flex-col gap-2 transition-all text-left cursor-pointer group"
@@ -1371,230 +1614,154 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
           maxHeight: 'calc(100dvh - 16px)',
           zIndex: 8500
         }}
-        className="bg-white flex flex-col rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200 origin-bottom-right relative pointer-events-auto transition-[box-shadow,border-color] duration-150"
+        className="ai-assistant-window bg-white flex flex-col rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200 origin-bottom-right relative pointer-events-auto transition-[box-shadow,border-color] duration-150"
       >
-        {/* Header (matches CustomerFeedbackAgentModal aesthetic) */}
-        <div className="px-5 py-3.5 border-b border-slate-200 bg-white flex items-center justify-between select-none shrink-0 gap-3">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+        {/* Compact Single-Row Header (~40px) — clean, symmetrical & notranslate-safe */}
+        <div className="px-3 py-2 border-b border-slate-200 bg-white flex items-center justify-between select-none shrink-0 gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
               {!isCompactScreen && (
                 <div 
                   onPointerDown={handleCommsPointerDown}
                   onPointerMove={handleCommsPointerMove}
                   onPointerUp={handleCommsPointerUp}
-                  className="cursor-move p-1 text-slate-400 hover:text-slate-700 rounded transition-colors shrink-0"
-                  title={isKa ? "ფანჯრის გადაადგილება" : "Drag Assistant Window"}
+                  className="cursor-move p-0.5 text-slate-400 hover:text-slate-700 rounded transition-colors shrink-0"
+                  title={isKa ? "გადაადგილება" : "Drag window"}
                 >
-                  <GripHorizontal size={15} />
+                  <GripHorizontal size={13} />
                 </div>
               )}
-              <div className="min-w-0 flex-1">
-                <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>{isKa ? 'AI ასისტენტი და ნავიგატორი' : 'AI Assistant & Navigator'}</span>
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <div className="flex items-center gap-1 min-w-0 flex-1">
+                <h3 className="text-[13px] font-bold text-slate-900 truncate">
+                  <span translate="no" className="notranslate">AI</span> {isKa ? 'ასისტენტი' : 'Assistant'}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5 truncate">
-                  {isKa
-                    ? 'ანალიზი, SOP ინსტრუქციები და პირდაპირი გადასვლა საჭირო მოდულებზე'
-                    : 'Live analysis, SOP guidance & direct in-app module forwarding'}
-                </p>
+                {activeOrgName && (
+                  <span className="hidden sm:inline text-[11px] text-slate-400 truncate max-w-[110px]">
+                    · {activeOrgName}
+                  </span>
+                )}
               </div>
           </div>
 
-          {/* Clean Pinned Window Controls */}
-          <div className="flex items-center gap-1 shrink-0">
-              {onOpenFeedbackAgent && (
+          {/* Symmetrical Compact Controls — Guide separated, Diagnostics removed, God AI strictly Super Root only */}
+          <div className="flex items-center gap-0.5 shrink-0">
+              {onAddNote && (
                 <button
                     type="button"
-                    onClick={onOpenFeedbackAgent}
-                    className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-                    title={isKa ? "Feedback AI აგენტი (ხარვეზები და იდეები)" : "Feedback AI Agent"}
+                    onClick={() => setIsVoiceNotesOpen(true)}
+                    className="h-7 px-1.5 rounded-lg text-slate-500 hover:text-purple-700 hover:bg-purple-50 transition-colors cursor-pointer inline-flex items-center gap-1 text-[11px] font-medium"
+                    title={isKa ? "ჩანაწერები" : "Notes"}
                 >
-                    <Bot className="w-4 h-4" />
+                    <Mic className="w-3.5 h-3.5" />
+                    {notes.length > 0 && <span className="font-mono text-[10px] tabular-nums">{notes.length}</span>}
                 </button>
               )}
-              <button 
+              <button
                   type="button"
-                  onClick={() => setIsSettingsOpen(!isSettingsOpen)}
-                  className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-                  title={isKa ? "AI პარამეტრები" : "AI Settings"}
+                  onClick={() => {
+                    if (onNavigateMode) onNavigateMode('guide');
+                    else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'guide' }));
+                    setIsCollapsed(true);
+                  }}
+                  className="h-7 w-7 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center justify-center"
+                  title={isKa ? "გზამკვლევი (ცალკე მოდული)" : "Open Guide Module"}
+                  aria-label={isKa ? "გზამკვლევი" : "Guide"}
               >
-                  <Settings className="w-4 h-4" />
+                  <BookOpen className="w-3.5 h-3.5" />
               </button>
-              <button 
-                  type="button"
-                  onClick={() => setIsCollapsed(true)}
-                  className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-                  title={isKa ? "ჩაკეცვა" : "Minimize"}
-                  aria-label="Minimize AI Assistant"
-              >
-                 <Minus size={15} />
-              </button>
+              {isSuperRootAdmin && (
+                <button
+                    type="button"
+                    onClick={() => setIsGodAIHubOpen(true)}
+                    className="h-7 w-7 rounded-lg text-amber-600 hover:text-amber-800 hover:bg-amber-50 transition-colors cursor-pointer inline-flex items-center justify-center"
+                    title="God AI (Super Root)"
+                    aria-label="God AI"
+                >
+                    <Crown className="w-3.5 h-3.5" />
+                </button>
+              )}
               {!isCompactScreen && (
                 <button
                     type="button"
                     onClick={toggleEnlarged}
-                    className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-                    title={isEnlarged ? (isKa ? "სტანდარტული ზომა" : "Standard Size") : (isKa ? "ფანჯრის გაფართოება" : "Enlarge Window")}
+                    className="h-7 w-7 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center justify-center"
+                    title={isEnlarged ? (isKa ? "სტანდარტული" : "Standard size") : (isKa ? "გაფართოება" : "Enlarge")}
                     aria-label="Resize AI Assistant"
                 >
-                    {isEnlarged ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                    {isEnlarged ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
                 </button>
               )}
               <button 
                   type="button"
                   onClick={() => setIsCollapsed(true)}
-                  className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="h-7 w-7 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center justify-center"
                   title={isKa ? "დახურვა" : "Close"}
                   aria-label="Close AI Assistant"
               >
-                 <X size={16} />
+                 <X size={14} />
               </button>
           </div>
         </div>
 
-        {/* Clean Attached Context Strip (matches CustomerFeedbackAgentModal) */}
-        <div className="px-5 py-2 bg-slate-50 border-b border-slate-200 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2 shrink-0 font-mono tabular-nums">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-slate-800 font-semibold">
-              <Terminal className="w-3.5 h-3.5 text-emerald-600" />
-              {isKa ? 'კონტექსტი:' : 'Context:'}
-            </span>
-            <span className="truncate max-w-[160px]">{activeOrgName || activeOrgId || 'Personal'}</span>
-            <span aria-hidden="true">·</span>
-            <span>{activeModuleName}</span>
+        {/* Ultra-Slim Container-Synchronized Engine & Quick-Stats Strip (~30px) */}
+        <div className="px-3 py-1 bg-slate-50/90 border-b border-slate-200/80 flex items-center justify-between gap-1.5 select-none shrink-0 overflow-x-auto">
+          <div className="inline-flex items-center bg-slate-200/70 p-0.5 rounded-md shrink-0">
+            <button
+              type="button"
+              onClick={() => handleEngineSwitch('cloud')}
+              className={`ai-panel-btn rounded font-semibold transition-colors cursor-pointer ${
+                engineMode === 'cloud'
+                  ? 'bg-white text-emerald-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title={isKa ? 'Cloud AI პროვაიდერი (კომპანიის რეალური მონაცემებით)' : 'Cloud AI Provider (with live company data)'}
+            >
+              <span translate="no" className="notranslate">Cloud AI</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleEngineSwitch('local')}
+              className={`ai-panel-btn rounded font-semibold transition-colors cursor-pointer ${
+                engineMode === 'local'
+                  ? 'bg-white text-orange-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title={isKa ? 'ლოკალური ცოდნის ბაზა (0 ტოკენი)' : 'Local Knowledge Core (0 tokens)'}
+            >
+              <span translate="no" className="notranslate">Local AI</span>
+            </button>
           </div>
-          <div className="flex items-center gap-2 font-sans shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (onNavigateMode) onNavigateMode('guide');
-                else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'guide' }));
-                setIsCollapsed(true);
-              }}
-              className="text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
-            >
-              {isKa ? 'SOP გზამკვლევი' : 'SOP Guide'}
-            </button>
-            <span className="text-slate-300" aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => {
-                setAnalysisInitialTool('disease');
-                setIsAnalysisModalOpen(true);
-              }}
-              className="text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
-            >
-              {isKa ? 'დიაგნოსტიკა' : 'Pop-up'}
-            </button>
-            {hasPrivilegedGoogleAiAccess && (
-              <>
-                <span className="text-slate-300" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => setIsGodAIHubOpen(true)}
-                  className="text-xs font-medium text-emerald-700 hover:text-emerald-900 transition-colors cursor-pointer"
-                >
-                  {isKa ? 'კონსოლი' : 'Console'}
-                </button>
-              </>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {isSuperRootAdmin && onSetAiMode && (
+              <button
+                type="button"
+                onClick={() => onSetAiMode(currentAiMode === 'god_ai' ? 'standard' : 'god_ai')}
+                className={`ai-panel-btn rounded-md font-semibold transition-colors cursor-pointer ${
+                  currentAiMode === 'god_ai'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-white text-amber-700 border border-amber-200 hover:bg-amber-50'
+                }`}
+                title="Root God AI Scope"
+              >
+                <span translate="no" className="notranslate">God AI</span>
+              </button>
             )}
-          </div>
-        </div>
-
-        {/* Clean Segmented View Switcher */}
-        <div className="px-5 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2 select-none shrink-0">
-          <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 flex-1">
             <button
               type="button"
-              onClick={() => setAssistantView('guide')}
-              className={`flex-1 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                assistantView === 'guide'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={() => onSendCommand(
+                isKa
+                  ? `მომეცი კომპანიის (${activeOrgName || 'მიმდინარე'}) მოკლე სტატისტიკა: ნაკვეთები, მოსავალი, დავალებები და მარაგები.`
+                  : `Give me a concise statistics summary for ${activeOrgName || 'our company'}: parcels, harvest, tasks, and stock.`,
+                { engineMode }
+              )}
+              disabled={isLoading}
+              className="ai-panel-btn rounded-md font-semibold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-50"
             >
-              <BookOpen size={13} />
-              <span className="truncate">{isKa ? 'AI გზამკვლევი' : 'AI Guide'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setAssistantView('chat')}
-              className={`flex-1 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                assistantView === 'chat'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <MessageSquare size={13} />
-              <span className="truncate">{isKa ? 'Copilot ჩატი' : 'Copilot Chat'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setAssistantView('analysis')}
-              className={`flex-1 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
-                assistantView === 'analysis'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Leaf size={13} />
-              <span className="truncate">{isKa ? 'დიაგნოსტიკა' : 'Diagnostics'}</span>
+              {isKa ? 'სტატისტიკა →' : 'Stats →'}
             </button>
           </div>
         </div>
-
-        {/* Minimal Copilot Mode Row (only in Copilot Chat view) */}
-        {assistantView === 'chat' && (
-          <div className="px-5 py-2 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between gap-2 text-xs select-none shrink-0">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              <button
-                type="button"
-                onClick={() => onSetAiMode?.('standard')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  currentAiMode === 'standard'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
-                }`}
-              >
-                {isKa ? 'სტანდარტული' : 'Standard'}
-              </button>
-              <button
-                type="button"
-                onClick={() => onSetAiMode?.('expert')}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  currentAiMode === 'expert'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
-                }`}
-              >
-                Expert PM
-              </button>
-              {hasPrivilegedGoogleAiAccess && (
-                <button
-                  type="button"
-                  onClick={() => onSetAiMode?.('god_ai')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                    currentAiMode === 'god_ai'
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
-                  }`}
-                >
-                  Root God AI
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => onSendCommand(isKa
-                ? `გააანალიზე მიმდინარე კომპანიის (${activeOrgName || 'Active Enterprise'}) სამუშაოები, მარაგები და მოსავლის სტატუსი და მომეცი საჭირო მოდულების ლინკები.`
-                : `Analyze our attached enterprise (${activeOrgName || 'Active Enterprise'}) tasks, warehouse stock, and harvest status, and provide direct links to relevant modules.`
-              )}
-              className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 whitespace-nowrap cursor-pointer shrink-0"
-            >
-              {isKa ? 'სწრაფი ანალიზი →' : 'Quick Audit →'}
-            </button>
-          </div>
-        )}
         
         {isSettingsOpen && (
             <div className="absolute inset-0 bg-white z-20 p-5 flex flex-col overflow-y-auto">
@@ -1795,129 +1962,111 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
             </div>
         )}
 
-        {assistantView === 'guide' ? (
-          <div className="flex-grow min-h-0 overflow-hidden flex flex-col bg-white">
-            <React.Suspense fallback={<div className="p-6 text-center text-xs text-slate-500">Loading AI Guide Assistant...</div>}>
-            <HelpAiAssistantChat
-              compact
-              language={language}
-              currentUser={currentUser}
-              onOpenSopGuide={() => {
-                if (onNavigateMode) onNavigateMode('guide');
-                else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'guide' }));
-                setIsCollapsed(true);
-              }}
-              onNavigateMode={(mode) => {
-                if (onNavigateMode) {
-                  onNavigateMode(mode);
-                } else {
-                  window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: mode }));
-                }
-                setIsCollapsed(true);
-              }}
-            />
-            </React.Suspense>
-          </div>
-        ) : assistantView === 'analysis' ? (
-          <div className="flex-grow min-h-0 overflow-hidden flex flex-col bg-white">
-            <div className="p-2 bg-emerald-50/90 border-b border-emerald-100 flex items-center justify-between text-xs px-3">
-              <span className="text-[11px] font-bold text-emerald-950 flex items-center gap-1.5 truncate">
-                <Stethoscope size={13} className="text-emerald-600 shrink-0" />
-                <span>{isKa ? 'AI დიაგნოსტიკა & კლინიკური ანალიტიკა' : 'AI Diagnostics & Clinical Suite'}</span>
+        {/* Spacious Dedicated AI Chat Viewport (~84% of window height) */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-2.5 bg-white">
+          {messages.map((msg) => (
+              <Message 
+                  key={msg.id} 
+                  message={msg}
+                  isKa={isKa}
+                  onOpenSettings={() => setIsSettingsOpen(true)}
+                  onNavigateMode={onNavigateMode}
+                  onAfterNavigate={() => setIsCollapsed(true)}
+                  onRequestLocalCrossAnalysis={onRequestLocalCrossAnalysis}
+                  onRetryCloud={(cmd) => {
+                      if (cmd.trim()) onSendCommand(cmd, { engineMode: 'cloud' });
+                  }}
+                  onRateMessage={onRateMessage}
+                  onSaveMessageToKnowledgeBase={onSaveMessageToKnowledgeBase}
+              />
+          ))}
+          {isLoading && (
+              <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                  <span>
+                    {engineMode === 'local'
+                      ? (isKa ? 'ლოკალური გათვლა...' : 'Computing locally...')
+                      : (isKa ? 'მუშავდება...' : 'Thinking...')}
+                  </span>
+              </div>
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* End-of-Conversation Satisfaction & Save to Local AI Knowledge Base Prompt */}
+        {(() => {
+          const substantiveBotMsgs = messages.filter(m => m.type === 'bot' && m.id !== '1' && !m.awaitingLocalConfirmation);
+          const latestBot = substantiveBotMsgs[substantiveBotMsgs.length - 1];
+          if (!latestBot || latestBot.savedToKnowledgeBase || dismissedSessionSaveId === latestBot.id || !onSaveMessageToKnowledgeBase) {
+            return null;
+          }
+          return (
+            <div className="px-3 py-1 bg-orange-50/75 border-t border-orange-200/70 flex items-center justify-between gap-2 shrink-0 text-[10.5px]">
+              <span className="text-slate-700 truncate">
+                {isKa ? 'კმაყოფილი ხართ პასუხებით? შევინახო ცოდნის ბაზაში?' : 'Satisfied with these answers? Save to Local AI KB?'}
               </span>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsAnalysisModalOpen(true)}
-                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[10px] font-black uppercase flex items-center gap-1 shadow-xs cursor-pointer transition-all hover:scale-105"
-                  title={isKa ? 'ცალკე Pop-up ფანჯარაში გახსნა (კონსოლის მსგავსად)' : 'Open in Pop-up Modal (like Console)'}
+                  onClick={() => {
+                    onRateMessage?.(latestBot.id, 'helpful');
+                    const ok = onSaveMessageToKnowledgeBase(latestBot.id);
+                    if (ok) toast.success(isKa ? 'შენახულია Local AI ბაზაში' : 'Saved to Local AI Knowledge Base');
+                  }}
+                  className="ai-panel-nav-chip rounded bg-orange-500 hover:bg-orange-600 text-white font-semibold cursor-pointer"
                 >
-                  <ExternalLink size={11} />
-                  <span>{isKa ? 'Pop-up ფანჯარა' : 'Pop-up Window'}</span>
+                  {isKa ? 'დიახ · შენახვა' : 'Yes · Save'}
                 </button>
                 <button
                   type="button"
-                  onClick={toggleEnlarged}
-                  className="px-2 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[10px] font-black uppercase flex items-center gap-1 cursor-pointer transition-all"
-                  title={isEnlarged ? (isKa ? 'ფანჯრის შემცირება' : 'Standard Size') : (isKa ? 'ფანჯრის გაფართოება' : 'Enlarge Window')}
+                  onClick={() => setDismissedSessionSaveId(latestBot.id)}
+                  className="p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                  aria-label={isKa ? 'დახურვა' : 'Dismiss'}
                 >
-                  {isEnlarged ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
-                  <span>{isEnlarged ? (isKa ? 'შემცირება' : 'Shrink') : (isKa ? 'გაფართოება' : 'Enlarge')}</span>
+                  <X className="w-3 h-3" />
                 </button>
               </div>
             </div>
-            <React.Suspense fallback={<div className="p-6 text-center text-xs text-slate-500">Loading AI Diagnostics Suite...</div>}>
-            <AiAnalysisSuite
-              mode={isEnlarged ? 'full' : 'compact'}
-              initialTool={analysisInitialTool}
-              activeOrgId={activeOrgId}
-              currentUser={currentUser}
-              onClose={() => setAssistantView('guide')}
-              onAddTask={onAddTask}
-              onAddNutritionPlan={onAddNutritionPlan}
-            />
-            </React.Suspense>
-          </div>
-        ) : (
-          <>
-            <div className="flex-grow min-h-0 overflow-y-auto px-5 py-4 space-y-4 bg-white">
-              {messages.map((msg) => (
-                  <Message 
-                      key={msg.id} 
-                      message={msg}
-                      isKa={isKa}
-                      onOpenSettings={() => setIsSettingsOpen(true)}
-                      onNavigateMode={onNavigateMode}
-                      onAfterNavigate={() => setIsCollapsed(true)}
-                  />
-              ))}
-              {isLoading && (
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                      <span>{isKa ? 'ასისტენტი აანალიზებს მონაცემებს...' : 'Assistant analyzing workspace context...'}</span>
-                  </div>
-              )}
-              <div ref={messagesEndRef} />
-            </div>
-            
-            <form onSubmit={handleSend} className="px-5 py-3.5 border-t border-slate-200 bg-slate-50/70 flex items-center gap-2 shrink-0">
-              <input
-                type="text"
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                placeholder={isKa ? "დასვით კითხვა ან მოითხოვეთ ანალიზი..." : "Ask AI Assistant or request workspace analysis..."}
-                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:border-emerald-600 focus:outline-none"
-                disabled={isListening}
-              />
-              <button
-                type="button"
-                onClick={handleVoiceCommand}
-                disabled={isListening}
-                className={`p-2.5 rounded-lg border transition-colors cursor-pointer ${
-                  isListening
-                    ? 'bg-rose-50 border-rose-300 text-rose-600'
-                    : 'bg-white border-slate-300 text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                }`}
-                title={isKa ? "ხმოვანი ბრძანება" : "Speak command"}
-              >
-                <MicrophoneIcon className="h-4 w-4" />
-              </button>
-              <button
-                type="submit"
-                disabled={!inputValue.trim() || isListening || isLoading}
-                className="px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                title={isKa ? "გაგზავნა" : "Send message"}
-              >
-                {isLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
-                )}
-                <span>{isKa ? 'გაგზავნა' : 'Send'}</span>
-              </button>
-            </form>
-          </>
-        )}
+          );
+        })()}
+        
+        {/* Clean Symmetrical Bottom Composer — guaranteed never clipped on any screen */}
+        <form onSubmit={handleSend} className="px-3 py-2 border-t border-slate-200 bg-slate-50/80 flex items-center gap-1.5 shrink-0">
+          <input
+            type="text"
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            placeholder={isKa ? "დაწერეთ კითხვა..." : "Ask a question..."}
+            className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-white border border-slate-300 text-[13px] text-slate-900 placeholder-slate-400 focus:border-emerald-600 focus:outline-none"
+            disabled={isListening}
+          />
+          <button
+            type="button"
+            onClick={handleVoiceCommand}
+            disabled={isListening}
+            className={`h-9 w-9 rounded-xl border transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 ${
+              isListening
+                ? 'bg-rose-50 border-rose-300 text-rose-600'
+                : 'bg-white border-slate-300 text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+            title={isKa ? "ხმოვანი" : "Voice"}
+          >
+            <MicrophoneIcon className="h-4 w-4" />
+          </button>
+          <button
+            type="submit"
+            disabled={!inputValue.trim() || isListening || isLoading}
+            className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white ai-panel-btn font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            title={isKa ? "გაგზავნა" : "Send"}
+          >
+            {isLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Send className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">{isKa ? 'გაგზავნა' : 'Send'}</span>
+          </button>
+        </form>
          <style>{`
           @keyframes pulse {
             50% { opacity: .5; }
@@ -2050,8 +2199,8 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
           </React.Suspense>
       )}
 
-      {/* God AI & Agronomy PM Intelligence Hub Modal (mounted strictly on demand) */}
-      {hasPrivilegedGoogleAiAccess && isGodAIHubOpen && (
+      {/* God AI Console Modal — STRICTLY Super Root Admin only */}
+      {isSuperRootAdmin && isGodAIHubOpen && (
         <React.Suspense fallback={null}>
         <GodAIIntelligenceHubModal
             isOpen={isGodAIHubOpen}
@@ -2059,7 +2208,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
             activeOrgId={activeOrgId}
             activeOrgName={activeOrgName}
             currentUser={currentUser}
-            isSystemAdmin={isSystemAdmin || hasPrivilegedGoogleAiAccess}
+            isSystemAdmin={isSuperRootAdmin}
             currentAiMode={currentAiMode}
             onSetAiMode={(mode) => {
                 if (onSetAiMode) onSetAiMode(mode);
