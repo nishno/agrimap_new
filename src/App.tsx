@@ -125,35 +125,70 @@ const EnterpriseLock: React.FC<{ onSwitchToFounders: () => void }> = ({ onSwitch
     </div>
 );
 
-const VerificationBanner: React.FC<{ email: string; onResend: () => void; onRefresh: () => void }> = ({ email, onResend, onRefresh }) => {
+const VerificationBanner: React.FC<{ email: string; isKa?: boolean; onResend: () => Promise<boolean> | void; onRefresh: () => Promise<boolean> | void }> = ({ email, isKa = false, onResend, onRefresh }) => {
     const [sent, setSent] = useState(false);
+    const [isSending, setIsSending] = useState(false);
+    const [isChecking, setIsChecking] = useState(false);
+
+    const handleResendClick = async () => {
+        if (sent || isSending) return;
+        setIsSending(true);
+        try {
+            const result = await onResend();
+            if (result !== false) {
+                setSent(true);
+                setTimeout(() => setSent(false), 30000); // 30s cooldown
+            }
+        } finally {
+            setIsSending(false);
+        }
+    };
+
+    const handleRefreshClick = async () => {
+        if (isChecking) return;
+        setIsChecking(true);
+        try {
+            await onRefresh();
+        } finally {
+            setIsChecking(false);
+        }
+    };
     
     return (
-        <div className="bg-blue-600 text-white px-4 py-2 flex flex-col md:flex-row items-center justify-center gap-3 animate-in slide-in-from-top duration-500">
+        <div className="bg-blue-600 text-white px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-3 animate-in slide-in-from-top duration-500">
             <div className="flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                <span className="text-[10px] font-black uppercase tracking-widest">Master Identity Unverified</span>
+                <div className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" />
+                <span className="text-[10px] font-black uppercase tracking-widest">
+                    {isKa ? 'ელ. ფოსტა დაუდასტურებელია' : 'Email Unverified'}
+                </span>
             </div>
-            <p className="text-[10px] font-bold opacity-90 shadow-sm">
-                Your email <span className="underline decoration-white/30">{email}</span> is not verified. Cloud writes may be restricted.
+            <p className="text-[11px] font-semibold opacity-95 text-center">
+                {isKa
+                    ? <>თქვენი ელ. ფოსტა <span className="underline decoration-white/40 font-bold">{email}</span> ჯერ არ არის დადასტურებული (შეამოწმეთ Spam საქაღალდეც).</>
+                    : <>Your email <span className="underline decoration-white/40 font-bold">{email}</span> is not verified yet (check Spam/Junk too).</>}
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap justify-center">
                 <button 
-                    onClick={() => {
-                        onResend();
-                        setSent(true);
-                        setTimeout(() => setSent(false), 30000); // 30s cooldown
-                    }}
-                    disabled={sent}
-                    className={`px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${sent ? 'bg-white/20 text-white/50 cursor-not-allowed' : 'bg-white text-blue-600 hover:bg-blue-50 shadow-lg'}`}
+                    type="button"
+                    onClick={handleResendClick}
+                    disabled={sent || isSending}
+                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${sent || isSending ? 'bg-white/20 text-white/70 cursor-not-allowed' : 'bg-white text-blue-700 hover:bg-blue-50 shadow-sm'}`}
                 >
-                    {sent ? 'Link Sent!' : 'Resend Link'}
+                    {isSending
+                        ? (isKa ? 'იგზავნება...' : 'Sending...')
+                        : sent
+                        ? (isKa ? 'მეილი გაგზავნილია!' : 'Email Sent!')
+                        : (isKa ? 'ვერიფიკაციის ხელახლა გაგზავნა' : 'Resend Verification Email')}
                 </button>
                 <button 
-                    onClick={onRefresh}
-                    className="px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all bg-blue-500 hover:bg-blue-400 border border-blue-400 shadow-sm"
+                    type="button"
+                    onClick={handleRefreshClick}
+                    disabled={isChecking}
+                    className="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all bg-blue-500 hover:bg-blue-400 border border-blue-400 shadow-sm cursor-pointer disabled:opacity-60"
                 >
-                    Check Status
+                    {isChecking
+                        ? (isKa ? 'მოწმდება...' : 'Checking...')
+                        : (isKa ? 'სტატუსის შემოწმება' : 'Check Status')}
                 </button>
             </div>
         </div>
@@ -273,7 +308,9 @@ const App: React.FC = () => {
     const { 
         currentUser, 
         setCurrentUser, 
-        isAuthReady, 
+        isAuthReady,
+        isEmailVerified,
+        authProviders,
         handleUpdateUser, 
         handleLogout, 
         handleEmailLogin, 
@@ -6851,6 +6888,11 @@ const App: React.FC = () => {
                     onPushToFirestore={handlePushToFirestore}
                     forumPosts={forumPosts || []}
                     onUpdatePost={handleUpdatePost}
+                    isEmailVerified={isEmailVerified}
+                    authProviders={authProviders}
+                    onResendVerification={handleSendVerification}
+                    onRefreshVerification={handleRefreshUser}
+                    onResetPassword={handleResetPassword}
                 />
             );
             case 'admin': return <ToolsView {...buildSharedToolsProps(isSystemAdmin || isRoot ? 'super_admin' : 'ai_tools')} />;
@@ -8033,8 +8075,13 @@ const App: React.FC = () => {
                 />
                 <div className="flex-1 flex flex-col min-h-0 overflow-auto">
                     <Toaster position="top-right" richColors />
-                    {currentUser && !currentUser.isGuest && currentUser.verificationStatus === 'unverified' && (
-                        <VerificationBanner email={currentUser.email} onResend={handleSendVerification} onRefresh={handleRefreshUser} />
+                    {currentUser && !currentUser.isGuest && currentUser.id !== 'root-system' && USE_FIREBASE && auth.currentUser && !isEmailVerified && (
+                        <VerificationBanner
+                            email={currentUser.email || auth.currentUser.email || ''}
+                            isKa={language === 'ka'}
+                            onResend={handleSendVerification}
+                            onRefresh={handleRefreshUser}
+                        />
                     )}
                     <ErrorBoundary key={appMode} fallbackTitle="Module View Error">
                         <React.Suspense
@@ -8347,6 +8394,7 @@ const App: React.FC = () => {
                         onClose={() => setIsRegisterModalOpen(false)} 
                         onRegister={handleRegister} 
                         onGoogleLogin={handleGoogleLogin}
+                        onResetPassword={handleResetPassword}
                         onAddPost={handleAddPost}
                         organizations={discoverableOrganizations}
                         currentUser={currentUser}
@@ -8598,7 +8646,7 @@ const App: React.FC = () => {
                 focusModuleId={bridgeSettingsModal.moduleId}
                 onClose={() => setBridgeSettingsModal({ isOpen: false })}
             />
-            {hasOpenOverlayWindow && (
+            {hasOpenOverlayWindow && !isLoginModalOpen && !isRegisterModalOpen && (
                 <button
                     type="button"
                     onClick={handleGoBack}

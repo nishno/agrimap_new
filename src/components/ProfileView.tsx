@@ -5,10 +5,10 @@ import { UserCircleIcon, PlusCircleIcon, BuildingStorefrontIcon, ShoppingBagIcon
 import MapComponent from './MapComponent';
 import { auth, bulkUpdateSyncStatus, db, doc, setDoc } from '../firebase';
 import { USE_FIREBASE } from '../config';
-import { updatePassword } from 'firebase/auth';
+import { updatePassword, sendPasswordResetEmail, sendEmailVerification, updateProfile } from 'firebase/auth';
 import { KeyIcon } from './Icons';
 import { useLanguage } from '../contexts/LanguageContext';
-import { Database, RefreshCw, HardDrive, ChevronDown, ChevronUp, BookOpen, Home, HelpCircle, FileText, Download } from 'lucide-react';
+import { Database, RefreshCw, HardDrive, ChevronDown, ChevronUp, BookOpen, Home, HelpCircle, FileText, Download, Mail, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { safeStorage } from '../services/storageService';
 import { ProfileEarningsSwitcher } from './ProfileEarningsSwitcher';
 import AgronomistConsultationManager from './Agronomy/AgronomistConsultationManager';
@@ -49,6 +49,11 @@ interface ProfileViewProps {
     onClearAutoOpenIdentity?: () => void;
     forumPosts?: ForumPost[];
     onUpdatePost?: (postId: string, updates: Partial<ForumPost>) => void;
+    isEmailVerified?: boolean;
+    authProviders?: string[];
+    onResendVerification?: () => Promise<boolean> | void;
+    onRefreshVerification?: () => Promise<boolean> | void;
+    onResetPassword?: (email: string) => Promise<void>;
 }
 
 import SubscriptionModal from './SubscriptionModal';
@@ -81,7 +86,8 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
         onExportBackup, onSetMapCenter, onSetMapZoom, onSelectFeature,
         plantationFeatures = [], layers = [], onUpdateOrg, onDeleteOrganization, onToggleCancelOrg, onDeleteAccount, isSystemAdmin,
         isManualOffline, onToggleOffline, onPushToFirestore,
-        autoOpenIdentity, onClearAutoOpenIdentity
+        autoOpenIdentity, onClearAutoOpenIdentity,
+        isEmailVerified, authProviders = [], onResendVerification, onRefreshVerification, onResetPassword
     } = props;
     
     const [activeModal, setActiveModal] = useState<UserGoal | null>(null);
@@ -100,6 +106,14 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
     const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
     const [newPassword, setNewPassword] = useState('');
     const [isChangingPassword, setIsChangingPassword] = useState(false);
+    const [isSendingResetEmail, setIsSendingResetEmail] = useState(false);
+    const [resetEmailSent, setResetEmailSent] = useState(false);
+    const [isSendingVerification, setIsSendingVerification] = useState(false);
+    const [verificationCooldown, setVerificationCooldown] = useState(false);
+    const [isCheckingVerification, setIsCheckingVerification] = useState(false);
+    const [isEditingProfileName, setIsEditingProfileName] = useState(false);
+    const [editFirstName, setEditFirstName] = useState(user?.firstName || '');
+    const [editLastName, setEditLastName] = useState(user?.lastName || '');
     const [showOrgResults, setShowOrgResults] = useState(false);
     const [orgSearchQuery, setOrgSearchQuery] = useState('');
     const [myOrgSearchQuery, setMyOrgSearchQuery] = useState('');
@@ -1300,9 +1314,25 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
         );
     };
 
+    const displayEmail = (user.email || auth.currentUser?.email || '').trim();
+    const combinedNames = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+    const displayFullName =
+        combinedNames ||
+        user.name?.trim() ||
+        auth.currentUser?.displayName?.trim() ||
+        (displayEmail ? displayEmail.split('@')[0] : (isKa ? 'მომხმარებელი' : 'User'));
+
+    const resolvedProviders = authProviders.length > 0
+        ? authProviders
+        : (auth.currentUser?.providerData || []).map(p => p.providerId).filter(Boolean);
+    const isGoogleAccount = resolvedProviders.includes('google.com');
+    const effectiveEmailVerified = isEmailVerified !== undefined
+        ? isEmailVerified
+        : Boolean(auth.currentUser?.emailVerified || isGoogleAccount);
+
     const handleChangePassword = async () => {
         if (!newPassword || newPassword.length < 6) {
-            return toast.error("Password must be at least 6 characters long.");
+            return toast.error(isKa ? "პაროლი უნდა შედგებოდეს მინიმუმ 6 სიმბოლოსგან." : "Password must be at least 6 characters long.");
         }
         setIsChangingPassword(true);
         try {
@@ -1311,15 +1341,122 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
                 onUpdateUser({ ...user, password: newPassword });
                 setIsPasswordModalOpen(false);
                 setNewPassword('');
-                toast.success("Password updated successfully!");
+                toast.success(isKa ? "პაროლი წარმატებით განახლდა!" : "Password updated successfully!");
             } else {
-                throw new Error("No authenticated user found.");
+                throw new Error(isKa ? "ავტორიზებული მომხმარებელი ვერ მოიძებნა." : "No authenticated user found.");
             }
         } catch (error: any) {
             console.error("Password update error:", error);
-            toast.error(`Failed to update password: ${error.message}`);
+            if (error?.code === 'auth/requires-recent-login') {
+                toast.error(isKa
+                    ? "უსაფრთხოებისთვის გამოიყენეთ «პაროლის აღდგენის მეილის გაგზავნა» ქვემოთ, ან ხელახლა შედით ანგარიშში."
+                    : "For security, please use 'Send Password Reset Email' below or sign in again first.");
+            } else {
+                toast.error(`${isKa ? 'პაროლის განახლება ვერ მოხერხდა' : 'Failed to update password'}: ${error.message}`);
+            }
         } finally {
             setIsChangingPassword(false);
+        }
+    };
+
+    const handleSendPasswordResetEmail = async () => {
+        if (!displayEmail || !displayEmail.includes('@')) {
+            toast.error(isKa ? "ანგარიშზე ელ. ფოსტა არ არის მითითებული." : "No valid email address found on this account.");
+            return;
+        }
+        setIsSendingResetEmail(true);
+        try {
+            if (onResetPassword) {
+                await onResetPassword(displayEmail);
+            } else if (USE_FIREBASE) {
+                await sendPasswordResetEmail(auth, displayEmail);
+                toast.success(isKa
+                    ? `პაროლის აღდგენის ბმული გაიგზავნა მისამართზე ${displayEmail}`
+                    : `Password reset link sent to ${displayEmail}`);
+            } else {
+                toast.success(`Password reset link sent to ${displayEmail}`);
+            }
+            setResetEmailSent(true);
+            setTimeout(() => setResetEmailSent(false), 30000);
+        } catch (err: any) {
+            // Toast already shown by onResetPassword if provided
+            if (!onResetPassword) {
+                toast.error(err?.message || (isKa ? "პაროლის აღდგენის მეილის გაგზავნა ვერ მოხერხდა." : "Failed to send password reset email."));
+            }
+        } finally {
+            setIsSendingResetEmail(false);
+        }
+    };
+
+    const handleResendEmailVerificationClick = async () => {
+        if (verificationCooldown || isSendingVerification) return;
+        setIsSendingVerification(true);
+        try {
+            let ok = false;
+            if (onResendVerification) {
+                const res = await onResendVerification();
+                ok = res !== false;
+            } else if (USE_FIREBASE && auth.currentUser) {
+                await sendEmailVerification(auth.currentUser);
+                toast.success(isKa
+                    ? `ვერიფიკაციის მეილი გაგზავნილია მისამართზე ${displayEmail}. შეამოწმეთ Inbox და Spam საქაღალდე.`
+                    : `Verification email sent to ${displayEmail}. Check Inbox and Spam folder.`);
+                ok = true;
+            } else {
+                toast.error(isKa ? "აქტიური სესია ვერ მოიძებნა." : "No active authentication session found.");
+            }
+            if (ok) {
+                setVerificationCooldown(true);
+                setTimeout(() => setVerificationCooldown(false), 30000);
+            }
+        } catch (err: any) {
+            toast.error(err?.message || (isKa ? "ვერიფიკაციის მეილის გაგზავნა ვერ მოხერხდა." : "Failed to resend verification email."));
+        } finally {
+            setIsSendingVerification(false);
+        }
+    };
+
+    const handleCheckEmailVerificationClick = async () => {
+        if (isCheckingVerification) return;
+        setIsCheckingVerification(true);
+        try {
+            if (onRefreshVerification) {
+                await onRefreshVerification();
+            } else if (USE_FIREBASE && auth.currentUser) {
+                await auth.currentUser.reload();
+                if (auth.currentUser.emailVerified) {
+                    toast.success(isKa ? "ელ. ფოსტა დადასტურებულია!" : "Email verified!");
+                } else {
+                    toast.info(isKa ? "ელ. ფოსტა ჯერ არ არის დადასტურებული. შეამოწმეთ Inbox და Spam." : "Still unverified. Please check your Inbox and Spam folder.");
+                }
+            }
+        } finally {
+            setIsCheckingVerification(false);
+        }
+    };
+
+    const handleSaveProfileName = async () => {
+        const fName = editFirstName.trim();
+        const lName = editLastName.trim();
+        const full = `${fName} ${lName}`.trim();
+        if (!full) {
+            toast.error(isKa ? "გთხოვთ შეიყვანოთ სახელი და გვარი." : "Please enter your name.");
+            return;
+        }
+        try {
+            if (USE_FIREBASE && auth.currentUser) {
+                await updateProfile(auth.currentUser, { displayName: full }).catch(() => {});
+            }
+            onUpdateUser({
+                ...user,
+                firstName: fName || full,
+                lastName: lName,
+                name: full,
+                email: displayEmail || user.email
+            });
+            setIsEditingProfileName(false);
+        } catch (err: any) {
+            toast.error(err?.message || (isKa ? "სახელის განახლება ვერ მოხერხდა." : "Failed to update name."));
         }
     };
 
@@ -1335,78 +1472,248 @@ const ProfileView: React.FC<ProfileViewProps> = (props) => {
                 )}
                 {renderIdentityHierarchy()}
                 
-                {/* Password Change Modal */}
+                {/* Password Change & Email Recovery Modal */}
                 {isPasswordModalOpen && (
-                    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[5000] flex items-center justify-center p-4">
-                        <div className="bg-white rounded-[2.5rem] shadow-2xl w-full max-w-md p-8 animate-in zoom-in duration-300">
-                            <div className="flex justify-between items-start mb-6">
+                    <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[5000] flex items-center justify-center p-4" onClick={() => setIsPasswordModalOpen(false)}>
+                        <div className="bg-white rounded-3xl sm:rounded-[2.5rem] shadow-2xl w-full max-w-md p-6 sm:p-8 animate-in zoom-in duration-300" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex justify-between items-start mb-5">
                                 <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl">
                                     <KeyIcon size={24} />
                                 </div>
-                                <button onClick={() => setIsPasswordModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-400">
+                                <button type="button" onClick={() => setIsPasswordModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-400 cursor-pointer">
                                     <XIcon size={20} />
                                 </button>
                             </div>
-                            <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter mb-2">Secure Password Update</h3>
-                            <p className="text-xs text-slate-400 font-bold uppercase tracking-widest mb-8">Enter your new global access credentials</p>
+                            <h3 className="text-xl font-black text-slate-800 uppercase tracking-tighter mb-1.5">
+                                {isKa ? 'პაროლის შეცვლა / აღდგენა' : 'Secure Password Update'}
+                            </h3>
+                            <p className="text-xs text-slate-400 font-semibold mb-6">
+                                {isKa
+                                    ? `ავტორიზებული ელ. ფოსტა: ${displayEmail || '—'}`
+                                    : `Authorized email: ${displayEmail || '—'}`}
+                            </p>
                             
                             <div className="space-y-4">
                                 <div>
-                                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 block">New Password</label>
+                                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2 block">
+                                        {isKa ? 'ახალი პაროლი' : 'New Password'}
+                                    </label>
                                     <input 
                                         type="password" 
                                         value={newPassword}
                                         onChange={(e) => setNewPassword(e.target.value)}
-                                        placeholder="Minimum 6 characters"
-                                        className="w-full bg-slate-50 border border-slate-100 rounded-2xl px-4 py-3 text-sm font-black text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
+                                        placeholder={isKa ? "მინიმუმ 6 სიმბოლო" : "Minimum 6 characters"}
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
                                     />
                                 </div>
                                 <button 
+                                    type="button"
                                     onClick={handleChangePassword}
                                     disabled={isChangingPassword}
-                                    className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl shadow-indigo-100 hover:bg-indigo-700 active:scale-95 transition-all disabled:opacity-50"
+                                    className="w-full py-3.5 bg-indigo-600 text-white rounded-2xl font-black text-[11px] uppercase tracking-wider shadow-lg shadow-indigo-100 hover:bg-indigo-700 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
                                 >
-                                    {isChangingPassword ? 'Securing Account...' : 'Confirm Update'}
+                                    {isChangingPassword
+                                        ? (isKa ? 'მიმდინარეობს...' : 'Securing Account...')
+                                        : (isKa ? 'პაროლის შენახვა' : 'Confirm Password Update')}
                                 </button>
+
+                                <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                                    <p className="text-[11px] text-slate-500 font-medium leading-snug">
+                                        {isKa
+                                            ? 'დამატებითი მეთოდი: გაგზავნეთ პაროლის დარესეტების ბმული პირდაპირ თქვენს ელ. ფოსტაზე.'
+                                            : 'Alternative method: Send a password reset link directly to your registered email.'}
+                                    </p>
+                                    <button
+                                        type="button"
+                                        onClick={handleSendPasswordResetEmail}
+                                        disabled={isSendingResetEmail || !displayEmail}
+                                        className="w-full py-3 px-4 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-2xl font-black text-[11px] uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                                    >
+                                        <Send size={14} className="shrink-0" />
+                                        <span>
+                                            {isSendingResetEmail
+                                                ? (isKa ? 'იგზავნება...' : 'Sending Email...')
+                                                : resetEmailSent
+                                                ? (isKa ? 'აღდგენის მეილი გაგზავნილია!' : 'Reset Email Sent!')
+                                                : (isKa ? 'პაროლის დარესეტების მეილზე გაგზავნა' : 'Send Password Reset Email')}
+                                        </span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>
                 )}
                 <div className="bg-white p-5 sm:p-6 lg:p-7 rounded-3xl shadow-sm border border-slate-100 overflow-hidden space-y-5">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">
+                    <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 min-w-0">
                         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 min-w-0 flex-1">
-                            <div className="w-16 h-16 sm:w-20 sm:h-20 bg-slate-100 rounded-2xl sm:rounded-3xl flex items-center justify-center text-slate-300 flex-shrink-0">
-                                <UserCircleIcon size={52} />
+                            <div className="w-16 h-16 sm:w-20 sm:h-20 bg-emerald-50 border border-emerald-100 rounded-2xl sm:rounded-3xl flex items-center justify-center text-emerald-700 font-black text-2xl sm:text-3xl flex-shrink-0 uppercase">
+                                {displayFullName ? displayFullName.charAt(0) : <UserCircleIcon size={48} />}
                             </div>
-                            <div className="min-w-0 flex-1 text-center sm:text-left">
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 justify-center sm:justify-start">
-                                    <h1 className="text-xl sm:text-2xl font-black tracking-tighter text-slate-900 uppercase break-words">{user.name}</h1>
-                                    <button 
-                                        onClick={() => setIsPasswordModalOpen(true)}
-                                        className="flex items-center gap-1.5 text-[10px] font-black text-indigo-600 uppercase tracking-widest hover:text-indigo-700 transition-colors cursor-pointer whitespace-nowrap"
-                                    >
-                                        <KeyIcon className="w-3 h-3 shrink-0" /> {t('profile.reset_password')}
-                                    </button>
-                                    {user.verificationStatus === 'verified' || user.verificationStatus === 'full_verified' ? (
-                                        <div className="flex items-center gap-1 bg-emerald-100 text-emerald-700 px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-widest whitespace-nowrap">
-                                            <ShieldCheckIcon size={12} /> {t('profile.verified')}
-                                        </div>
-                                    ) : (
-                                        <button 
-                                            onClick={() => setIsVerificationOpen(true)}
-                                            className="flex items-center gap-1 bg-red-100 text-red-600 px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-widest hover:bg-red-200 transition-colors cursor-pointer whitespace-nowrap"
+                            <div className="min-w-0 flex-1 text-center sm:text-left space-y-2">
+                                {isEditingProfileName ? (
+                                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                                        <input
+                                            type="text"
+                                            value={editFirstName}
+                                            onChange={(e) => setEditFirstName(e.target.value)}
+                                            placeholder={isKa ? "სახელი" : "First Name"}
+                                            className="px-3 py-1.5 text-sm font-bold border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:border-emerald-500 outline-none w-36"
+                                        />
+                                        <input
+                                            type="text"
+                                            value={editLastName}
+                                            onChange={(e) => setEditLastName(e.target.value)}
+                                            placeholder={isKa ? "გვარი" : "Last Name"}
+                                            className="px-3 py-1.5 text-sm font-bold border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:border-emerald-500 outline-none w-36"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={handleSaveProfileName}
+                                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"
                                         >
-                                            <ShieldCheckIcon size={12} /> {t('profile.verify_required')}
+                                            {isKa ? 'შენახვა' : 'Save'}
                                         </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsEditingProfileName(false)}
+                                            className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold cursor-pointer"
+                                        >
+                                            {isKa ? 'გაუქმება' : 'Cancel'}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 justify-center sm:justify-start">
+                                        <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 break-words">
+                                            {displayFullName}
+                                        </h1>
+                                        {!user.isGuest && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const parts = displayFullName.split(/\s+/);
+                                                    setEditFirstName(user.firstName || parts[0] || '');
+                                                    setEditLastName(user.lastName || parts.slice(1).join(' ') || '');
+                                                    setIsEditingProfileName(true);
+                                                }}
+                                                className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                                                title={isKa ? 'სახელის და გვარის რედაქტირება' : 'Edit full name'}
+                                            >
+                                                <PencilIcon size={13} />
+                                            </button>
+                                        )}
+                                        {user.verificationStatus === 'verified' || user.verificationStatus === 'full_verified' ? (
+                                            <div className="flex items-center gap-1 bg-emerald-100 text-emerald-700 px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider whitespace-nowrap">
+                                                <ShieldCheckIcon size={12} /> {t('profile.verified')}
+                                            </div>
+                                        ) : (
+                                            <button 
+                                                type="button"
+                                                onClick={() => setIsVerificationOpen(true)}
+                                                className="flex items-center gap-1 bg-red-100 text-red-600 px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider hover:bg-red-200 transition-colors cursor-pointer whitespace-nowrap"
+                                            >
+                                                <ShieldCheckIcon size={12} /> {t('profile.verify_required')}
+                                            </button>
+                                        )}
+                                        {user.roles?.includes('ROOT_SUPER_ADMIN') && (
+                                            <div className="inline-flex items-center gap-1.5 bg-red-50 px-2.5 py-0.5 rounded-lg border border-red-100 whitespace-nowrap">
+                                                <ShieldCheckIcon size={12} className="text-red-600 shrink-0" />
+                                                <span className="text-[10px] font-black text-red-900 uppercase tracking-widest">SYSTEM ROOT</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                {/* Authorized Email & Verification Visualization */}
+                                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs">
+                                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 font-semibold max-w-full">
+                                        <Mail size={13} className="text-slate-400 shrink-0" />
+                                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider hidden xs:inline">
+                                            {isKa ? 'ელ. ფოსტა:' : 'Email:'}
+                                        </span>
+                                        <span className="truncate font-bold text-slate-800">{displayEmail || (isKa ? 'არ არის მითითებული' : 'Not set')}</span>
+                                    </div>
+
+                                    {!user.isGuest && (
+                                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider border ${isGoogleAccount ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>
+                                            {isGoogleAccount ? 'Google' : (isKa ? 'ელ. ფოსტა' : 'Email / Password')}
+                                        </span>
                                     )}
-                                    {user.roles?.includes('ROOT_SUPER_ADMIN') && (
-                                        <div className="inline-flex items-center gap-1.5 bg-red-50 px-2.5 py-0.5 rounded-lg border border-red-100 whitespace-nowrap">
-                                            <ShieldCheckIcon size={12} className="text-red-600 shrink-0" />
-                                            <span className="text-[10px] font-black text-red-900 uppercase tracking-widest">SYSTEM ROOT</span>
-                                        </div>
+
+                                    {!user.isGuest && USE_FIREBASE && auth.currentUser && (
+                                        effectiveEmailVerified ? (
+                                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase tracking-wider">
+                                                <CheckCircle2 size={12} className="shrink-0" />
+                                                {isKa ? 'მეილი დადასტურებულია' : 'Email Verified'}
+                                            </span>
+                                        ) : (
+                                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black uppercase tracking-wider">
+                                                <AlertCircle size={12} className="shrink-0" />
+                                                {isKa ? 'მეილი დაუდასტურებელია' : 'Email Unverified'}
+                                            </span>
+                                        )
                                     )}
                                 </div>
-                                <p className="text-slate-400 font-bold text-xs tracking-wider mt-1 truncate">{user.email}</p>
+
+                                {/* Quick Account Security Actions: Reset Password, Send Reset Email, Resend Verification */}
+                                {!user.isGuest && (
+                                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+                                        <button 
+                                            type="button"
+                                            onClick={() => setIsPasswordModalOpen(true)}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 text-[10px] font-black text-indigo-700 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                                        >
+                                            <KeyIcon className="w-3 h-3 shrink-0" />
+                                            <span>{t('profile.reset_password')}</span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleSendPasswordResetEmail}
+                                            disabled={isSendingResetEmail || !displayEmail}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-[10px] font-black text-slate-700 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                            title={isKa ? 'პაროლის აღდგენის ბმულის გაგზავნა ელ. ფოსტაზე' : 'Send password reset link to registered email'}
+                                        >
+                                            <Send size={12} className="shrink-0 text-indigo-600" />
+                                            <span>
+                                                {isSendingResetEmail
+                                                    ? (isKa ? 'იგზავნება...' : 'Sending...')
+                                                    : resetEmailSent
+                                                    ? (isKa ? 'აღდგენის მეილი გაგზავნილია!' : 'Reset Link Sent!')
+                                                    : (isKa ? 'პაროლის დარესეტების მეილი' : 'Send Password Reset Email')}
+                                            </span>
+                                        </button>
+
+                                        {USE_FIREBASE && auth.currentUser && !effectiveEmailVerified && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleResendEmailVerificationClick}
+                                                    disabled={isSendingVerification || verificationCooldown}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-black uppercase tracking-wider shadow-xs transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                                >
+                                                    <Mail size={12} className="shrink-0" />
+                                                    <span>
+                                                        {isSendingVerification
+                                                            ? (isKa ? 'იგზავნება...' : 'Sending...')
+                                                            : verificationCooldown
+                                                            ? (isKa ? 'ვერიფიკაციის მეილი გაგზავნილია!' : 'Verification Sent!')
+                                                            : (isKa ? 'ვერიფიკაციის მეილის ხელახლა გაგზავნა' : 'Resend Verification Email')}
+                                                    </span>
+                                                </button>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={handleCheckEmailVerificationClick}
+                                                    disabled={isCheckingVerification}
+                                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[10px] font-black text-blue-700 uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+                                                >
+                                                    <RefreshCw size={11} className={`shrink-0 ${isCheckingVerification ? 'animate-spin' : ''}`} />
+                                                    <span>{isKa ? 'შემოწმება' : 'Check Status'}</span>
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         </div>
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { auth, db, doc, getDocFromServer, setDoc, collection, query, where, getDocsFromServer, deleteDoc, getDoc, getDocs, updateDoc } from '../firebase';
-import { onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, signOut, signInWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, signOut, signInWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, User as FirebaseUser } from 'firebase/auth';
 import { onSnapshot } from '../firebase';
 import { User } from '../types';
 import { handleFirestoreError, sanitizeObject } from '../lib/firebaseUtils';
@@ -8,10 +8,59 @@ import { safeStorage } from '../services/storageService';
 import { toast } from 'sonner';
 import { USE_FIREBASE } from '../config';
 
+const hydrateUserFromAuth = (raw: Partial<User> | null | undefined, fbUser: FirebaseUser): { user: User; needsRepair: boolean } => {
+    const data = raw || {};
+    const authEmail = (fbUser.email || '').trim().toLowerCase();
+    const email = (data.email || authEmail || '').trim();
+    const combinedFirstLast = [data.firstName, data.lastName].filter(Boolean).join(' ').trim();
+    const fallbackName = fbUser.displayName?.trim() || (email ? email.split('@')[0] : 'User');
+    const resolvedName = (data.name && data.name.trim()) || combinedFirstLast || fallbackName;
+    const nameParts = resolvedName.split(/\s+/).filter(Boolean);
+    const resolvedFirstName = data.firstName?.trim() || nameParts[0] || resolvedName;
+    const resolvedLastName = data.lastName?.trim() || (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
+    const digits = Math.floor(1000 + Math.random() * 9000).toString();
+    const resolvedGlobalId = data.globalUniqueId || `G-${digits}`;
+    const resolvedIndividualId = data.individualUniqueId || `I-${digits}`;
+
+    const needsRepair =
+        !data.id ||
+        data.id !== fbUser.uid ||
+        !data.name?.trim() ||
+        !data.email?.trim() ||
+        !data.globalUniqueId ||
+        data.isGuest === true;
+
+    const hydrated: User = {
+        ...data,
+        id: fbUser.uid,
+        globalUniqueId: resolvedGlobalId,
+        individualUniqueId: resolvedIndividualId,
+        activeRole: data.activeRole && data.activeRole !== 'guest' ? data.activeRole : 'individual',
+        firstName: resolvedFirstName,
+        lastName: resolvedLastName,
+        name: resolvedName,
+        email,
+        verificationStatus: data.verificationStatus || 'unverified',
+        isVerified: Boolean(data.isVerified),
+        kycStatus: data.kycStatus || 'none',
+        isProfileDiscoverable: data.isProfileDiscoverable !== undefined ? data.isProfileDiscoverable : true,
+        isPubliclyVisible: data.isPubliclyVisible !== undefined ? data.isPubliclyVisible : true,
+        status: data.status || 'active',
+        isGuest: false,
+        roles: Array.isArray(data.roles) && data.roles.length > 0 ? data.roles : ['Guest'],
+        createdAt: data.createdAt || fbUser.metadata.creationTime || new Date().toISOString(),
+        aiQueryCount: typeof data.aiQueryCount === 'number' ? data.aiQueryCount : 0,
+    };
+
+    return { user: hydrated, needsRepair };
+};
+
 export const useAuth = () => {
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [isAuthReady, setIsAuthReady] = useState(false);
     const [isGooglePending, setIsGooglePending] = useState(false);
+    const [isEmailVerified, setIsEmailVerified] = useState<boolean>(true);
+    const [authProviders, setAuthProviders] = useState<string[]>([]);
 
     useEffect(() => {
         if (currentUser && currentUser.id !== 'guest') {
@@ -104,6 +153,11 @@ export const useAuth = () => {
 
             if (user) {
                 isFirstAuthCheck = false;
+                // Track reactive Firebase Auth email verification & providers
+                const providerIds = (user.providerData || []).map(p => p.providerId).filter(Boolean);
+                setAuthProviders(providerIds);
+                setIsEmailVerified(Boolean(user.emailVerified || providerIds.includes('google.com')));
+
                 // Save last login email for optimistic recovery
                 if (user.email) localStorage.setItem('agrimap-last-login-email', user.email);
 
@@ -122,21 +176,30 @@ export const useAuth = () => {
                         const cached = manualCache[user.uid];
                         if (cached) {
                             console.log("[Auth] Found user in manual profile cache");
-                            setCurrentUser(cached);
+                            const { user: hydratedCached } = hydrateUserFromAuth(cached, user);
+                            setCurrentUser(hydratedCached);
                             setIsAuthReady(true);
                             return;
                         }
                     }
                     
                     if (userDoc && userDoc.exists()) {
-                        const userData = userDoc.data() as User;
-                        setCurrentUser(userData);
+                        const rawData = userDoc.data() as Partial<User>;
+                        const { user: hydratedUser, needsRepair } = hydrateUserFromAuth(rawData, user);
+                        setCurrentUser(hydratedUser);
                         setIsAuthReady(true); // Ready once we have real data
+
+                        if (needsRepair && navigator.onLine) {
+                            setDoc(userDocRef, sanitizeObject(hydratedUser), { merge: true }).catch((repairErr) => {
+                                console.warn("[Auth] Background profile hydration repair skipped:", repairErr);
+                            });
+                        }
 
                         // Now set up real-time listener for future updates
                         unsubDoc = onSnapshot(userDocRef, (docSnap) => {
                             if (docSnap.exists()) {
-                                const newData = docSnap.data() as User;
+                                const rawSnap = docSnap.data() as Partial<User>;
+                                const { user: newData } = hydrateUserFromAuth(rawSnap, user);
                                 
                                 // Sync verification status from Firebase Auth to Firestore if needed
                                 if (user.emailVerified && newData.verificationStatus === 'unverified' && newData.personalNumber) {
@@ -145,9 +208,9 @@ export const useAuth = () => {
 
                                 setCurrentUser(prev => {
                                     if (!prev) return newData;
-                                    // Stabilize to prevent unnecessary App re-renders
-                                    const prevHash = `${prev.id}_${prev.activeRole}_${prev.currentOrgId || ''}_${prev.subscriptionType}`;
-                                    const nextHash = `${newData.id}_${newData.activeRole}_${newData.currentOrgId || ''}_${newData.subscriptionType}`;
+                                    // Stabilize to prevent unnecessary App re-renders while never dropping profile/verification updates
+                                    const prevHash = `${prev.id}_${prev.name}_${prev.firstName || ''}_${prev.lastName || ''}_${prev.email}_${prev.verificationStatus}_${prev.isVerified ? 1 : 0}_${prev.isGuest ? 1 : 0}_${prev.personalNumber || ''}_${prev.activeRole}_${prev.currentOrgId || ''}_${prev.subscriptionType || ''}_${prev.primaryGoal || ''}`;
+                                    const nextHash = `${newData.id}_${newData.name}_${newData.firstName || ''}_${newData.lastName || ''}_${newData.email}_${newData.verificationStatus}_${newData.isVerified ? 1 : 0}_${newData.isGuest ? 1 : 0}_${newData.personalNumber || ''}_${newData.activeRole}_${newData.currentOrgId || ''}_${newData.subscriptionType || ''}_${newData.primaryGoal || ''}`;
                                     if (prevHash === nextHash) return prev;
                                     return newData;
                                 });
@@ -169,11 +232,7 @@ export const useAuth = () => {
                             const existingData = existingDoc.data() as User;
                             
                             // Migrate to the new UID
-                            const migratedUser: User = {
-                                ...existingData,
-                                id: user.uid,
-                                name: existingData.name || user.displayName || 'New User'
-                            };
+                            const { user: migratedUser } = hydrateUserFromAuth(existingData, user);
                             
                             await setDoc(userDocRef, sanitizeObject(migratedUser));
                             if (existingDoc.id !== user.uid) {
@@ -182,62 +241,51 @@ export const useAuth = () => {
                             setCurrentUser(migratedUser);
                             setIsAuthReady(true);
                         } else {
-                            // Non-registered email
+                            // Non-registered email or fresh registration still writing to Firestore
                             const isNewRegistration = user.metadata.creationTime === user.metadata.lastSignInTime;
                             
                             if (isNewRegistration) {
                                 // Wait a bit for App.tsx registration logic to finish writing if applicable
                                 let retries = 3;
                                 while (retries > 0) {
-                                    await new Promise(resolve => setTimeout(resolve, 1000));
+                                    await new Promise(resolve => setTimeout(resolve, 900));
                                     const finalDoc = await getDocFromServer(userDocRef);
                                     if (finalDoc.exists()) {
-                                        setCurrentUser(finalDoc.data() as User);
+                                        const { user: hydratedFinal } = hydrateUserFromAuth(finalDoc.data() as Partial<User>, user);
+                                        setCurrentUser(hydratedFinal);
                                         setIsAuthReady(true);
                                         return;
                                     }
                                     retries--;
                                 }
 
-                                const digits = Math.floor(1000 + Math.random() * 9000).toString();
-                                const newUser: User = {
-                                    id: user.uid,
-                                    globalUniqueId: `G-${digits}`,
-                                    individualUniqueId: `I-${digits}`,
-                                    activeRole: 'individual',
-                                    name: user.displayName || 'New User',
-                                    email: user.email || '',
+                                const { user: newUser } = hydrateUserFromAuth({
                                     roles: ['Guest'],
                                     status: 'active',
-                                    isGuest: true,
-                                    createdAt: new Date().toISOString(),
-                                    aiQueryCount: 0,
+                                    isGuest: false,
                                     verificationStatus: 'unverified',
                                     kycStatus: 'none',
-                                    isProfileDiscoverable: false,
+                                    isProfileDiscoverable: true,
                                     isPubliclyVisible: true
-                                };
+                                }, user);
                                 await setDoc(userDocRef, sanitizeObject(newUser));
                                 setCurrentUser(newUser);
                                 setIsAuthReady(true);
                             } else {
-                                // Existing Firebase Auth user but NO Firestore record
-                                setCurrentUser({ 
-                                    id: user.uid,
-                                    globalUniqueId: 'G-GUEST',
-                                    activeRole: 'guest',
-                                    name: user.displayName || 'Guest Explorer', 
-                                    email: user.email || 'guest@agrimap.io',
+                                // Existing Firebase Auth user but NO Firestore record — auto-provision real profile
+                                const { user: recoveredUser } = hydrateUserFromAuth({
+                                    roles: ['Guest'],
+                                    status: 'active',
+                                    isGuest: false,
                                     verificationStatus: 'unverified',
                                     kycStatus: 'none',
-                                    isProfileDiscoverable: false,
-                                    isPubliclyVisible: false,
-                                    status: 'active',
-                                    isGuest: true, 
-                                    roles: ['Guest'], 
-                                    aiQueryCount: 0, 
-                                    createdAt: new Date().toISOString() 
+                                    isProfileDiscoverable: true,
+                                    isPubliclyVisible: true
+                                }, user);
+                                setDoc(userDocRef, sanitizeObject(recoveredUser), { merge: true }).catch((err) => {
+                                    console.warn("[Auth] Failed to auto-create missing Firestore profile:", err);
                                 });
+                                setCurrentUser(recoveredUser);
                                 setIsAuthReady(true);
                             }
                         }
@@ -246,24 +294,11 @@ export const useAuth = () => {
                         const manualCache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
                         const cached = manualCache[user.uid];
                         if (cached) {
-                            setCurrentUser(cached);
+                            const { user: hydratedCached } = hydrateUserFromAuth(cached, user);
+                            setCurrentUser(hydratedCached);
                         } else {
-                            setCurrentUser({ 
-                                id: user.uid,
-                                globalUniqueId: 'G-GUEST',
-                                activeRole: 'guest',
-                                name: user.displayName || 'Guest Explorer', 
-                                email: user.email || 'guest@agrimap.io',
-                                verificationStatus: 'unverified',
-                                kycStatus: 'none',
-                                isProfileDiscoverable: false,
-                                isPubliclyVisible: false,
-                                status: 'active',
-                                isGuest: true, 
-                                roles: ['Guest'], 
-                                aiQueryCount: 0, 
-                                createdAt: new Date().toISOString() 
-                            });
+                            const { user: offlineUser } = hydrateUserFromAuth({}, user);
+                            setCurrentUser(offlineUser);
                         }
                         setIsAuthReady(true);
                     }
@@ -273,13 +308,14 @@ export const useAuth = () => {
                     try {
                         const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
                         const cached = cache[user.uid];
-                        if (cached) {
-                            setCurrentUser(cached);
-                        }
+                        const { user: fallbackUser } = hydrateUserFromAuth(cached, user);
+                        setCurrentUser(fallbackUser);
                     } catch (e) {}
                     setIsAuthReady(true);
                 }
             } else {
+                setAuthProviders([]);
+                setIsEmailVerified(true);
                 if (!isFirstAuthCheck) {
                     // Explicit logout, downgrade IMMEDIATELY to prevent active Firestore listeners from erroring
                     setCurrentUser({ 
@@ -494,6 +530,9 @@ export const useAuth = () => {
                 
                 const userCredential = await signInWithEmailAndPassword(auth, formattedEmail, pass);
                 console.log("[Auth] Login successful:", userCredential.user.uid);
+                const providerIds = (userCredential.user.providerData || []).map(p => p.providerId).filter(Boolean);
+                setAuthProviders(providerIds);
+                setIsEmailVerified(Boolean(userCredential.user.emailVerified || providerIds.includes('google.com')));
                 
                 // On success, try to fetch the profile immediately to update state faster than onAuthStateChanged
                 const userDocRef = doc(db, 'users', userCredential.user.uid);
@@ -502,14 +541,18 @@ export const useAuth = () => {
                     profileDoc = await getDocFromServer(userDocRef);
                 }
                 
-                if (profileDoc.exists()) {
-                    const userData = profileDoc.data() as User;
-                    setCurrentUser(userData);
-                    // Update manual cache
-                    const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
-                    cache[userData.id] = userData;
-                    localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
+                const { user: hydratedUser, needsRepair } = hydrateUserFromAuth(
+                    profileDoc.exists() ? (profileDoc.data() as Partial<User>) : {},
+                    userCredential.user
+                );
+                setCurrentUser(hydratedUser);
+                if (!profileDoc.exists() || needsRepair) {
+                    setDoc(userDocRef, sanitizeObject(hydratedUser), { merge: true }).catch(() => {});
                 }
+                // Update manual cache
+                const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
+                cache[hydratedUser.id] = hydratedUser;
+                localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
 
                 // Mark as authorized for offline recovery
                 const successfulLogins = JSON.parse(localStorage.getItem('agrimap-authorized-emails') || '{}');
@@ -519,7 +562,7 @@ export const useAuth = () => {
                 };
                 localStorage.setItem('agrimap-authorized-emails', JSON.stringify(successfulLogins));
                 
-                toast.success(`Welcome back, ${profileDoc.exists() ? (profileDoc.data() as User).name : userCredential.user.email}`);
+                toast.success(`Welcome back, ${hydratedUser.name || hydratedUser.email}`);
             } catch (firebaseError: any) {
                 console.error("Firebase Auth Attempt Failed:", firebaseError.code);
                 
@@ -574,22 +617,34 @@ export const useAuth = () => {
             const errorMessage = error.message || "";
 
             if (errorCode === 'auth/invalid-credential' || errorMessage.includes('auth/invalid-credential')) {
-                throw new Error("Login failed: The email or password may be incorrect. If you originally signed up with Google, please use the 'Continue with Google' button below.");
+                const err: any = new Error("Login failed: The email or password may be incorrect. If you use Gmail or signed up with Google, please click 'Continue with Google' below or use 'Forgot Password?'.");
+                err.code = 'auth/invalid-credential';
+                throw err;
             }
             if (errorCode === 'auth/operation-not-allowed' || errorMessage.includes('auth/operation-not-allowed')) {
-                throw new Error("Email/Password login is currently disabled. Please contact support or use Google Login.");
+                const err: any = new Error("Email/Password login is currently disabled. Please contact support or use Google Login.");
+                err.code = 'auth/operation-not-allowed';
+                throw err;
             }
             if (errorCode === 'auth/user-disabled' || errorMessage.includes('auth/user-disabled')) {
-                throw new Error("This account has been disabled. Please contact support.");
+                const err: any = new Error("This account has been disabled. Please contact support.");
+                err.code = 'auth/user-disabled';
+                throw err;
             }
             if (errorCode === 'auth/too-many-requests' || errorMessage.includes('auth/too-many-requests')) {
-                throw new Error("Too many failed login attempts. Please try again later or reset your password.");
+                const err: any = new Error("Too many failed login attempts. Please try again later or reset your password.");
+                err.code = 'auth/too-many-requests';
+                throw err;
             }
             if (errorCode === 'auth/user-not-found') {
-                throw new Error("No account found with this email. Please check the spelling or register first.");
+                const err: any = new Error("No account found with this email. Please check the spelling or register first.");
+                err.code = 'auth/user-not-found';
+                throw err;
             }
             if (errorCode === 'auth/wrong-password') {
-                throw new Error("Incorrect password. If you forgot your password, please use the 'Forgot Password?' link.");
+                const err: any = new Error("Incorrect password. If you forgot your password, please use the 'Forgot Password?' link.");
+                err.code = 'auth/wrong-password';
+                throw err;
             }
             throw new Error(errorMessage || "Login failed. Please try again.");
         }
@@ -602,14 +657,18 @@ export const useAuth = () => {
                     console.log("[Auth] Redirect sign-in successful:", result.user.uid);
                     const userDocRef = doc(db, 'users', result.user.uid);
                     const profileDoc = await getDoc(userDocRef);
-                    if (profileDoc.exists()) {
-                        const userData = profileDoc.data() as User;
-                        setCurrentUser(userData);
-                        const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
-                        cache[userData.id] = userData;
-                        localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
+                    const { user: hydratedUser, needsRepair } = hydrateUserFromAuth(
+                        profileDoc.exists() ? (profileDoc.data() as Partial<User>) : {},
+                        result.user
+                    );
+                    setCurrentUser(hydratedUser);
+                    if (!profileDoc.exists() || needsRepair) {
+                        setDoc(userDocRef, sanitizeObject(hydratedUser), { merge: true }).catch(() => {});
                     }
-                    toast.success(`Welcome back, ${profileDoc.exists() ? (profileDoc.data() as User).name : result.user.displayName || 'User'}`);
+                    const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
+                    cache[hydratedUser.id] = hydratedUser;
+                    localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
+                    toast.success(`Welcome back, ${hydratedUser.name || hydratedUser.email}`);
                 }
             }).catch((err) => {
                 console.warn("[Auth] Redirect sign-in result check:", err);
@@ -631,19 +690,26 @@ export const useAuth = () => {
         try {
             const result = await signInWithPopup(auth, provider);
             console.log("[Auth] Google Login successful:", result.user.uid);
+            const providerIds = (result.user.providerData || []).map(p => p.providerId).filter(Boolean);
+            setAuthProviders(providerIds);
+            setIsEmailVerified(true);
             
-            // Fast profile fetch
+            // Fast profile fetch & hydration
             const userDocRef = doc(db, 'users', result.user.uid);
             const profileDoc = await getDoc(userDocRef);
-            if (profileDoc.exists()) {
-                const userData = profileDoc.data() as User;
-                setCurrentUser(userData);
-                // Update manual cache
-                const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
-                cache[userData.id] = userData;
-                localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
+            const { user: hydratedUser, needsRepair } = hydrateUserFromAuth(
+                profileDoc.exists() ? (profileDoc.data() as Partial<User>) : {},
+                result.user
+            );
+            setCurrentUser(hydratedUser);
+            if (!profileDoc.exists() || needsRepair) {
+                setDoc(userDocRef, sanitizeObject(hydratedUser), { merge: true }).catch(() => {});
             }
-            toast.success(`Welcome back, ${profileDoc.exists() ? (profileDoc.data() as User).name : result.user.displayName || 'User'}`);
+            // Update manual cache
+            const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
+            cache[hydratedUser.id] = hydratedUser;
+            localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
+            toast.success(`Welcome back, ${hydratedUser.name || hydratedUser.email}`);
         } catch (error: any) {
             console.error("Login Error:", error);
             const errCode = error?.code || '';
@@ -675,24 +741,33 @@ export const useAuth = () => {
     };
 
     const handleResetPassword = async (email: string) => {
-        if (!USE_FIREBASE) {
-            toast.success(`Password reset link sent to ${email} (Mock Mode)`);
-            return;
+        const cleanEmail = (email || '').trim().toLowerCase();
+        if (!cleanEmail || !cleanEmail.includes('@')) {
+            const msg = "Please enter a valid email address for password reset.";
+            toast.error(msg);
+            throw new Error(msg);
         }
-        if (!email) {
-            toast.error("Email address is required for password reset.");
+        if (!USE_FIREBASE) {
+            toast.success(`Password reset link sent to ${cleanEmail} (Mock Mode)`);
             return;
         }
         try {
-            await sendPasswordResetEmail(auth, email);
-            toast.success(`Password reset link sent to ${email}`);
+            await sendPasswordResetEmail(auth, cleanEmail);
+            toast.success(`Password reset link sent to ${cleanEmail}. Please check your inbox and Spam folder.`);
         } catch (error: any) {
             console.error("Reset Password Error:", error);
+            let message = error.message || "Failed to send reset link";
             if (error.code === 'auth/operation-not-allowed') {
-                toast.error("Password reset is currently disabled in Firebase Console.");
-            } else {
-                toast.error(error.message || "Failed to send reset link");
+                message = "Password reset is currently disabled in Firebase Console.";
+            } else if (error.code === 'auth/user-not-found') {
+                message = "No account found with this email address.";
+            } else if (error.code === 'auth/invalid-email') {
+                message = "The email address format is invalid.";
+            } else if (error.code === 'auth/too-many-requests') {
+                message = "Too many requests. Please wait a few minutes before trying again.";
             }
+            toast.error(message);
+            throw new Error(message);
         }
     };
 
@@ -807,31 +882,45 @@ export const useAuth = () => {
         }
     };
 
-    const handleSendVerification = async () => {
+    const handleSendVerification = async (): Promise<boolean> => {
         if (!auth.currentUser) {
-            toast.error("No active session found.");
-            return;
+            toast.error("No active session found. Please log in again.");
+            return false;
         }
         try {
+            await auth.currentUser.reload();
+            const providerIds = (auth.currentUser.providerData || []).map(p => p.providerId);
+            if (auth.currentUser.emailVerified || providerIds.includes('google.com')) {
+                setIsEmailVerified(true);
+                toast.success("Your email is already verified!");
+                return true;
+            }
             await sendEmailVerification(auth.currentUser);
-            toast.success("Verification link sent to your email!");
+            toast.success(`Verification email sent to ${auth.currentUser.email}. Please check your Inbox and Spam folder.`);
+            return true;
         } catch (error: any) {
             console.error("Verification error:", error);
             if (error.code === 'auth/too-many-requests') {
-                toast.error("Too many requests. Please wait a moment before trying again.");
+                toast.error("Too many verification requests. Please wait 1-2 minutes and check your Inbox/Spam folder.");
             } else {
                 toast.error(error.message || "Failed to send verification link.");
             }
+            return false;
         }
     };
 
-    const handleRefreshUser = async () => {
-        if (!auth.currentUser) return;
+    const handleRefreshUser = async (): Promise<boolean> => {
+        if (!auth.currentUser) return false;
         try {
             await auth.currentUser.reload();
             const user = auth.currentUser;
-            if (user.emailVerified) {
-                toast.success("Email verified!");
+            const providerIds = (user.providerData || []).map(p => p.providerId);
+            setAuthProviders(providerIds);
+            const verifiedNow = Boolean(user.emailVerified || providerIds.includes('google.com'));
+            setIsEmailVerified(verifiedNow);
+
+            if (verifiedNow) {
+                toast.success("Email verified successfully!");
                 // Trigger an update to the user doc too if they have a personalNumber
                 const userDocRef = doc(db, 'users', user.uid);
                 const userSnap = await getDoc(userDocRef);
@@ -839,13 +928,16 @@ export const useAuth = () => {
                 if (userPNum) {
                     await updateDoc(userDocRef, { verificationStatus: 'verified', isVerified: true });
                 } else {
-                    toast.info("Email verified! Please complete profile verification with your Personal ID Number to unlock all modules.");
+                    toast.info("Email verified! Complete your Personal ID in Profile to unlock full KYC verification.");
                 }
+                return true;
             } else {
-                toast.info("Verification still pending. Please check your inbox.");
+                toast.info("Email verification still pending. Please click the link sent to your inbox (check Spam/Junk too).");
+                return false;
             }
         } catch (error) {
             console.error("User reload failed:", error);
+            return false;
         }
     };
 
@@ -853,6 +945,8 @@ export const useAuth = () => {
         currentUser,
         setCurrentUser,
         isAuthReady,
+        isEmailVerified,
+        authProviders,
         handleUpdateUser,
         handleLogout,
         handleEmailLogin,

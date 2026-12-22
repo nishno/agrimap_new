@@ -702,7 +702,7 @@ export const touchUserPresence = async (uid: string): Promise<void> => {
     const now = new Date().toISOString();
     const docRef = firebaseDoc(db, 'users', uid);
     await runWithOfflineFallback(
-        () => firebaseSetDoc(docRef, { lastSeen: now, lastActive: now }, { merge: true }),
+        () => firebaseUpdateDoc(docRef, { lastSeen: now, lastActive: now }),
         `users/${uid}`
     );
 };
