@@ -20,7 +20,7 @@ import {
     CrosshairIcon, ActivityIcon, RotateCwIcon, SparklesIcon, CloudUploadIcon, MicrophoneIcon, BuildingStorefrontIcon
 } from './Icons';
 import { PenTool, Plane, GripHorizontal, Video, MessageSquare, Building2, Briefcase, LayoutGrid, Navigation, Camera, Server, Wifi, Mountain, Leaf } from 'lucide-react';
-import { offsetFeatures, calculateLineLength, generateTrenches, generateSeedlingCoordinates } from '../services/geospatialService';
+import { offsetFeatures, calculateLineLength, generateTrenches, generateTrenchesForPolygons, clipPolygonToParent, getNextTrenchStartNumber, generateSeedlingCoordinates } from '../services/geospatialService';
 import { toGeoJSON, toKML } from '../services/fileService';
 import { safeStorage } from '../services/storageService';
 import PencilSketchOptionsModal from './PencilSketchOptionsModal';
@@ -49,7 +49,7 @@ interface DesignViewProps {
   onDeleteItems: (ids: string[]) => void;
   mapProps: MapComponentProps;
   onSetFlyToBounds: (bounds: L.LatLngBoundsExpression) => void;
-  onGenerateTrenches: (params: { parentFeature: AreaPlantationFeature; distance: number; angle: number; plantSpacing: number; from: number; to: number; }) => void;
+  onGenerateTrenches: (params: { parentFeature: AreaPlantationFeature; distance: number; angle: number; plantSpacing: number; from: number; to: number; startNumber?: number; customPolygons?: [number, number][][]; }) => void;
   onGenerateSeedlings: (trenchId: string, rules: VarietyRule[], spacing: number) => void;
   onMoveFeature?: (id: string, deltaLat: number, deltaLng: number) => void;
   onReparentFeature: (featureId: string, newParentId: string | null) => void;
@@ -1084,6 +1084,16 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
     const [trenchModalFeature, setTrenchModalFeature] = useState<AreaPlantationFeature | null>(null);
     const [irrigationModalFeature, setIrrigationModalFeature] = useState<AreaPlantationFeature | null>(null);
     const [trenchPreviewLines, setTrenchPreviewLines] = useState<[number, number][][] | null>(null);
+    const [trenchSubzonePolygons, setTrenchSubzonePolygons] = useState<[number, number][][] | null>(null);
+
+    // Always resolve the latest sector data (including newly appended bundledLines in simulation or cloud)
+    const liveTrenchModalFeature = useMemo<AreaPlantationFeature | null>(() => {
+        if (!trenchModalFeature) return null;
+        const latest = allFeatures.find(f => f.id === trenchModalFeature.id);
+        return (latest as AreaPlantationFeature) || trenchModalFeature;
+    }, [trenchModalFeature, allFeatures]);
+
+    const isDrawingTrenchSubzone = !!liveTrenchModalFeature && activeDrawingTool.tool === 'trench_subzone';
 
     // GPS Walking Path Tracker States
     const [isTracking, setIsTracking] = useState(false);
@@ -1199,10 +1209,14 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
         );
     };
 
-    // Reset preview lines when modal closes
+    // Reset preview lines & temporary sub-zone when modal closes
     useEffect(() => {
         if (!trenchModalFeature) {
             setTrenchPreviewLines(null);
+            setTrenchSubzonePolygons(null);
+            if (activeDrawingTool.tool === 'trench_subzone') {
+                onSetActiveDrawingTool({ tool: null });
+            }
         }
     }, [trenchModalFeature]);
 
@@ -2330,6 +2344,33 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
 
     // Handlers for Simulation & Draft Features
     const handleMapFeatureDrawn = (type: any, geometry: any, clickPos?: L.LatLng, metadata?: any) => {
+        if (type === 'trench_subzone') {
+            onSetActiveDrawingTool({ tool: null });
+            if (!liveTrenchModalFeature || !Array.isArray(geometry) || geometry.length < 3) {
+                toast.error(isKa ? 'დროებითი ზონა უნდა შეიცავდეს მინიმუმ 3 წერტილს.' : 'Temporary zone must have at least 3 points.');
+                return;
+            }
+            const parentGeom = typeof liveTrenchModalFeature.geometry === 'string'
+                ? JSON.parse(liveTrenchModalFeature.geometry)
+                : liveTrenchModalFeature.geometry;
+            const clipped = clipPolygonToParent(geometry, parentGeom);
+            if (!clipped || clipped.length === 0) {
+                toast.error(
+                    isKa
+                        ? 'შემოხაზული ზონა არ კვეთს არჩეულ სექტორს. გთხოვთ შემოხაზოთ სექტორის შიგნით.'
+                        : 'Drawn zone does not overlap the selected sector. Please draw inside the sector.'
+                );
+                return;
+            }
+            setTrenchSubzonePolygons(clipped);
+            toast.success(
+                isKa
+                    ? 'დროებითი ზონა მზად არის — შეარჩიეთ დახრა და დააჭირეთ დამატებას.'
+                    : 'Temporary sub-zone ready — adjust angle and click Generate.'
+            );
+            return;
+        }
+
         if (type === 'camera') {
             openVisionExternal();
             onSetActiveDrawingTool({ tool: null });
@@ -2374,40 +2415,54 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
     };
 
     // Simulation Trench Generator (Stores trenches locally in area.bundledLines without Firestore writes)
-    const handleGenerateTrenchesLocal = (params: { parentFeature: AreaPlantationFeature; distance: number; angle: number; plantSpacing: number; from: number; to: number; }) => {
-        const isDraftParent = draftFeatures.some(d => d.id === params.parentFeature.id) || isSimulationMode;
+    const handleGenerateTrenchesLocal = (params: { parentFeature: AreaPlantationFeature; distance: number; angle: number; plantSpacing: number; from: number; to: number; startNumber?: number; customPolygons?: [number, number][][]; }) => {
+        const latestParent = (allFeatures.find(f => f.id === params.parentFeature.id) as AreaPlantationFeature) || params.parentFeature;
+        const isDraftParent = draftFeatures.some(d => d.id === latestParent.id) || isSimulationMode;
         if (isDraftParent) {
             try {
-                const featureGeom = typeof params.parentFeature.geometry === 'string' 
-                    ? JSON.parse(params.parentFeature.geometry) 
-                    : params.parentFeature.geometry;
-                const trenchGeometries = generateTrenches(featureGeom, params.distance, params.angle);
+                const featureGeom = typeof latestParent.geometry === 'string' 
+                    ? JSON.parse(latestParent.geometry) 
+                    : latestParent.geometry;
+                const targetPolygons = params.customPolygons && params.customPolygons.length > 0
+                    ? params.customPolygons
+                    : [featureGeom];
+                const trenchGeometries = generateTrenchesForPolygons(targetPolygons, params.distance, params.angle);
                 if (!trenchGeometries || trenchGeometries.length === 0) {
                     logMapPlannerAction("Trench Generation Failed", "No area found for trenches at selected angle/spacing", "alert");
+                    toast.error(isKa ? 'ამ კუთხით და დაშორებით რიგები ვერ დაგენერირდა.' : 'No trenches fit at the selected angle and spacing.');
                     return;
                 }
-                const newTrenches: LinePlantationFeature[] = trenchGeometries.slice(params.from - 1, params.to).map((geom, idx) => ({
-                    id: `draft-trench-${Date.now()}-${idx}`,
-                    name: `${params.parentFeature.name} - TRENCH ${params.from + idx}`,
+                const safeFrom = Math.max(1, params.from || 1);
+                const safeTo = Math.min(trenchGeometries.length, params.to || trenchGeometries.length);
+                const selectedGeoms = trenchGeometries.slice(safeFrom - 1, safeTo);
+                if (selectedGeoms.length === 0) {
+                    toast.error(isKa ? 'არჩეულ დიაპაზონში რიგები არ მოიძებნა.' : 'No rows found in the selected range.');
+                    return;
+                }
+                const labelStart = params.startNumber ?? getNextTrenchStartNumber(latestParent.bundledLines);
+                const stamp = Date.now();
+                const newTrenches: LinePlantationFeature[] = selectedGeoms.map((geom, idx) => ({
+                    id: `draft-trench-${stamp}-${idx}`,
+                    name: `${latestParent.name} - TRENCH ${labelStart + idx}`,
                     type: 'line',
                     lineType: 'row',
                     geometry: geom,
-                    layerId: params.parentFeature.layerId || 'root',
-                    parentId: params.parentFeature.id,
+                    layerId: latestParent.layerId || 'root',
+                    parentId: latestParent.id,
                     isVisible: true,
                     color: '#f97316',
-                    calculatedPlantCount: Math.floor(calculateLineLength(geom) / params.plantSpacing),
+                    calculatedPlantCount: params.plantSpacing > 0 ? Math.floor(calculateLineLength(geom) / params.plantSpacing) : 0,
                     defaultPlantSpacing: params.plantSpacing,
                     isDraft: true,
                     isSimulated: true
                 }));
 
                 const updatedParent: AreaPlantationFeature = {
-                    ...params.parentFeature,
+                    ...latestParent,
                     defaultPlantSpacing: params.plantSpacing,
                     defaultTrenchSpacing: params.distance,
                     defaultTrenchDirection: params.angle,
-                    bundledLines: [...(params.parentFeature.bundledLines || []), ...newTrenches],
+                    bundledLines: [...(latestParent.bundledLines || []), ...newTrenches],
                     isDraft: true,
                     isSimulated: true
                 };
@@ -2423,14 +2478,20 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                     if (!props.draftOnly) safeStorage.setItem('agrimap_draft_features', JSON.stringify(next));
                     return next;
                 });
-                logMapPlannerAction("Trench Created in Simulator", `Generated ${newTrenches.length} bundled trenches in simulation draft`);
+                const endLabel = labelStart + newTrenches.length - 1;
+                toast.success(
+                    isKa
+                        ? `სიმულაციაში დაემატა ${newTrenches.length} რიგი (#${labelStart}–#${endLabel})`
+                        : `Added ${newTrenches.length} rows (#${labelStart}–#${endLabel}) to simulation draft`
+                );
+                logMapPlannerAction("Trench Created in Simulator", `Generated ${newTrenches.length} bundled trenches (#${labelStart}-#${endLabel}) in simulation draft`);
             } catch (err) {
                 console.error("Simulation trench generation error", err);
                 logMapPlannerAction("Trench Generation Error", "Failed to generate trenches in simulation", "failure");
             }
             return;
         }
-        props.onGenerateTrenches(params);
+        props.onGenerateTrenches({ ...params, parentFeature: latestParent });
     };
 
     // Simulation Seedling Generator (Stores seedlings locally in trench.bundledSeedlings without Firestore writes)
@@ -2876,6 +2937,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                         isSatellite={isSatellite}
                         setIsSatellite={setIsSatellite}
                         trenchPreviewLines={trenchPreviewLines || undefined}
+                        trenchSubzonePolygons={trenchSubzonePolygons}
                         hideBottomControls={true}
                         hideUndoRedo={true}
                         showMeasurementGuide={displayPrefs.showMeasurementGuide}
@@ -4208,14 +4270,44 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                 </aside>
             )}
 
-            {trenchModalFeature && (
+            {liveTrenchModalFeature && (
                 <TrenchGenerationModal 
-                    isOpen={!!trenchModalFeature}
-                    onClose={() => setTrenchModalFeature(null)}
-                    feature={trenchModalFeature}
-                    onGenerate={(params) => {
-                        handleGenerateTrenchesLocal({ parentFeature: trenchModalFeature, ...params });
+                    isOpen={!!liveTrenchModalFeature}
+                    onClose={() => {
+                        setTrenchSubzonePolygons(null);
+                        setTrenchPreviewLines(null);
+                        if (activeDrawingTool.tool === 'trench_subzone') {
+                            onSetActiveDrawingTool({ tool: null });
+                        }
                         setTrenchModalFeature(null);
+                    }}
+                    feature={liveTrenchModalFeature}
+                    crops={props.crops}
+                    subzonePolygons={trenchSubzonePolygons}
+                    isDrawingSubzone={isDrawingTrenchSubzone}
+                    isSimulationMode={isSimulationMode}
+                    onStartDrawSubzone={() => {
+                        setTrenchSubzonePolygons(null);
+                        setTrenchPreviewLines(null);
+                        onSetActiveDrawingTool({ tool: 'trench_subzone', color: '#06b6d4' });
+                    }}
+                    onCancelDrawSubzone={() => {
+                        onSetActiveDrawingTool({ tool: null });
+                    }}
+                    onClearSubzone={() => {
+                        setTrenchSubzonePolygons(null);
+                        if (activeDrawingTool.tool === 'trench_subzone') {
+                            onSetActiveDrawingTool({ tool: null });
+                        }
+                    }}
+                    onGenerate={(params) => {
+                        handleGenerateTrenchesLocal({ parentFeature: liveTrenchModalFeature, ...params });
+                        // Always auto-delete temporary sub-zone right after generating rows
+                        setTrenchSubzonePolygons(null);
+                        setTrenchPreviewLines(null);
+                        if (!params.keepOpenForNextZone) {
+                            setTrenchModalFeature(null);
+                        }
                     }}
                     onPreviewChange={setTrenchPreviewLines}
                 />

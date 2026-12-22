@@ -393,7 +393,7 @@ export interface SystemLog {
 
 // Map / Design Types
 export type FeatureType = 'area' | 'line' | 'seedling' | 'note' | 'sector' | 'checkpoint' | 'boundary' | 'trench' | 'irrigation_line' | 'pencil' | 'camera' | 'drone_path';
-export type DrawingTool = FeatureType | 'measure' | 'pencil' | 'camera' | 'drone_path';
+export type DrawingTool = FeatureType | 'measure' | 'pencil' | 'camera' | 'drone_path' | 'trench_subzone';
 
 export interface ActiveDrawingTool {
     tool: DrawingTool | null;

@@ -221,6 +221,142 @@ export const generateTrenches = (polygonCoords: [number, number][], spacingMeter
 };
 
 /**
+ * Normalizes a [lat, lng][] ring into a valid closed Turf polygon in [lng, lat] coordinates.
+ */
+const toClosedTurfPolygon = (coords: [number, number][]) => {
+    const clean = coords.filter(
+        (c): c is [number, number] =>
+            Array.isArray(c) && c.length >= 2 && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]))
+    );
+    if (clean.length < 3) return null;
+    const ring: [number, number][] = clean.map(c => [Number(c[1]), Number(c[0])]);
+    const first = ring[0];
+    const last = ring[ring.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) {
+        ring.push([first[0], first[1]]);
+    }
+    if (ring.length < 4) return null;
+    return turf.polygon([ring]);
+};
+
+/**
+ * Clips a user-drawn temporary sub-zone polygon strictly to the parent sector boundary.
+ * Returns one or more outer rings in [lat, lng][] format (handles Polygon and MultiPolygon).
+ */
+export const clipPolygonToParent = (
+    subPolygonCoords: [number, number][],
+    parentPolygonCoords: [number, number][]
+): [number, number][][] => {
+    try {
+        const subPolyRaw = toClosedTurfPolygon(subPolygonCoords);
+        const parentPolyRaw = toClosedTurfPolygon(parentPolygonCoords);
+        if (!subPolyRaw || !parentPolyRaw) return [];
+
+        // Safely clean self-intersections if the user crossed edges while sketching
+        let subParts: ReturnType<typeof turf.polygon>[] = [subPolyRaw];
+        try {
+            const unkinked = turf.unkinkPolygon(subPolyRaw);
+            if (unkinked?.features?.length) {
+                subParts = unkinked.features;
+            }
+        } catch {
+            subParts = [subPolyRaw];
+        }
+
+        let parentParts: ReturnType<typeof turf.polygon>[] = [parentPolyRaw];
+        try {
+            const unkinkedParent = turf.unkinkPolygon(parentPolyRaw);
+            if (unkinkedParent?.features?.length) {
+                parentParts = unkinkedParent.features;
+            }
+        } catch {
+            parentParts = [parentPolyRaw];
+        }
+
+        const clippedRings: [number, number][][] = [];
+
+        for (const sp of subParts) {
+            for (const pp of parentParts) {
+                try {
+                    const intersection = turf.intersect(turf.featureCollection([sp, pp]));
+                    if (!intersection || !intersection.geometry) continue;
+
+                    if (intersection.geometry.type === 'Polygon') {
+                        const outer = intersection.geometry.coordinates[0];
+                        if (outer && outer.length >= 4) {
+                            clippedRings.push(outer.map(pt => [pt[1], pt[0]] as [number, number]));
+                        }
+                    } else if (intersection.geometry.type === 'MultiPolygon') {
+                        for (const polyCoords of intersection.geometry.coordinates) {
+                            const outer = polyCoords[0];
+                            if (outer && outer.length >= 4) {
+                                clippedRings.push(outer.map(pt => [pt[1], pt[0]] as [number, number]));
+                            }
+                        }
+                    }
+                } catch (partErr) {
+                    console.warn("Sub-zone part intersection skipped:", partErr);
+                }
+            }
+        }
+
+        return clippedRings;
+    } catch (e) {
+        console.error("Failed to clip sub-zone polygon to parent sector:", e);
+        return [];
+    }
+};
+
+/**
+ * Generates parallel trench lines across one or more polygon rings (e.g. a clipped temporary sub-zone).
+ */
+export const generateTrenchesForPolygons = (
+    polygons: [number, number][][],
+    spacingMeters: number,
+    angleDegrees: number
+): [number, number][][] => {
+    if (!polygons || polygons.length === 0) return [];
+    if (polygons.length === 1) {
+        return generateTrenches(polygons[0], spacingMeters, angleDegrees);
+    }
+    const allTrenches: [number, number][][] = [];
+    for (const ring of polygons) {
+        const lines = generateTrenches(ring, spacingMeters, angleDegrees);
+        if (lines.length > 0) {
+            allTrenches.push(...lines);
+        }
+    }
+    return allTrenches;
+};
+
+/**
+ * Computes the next sequential trench row number for a sector based on its existing bundledLines,
+ * ensuring multi-zone / multi-angle batches continue numbering cleanly without duplicates.
+ */
+export const getNextTrenchStartNumber = (existingLines?: Array<{ name?: string; lineType?: string }>): number => {
+    if (!existingLines || existingLines.length === 0) return 1;
+    let maxNum = 0;
+    let rowCount = 0;
+
+    for (const line of existingLines) {
+        const isRow = !line.lineType || line.lineType === 'row' || line.lineType === 'trench';
+        if (!isRow) continue;
+        rowCount++;
+        if (line.name) {
+            const match = line.name.match(/(?:TRENCH|ROW|რიგი|ბაზო)\s*#?\s*(\d+)\s*$/i) || line.name.match(/(\d+)\s*$/);
+            if (match) {
+                const parsed = parseInt(match[1], 10);
+                if (Number.isFinite(parsed) && parsed > maxNum) {
+                    maxNum = parsed;
+                }
+            }
+        }
+    }
+
+    return Math.max(rowCount, maxNum) + 1;
+};
+
+/**
  * Generates seedling coordinates along a line.
  */
 export const generateSeedlingCoordinates = (lineCoords: [number, number][], spacingMeters: number): [number, number][] => {

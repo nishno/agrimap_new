@@ -69,7 +69,7 @@ import MobileUtilityDock from './components/MobileUtilityDock';
 import { NotificationHub } from './components/NotificationHub';
 import SmartCollisionGuard from './components/SmartCollisionGuard';
 import { resolveEffectiveRole, getRolePopupCapabilities, getRoleDefaultLandingMode } from './utils/roleAccessPolicy';
-import { getSphericalPolygonArea, calculateStockDeduction, getFeatureGroupCenter, generateTrenches, generateSeedlingCoordinates, calculateLineLength, identifyFeaturesInPolygon } from './services/geospatialService';
+import { getSphericalPolygonArea, calculateStockDeduction, getFeatureGroupCenter, generateTrenches, generateTrenchesForPolygons, getNextTrenchStartNumber, generateSeedlingCoordinates, calculateLineLength, identifyFeaturesInPolygon } from './services/geospatialService';
 import { useAuth } from './hooks/useAuth';
 import { useFirebaseData } from './hooks/useFirebaseData';
 import { FirebaseDataProvider, useFirebaseDataContext } from './contexts/FirebaseDataContext';
@@ -4117,27 +4117,39 @@ const App: React.FC = () => {
 
     // --- Asset Generation Handlers ---
 
-    const handleGenerateTrenches = async (params: { parentFeature: AreaPlantationFeature; distance: number; angle: number; plantSpacing: number; from: number; to: number; }) => {
-        const { parentFeature, distance, angle, from, to } = params;
+    const handleGenerateTrenches = async (params: { parentFeature: AreaPlantationFeature; distance: number; angle: number; plantSpacing: number; from: number; to: number; startNumber?: number; customPolygons?: [number, number][][]; }) => {
+        const { parentFeature, distance, angle, from, to, startNumber, customPolygons } = params;
         
         // Ensure geometry is parsed before passing to Turf
         const featureGeom = typeof parentFeature.geometry === 'string' ? JSON.parse(parentFeature.geometry) : parentFeature.geometry;
+        const targetPolygons = customPolygons && customPolygons.length > 0 ? customPolygons : [featureGeom];
         
-        console.log(`[TrenchGen] Generating for ${parentFeature.name}`, { distance, angle, from, to });
-        const trenchGeometries = generateTrenches(featureGeom, distance, angle);
+        console.log(`[TrenchGen] Generating for ${parentFeature.name}`, { distance, angle, from, to, startNumber, isSubzone: !!customPolygons });
+        const trenchGeometries = generateTrenchesForPolygons(targetPolygons, distance, angle);
         console.log(`[TrenchGen] Generated ${trenchGeometries.length} lines`);
 
         if (trenchGeometries.length === 0) {
             toast.error("Generation failed: No area found for trenches at this angle/spacing. Try adjusting the angle or starting pos.");
             return;
         }
+
+        const safeFrom = Math.max(1, from || 1);
+        const safeTo = Math.min(trenchGeometries.length, to || trenchGeometries.length);
+        const selectedGeoms = trenchGeometries.slice(safeFrom - 1, safeTo);
+        if (selectedGeoms.length === 0) {
+            toast.error("No rows found in the selected range.");
+            return;
+        }
         
         let targetOrgId = parentFeature.organizationId || activeOrgId || undefined;
         if (targetOrgId === 'ALL') targetOrgId = undefined;
+
+        const labelStart = startNumber ?? getNextTrenchStartNumber(parentFeature.bundledLines);
+        const stamp = Date.now();
         
-        const newTrenches: LinePlantationFeature[] = trenchGeometries.slice(from - 1, to).map((geom, idx) => ({
-            id: `trench-${Date.now()}-${idx}`,
-            name: `${parentFeature.name} - TRENCH ${from + idx}`,
+        const newTrenches: LinePlantationFeature[] = selectedGeoms.map((geom, idx) => ({
+            id: `trench-${stamp}-${idx}`,
+            name: `${parentFeature.name} - TRENCH ${labelStart + idx}`,
             type: 'line',
             lineType: 'row',
             geometry: geom,
@@ -4145,7 +4157,7 @@ const App: React.FC = () => {
             parentId: parentFeature.id,
             isVisible: true,
             color: '#f97316',
-            calculatedPlantCount: Math.floor(calculateLineLength(geom) / params.plantSpacing),
+            calculatedPlantCount: params.plantSpacing > 0 ? Math.floor(calculateLineLength(geom) / params.plantSpacing) : 0,
             defaultPlantSpacing: params.plantSpacing,
             organizationId: targetOrgId,
             source: 'design'
@@ -4161,8 +4173,9 @@ const App: React.FC = () => {
         };
 
         handleUpdateFeature(updatedParent);
-        toast.success(`Production Line Logic Registry: Generated ${newTrenches.length} bundled trenches for ${parentFeature.name}.`);
-        logActivity("Trench Generation", 'design', 'success', `Generated ${newTrenches.length} bundled production lines for ${parentFeature.name}.`);
+        const endLabel = labelStart + newTrenches.length - 1;
+        toast.success(`Production Line Logic Registry: Generated ${newTrenches.length} bundled trenches (#${labelStart}–#${endLabel}) for ${parentFeature.name}.`);
+        logActivity("Trench Generation", 'design', 'success', `Generated ${newTrenches.length} bundled production lines (#${labelStart}-#${endLabel}) for ${parentFeature.name}.`);
     };
 
     const handleGenerateSeedlings = async (trenchId: string, rules: VarietyRule[], spacing?: number) => {

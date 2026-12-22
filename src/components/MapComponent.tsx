@@ -763,6 +763,9 @@ const DrawingHandler: React.FC<{
   };
 
   useEffect(() => {
+    setPoints([]);
+    setCursorPos(null);
+    isSketchingRef.current = false;
     if (tool) {
         map.getContainer().classList.add('is-drawing');
         map.doubleClickZoom.disable();
@@ -834,7 +837,7 @@ const DrawingHandler: React.FC<{
     dblclick(e) {
         if (!tool) return;
         if (e && e.latlng && Number.isFinite(e.latlng.lat) && Number.isFinite(e.latlng.lng)) {
-            if (tool === 'area' || tool === 'line' || tool === 'sector' || tool === 'boundary') {
+            if (tool === 'area' || tool === 'line' || tool === 'sector' || tool === 'boundary' || tool === 'trench_subzone') {
                 const finalPoints = [...points, e.latlng].filter(p => p && Number.isFinite(p.lat) && Number.isFinite(p.lng));
                 onDrawComplete(finalPoints.map(p => [p.lat, p.lng]));
                 setPoints([]);
@@ -895,7 +898,7 @@ const DrawingHandler: React.FC<{
 
   if (!tool) return null;
 
-  const isArea = tool === 'area' || tool === 'sector' || tool === 'boundary' || tool === 'operationalLog' as any || tool === 'harvestLog' as any;
+  const isArea = tool === 'area' || tool === 'sector' || tool === 'boundary' || tool === 'trench_subzone' || tool === 'operationalLog' as any || tool === 'harvestLog' as any;
   const isPoint = tool === 'note' || tool === 'checkpoint' || tool === 'seedling';
   const isMeasure = tool === 'measure';
   const isPencil = tool === 'pencil';
@@ -944,13 +947,31 @@ const DrawingHandler: React.FC<{
                             {points.length} points • {
                                 isPencil 
                                     ? 'Pencil Sketch (Drag or click to draw freely • Double-click or release to complete)'
-                                    : isArea 
-                                        ? 'Double-click to close area' 
-                                        : tool === 'measure' 
-                                            ? 'Double-click to complete measurement' 
-                                            : 'Double-click to finish line'
+                                    : tool === 'trench_subzone'
+                                        ? 'Temp Trench Zone • Double-click or click Finish'
+                                        : isArea 
+                                            ? 'Double-click to close area' 
+                                            : tool === 'measure' 
+                                                ? 'Double-click to complete measurement' 
+                                                : 'Double-click to finish line'
                             }
                         </p>
+                        {tool === 'trench_subzone' && points.length >= 3 && (
+                            <button
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    const finalPoints = points.filter(p => p && Number.isFinite(p.lat) && Number.isFinite(p.lng));
+                                    if (finalPoints.length >= 3) {
+                                        onDrawComplete(finalPoints.map(p => [p.lat, p.lng]));
+                                        setPoints([]);
+                                        setCursorPos(null);
+                                    }
+                                }}
+                                className="px-2.5 py-0.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-[10px] uppercase tracking-wider cursor-pointer transition-colors"
+                            >
+                                Finish
+                            </button>
+                        )}
                         {infoPos && (
                             <button
                                 onClick={(e) => {
@@ -1459,6 +1480,7 @@ export interface MapComponentProps {
     onUpdateFeature?: (feature: PlantationFeature) => void;
     editingGeometryId?: string | null;
     trenchPreviewLines?: [number, number][][];
+    trenchSubzonePolygons?: [number, number][][] | null;
     showSearch?: boolean;
     operationalLogs?: OperationalLog[];
     harvestLogs?: HarvestLog[];
@@ -1522,7 +1544,7 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
         operationalLogs = EMPTY_ARRAY, harvestLogs = EMPTY_ARRAY, externalUsers = EMPTY_ARRAY,
         editingGeometryId, onUpdateFeature, currentUser, appMode,
         onUndo, onRedo, canUndo, canRedo, crops = EMPTY_ARRAY,
-        trenchPreviewLines, liveShowcases = EMPTY_ARRAY, inProgressShowcasePoints = EMPTY_ARRAY,
+        trenchPreviewLines, trenchSubzonePolygons, liveShowcases = EMPTY_ARRAY, inProgressShowcasePoints = EMPTY_ARRAY,
         onShowcaseMapClick, showMeasurementGuide = true, showZoomControls = true,
         onContextMenuFeature, onMapContextMenu,
         cameras = EMPTY_ARRAY, showCameras = true, onSelectCameraForLiveView, onSelectCameraForProperties,
@@ -2551,6 +2573,24 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                     <LayersControl.Overlay checked name={isKa ? "ხაზები & თხრილები" : "Lines & Trenches"}>
                         <LayerGroup>
                             {lineFeatures.map(feature => renderFeature(feature))}
+                            {trenchSubzonePolygons && trenchSubzonePolygons.map((ringCoords, idx) => {
+                                const validRing = ringCoords.filter(isValidCoordinate).map(p => [Number(p[0]), Number(p[1])] as [number, number]);
+                                if (validRing.length < 3) return null;
+                                return (
+                                    <Polygon
+                                        key={`trench-subzone-preview-${idx}`}
+                                        positions={validRing}
+                                        pathOptions={{
+                                            color: '#06b6d4',
+                                            fillColor: '#06b6d4',
+                                            fillOpacity: 0.14,
+                                            weight: 2.5,
+                                            dashArray: '8, 6',
+                                            opacity: 0.95
+                                        }}
+                                    />
+                                );
+                            })}
                             {trenchPreviewLines && trenchPreviewLines.map((lineCoords, idx) => {
                                 const validCoords = lineCoords.filter(isValidCoordinate).map(p => [Number(p[0]), Number(p[1])] as [number, number]);
                                 if (validCoords.length < 2) return null;
