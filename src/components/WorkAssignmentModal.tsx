@@ -5,6 +5,7 @@ import { XCircleIcon, PlusIcon, TrashIcon, TractorIcon } from './Icons';
 import { useLanguage } from '../contexts/LanguageContext';
 import { toast } from 'sonner';
 import { getTaskEligibleEmployees } from '../utils/employeeFilters';
+import { getConsumableInventoryItems, applyStockAdjustmentsImmutable, type StockAdjustmentDelta } from '../utils/inventoryFilters';
 import { ScanLine } from 'lucide-react';
 import QrScannerModal from './QrScannerModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
@@ -38,6 +39,7 @@ const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
     
     const eligibleEmployees = useMemo(() => getTaskEligibleEmployees(employees), [employees]);
     const displayEmployees = useMemo(() => showAllWorkers ? employees : eligibleEmployees, [showAllWorkers, employees, eligibleEmployees]);
+    const consumableItems = useMemo(() => getConsumableInventoryItems(inventoryItems), [inventoryItems]);
     
     const [formState, setFormState] = useState<Omit<WorkAssignment, 'id'>>({
         workName: work?.workName || '',
@@ -269,20 +271,25 @@ const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
             hours: Number(manualHours[id]) || 8 
         }));
 
-        // Deduct materials from stock if completed or assigned with onSetInventoryItems
-        if (onSetInventoryItems && inventoryItems.length > 0 && formState.materialsUsed.length > 0) {
-            let invChanged = false;
-            const updatedInv = inventoryItems.map(item => {
-                const used = formState.materialsUsed.find(m => m.inventoryItemId === item.id);
-                if (used && used.quantity > 0) {
-                    invChanged = true;
-                    return { ...item, currentStock: Math.max(0, item.currentStock - Number(used.quantity)) };
+        // Deduct only the delta in materials from stock (prevents double-deduction when editing an existing task)
+        if (onSetInventoryItems && inventoryItems.length > 0 && (formState.materialsUsed.length > 0 || (work?.materialsUsed?.length || 0) > 0)) {
+            const deltas: StockAdjustmentDelta[] = [];
+            (work?.materialsUsed || []).forEach(prevMat => {
+                const qty = Number(prevMat.quantity) || 0;
+                if (qty > 0 && prevMat.inventoryItemId) {
+                    deltas.push({ inventoryItemId: prevMat.inventoryItemId, delta: qty });
                 }
-                return item;
             });
-            if (invChanged) {
-                onSetInventoryItems(updatedInv);
-                toast.success(isKa ? "მასალები წარმატებით ჩამოიწერა საწყობიდან!" : "Materials deducted from warehouse stock!");
+            (formState.materialsUsed || []).forEach(nextMat => {
+                const qty = Number(nextMat.quantity) || 0;
+                if (qty > 0 && nextMat.inventoryItemId) {
+                    deltas.push({ inventoryItemId: nextMat.inventoryItemId, delta: -qty });
+                }
+            });
+            const { updatedItems, changed } = applyStockAdjustmentsImmutable(inventoryItems, deltas);
+            if (changed) {
+                onSetInventoryItems(updatedItems);
+                toast.success(isKa ? "მასალების ნაშთი განახლდა საწყობში!" : "Warehouse material stock updated!");
             }
         }
 
@@ -395,12 +402,20 @@ const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
                                                     className="input-field text-xs" 
                                                     required
                                                 >
-                                                    <option value="">Select Item</option>
-                                                    {inventoryItems.map(i => (
+                                                    <option value="">{isKa ? 'აირჩიეთ მასალა' : 'Select Material'}</option>
+                                                    {consumableItems.map(i => (
                                                         <option key={i.id} value={i.id}>
-                                                            {i.name} ({i.unitOfMeasure}) - ${i.unitCost}/unit
+                                                            {i.name} ({i.currentStock} {i.unitOfMeasure}) - ${i.unitCost}/{i.unitOfMeasure}
                                                         </option>
                                                     ))}
+                                                    {mu.inventoryItemId && !consumableItems.some(i => i.id === mu.inventoryItemId) && (() => {
+                                                        const legacy = inventoryItems.find(i => i.id === mu.inventoryItemId);
+                                                        return legacy ? (
+                                                            <option key={legacy.id} value={legacy.id}>
+                                                                {legacy.name} ({legacy.unitOfMeasure})
+                                                            </option>
+                                                        ) : null;
+                                                    })()}
                                                 </select>
                                             </div>
                                             <div className="w-24">
@@ -436,21 +451,21 @@ const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
                             <div>
                                 <div className="flex justify-between items-center mb-1">
                                     <label className="text-sm font-medium text-gray-700">Assign Workforce</label>
-                                    {employees.length > 0 && (
+                                    {displayEmployees.length > 0 && (
                                         <label className="flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer font-bold select-none">
                                             <input 
                                                 type="checkbox" 
-                                                checked={employees.length > 0 && selectedWorkers.size === employees.length}
+                                                checked={displayEmployees.length > 0 && displayEmployees.every(e => selectedWorkers.has(e.id))}
                                                 onChange={(ev) => {
                                                     if (ev.target.checked) {
-                                                        setSelectedWorkers(new Set(employees.map(e => e.id)));
+                                                        setSelectedWorkers(new Set(displayEmployees.map(e => e.id)));
                                                     } else {
                                                         setSelectedWorkers(new Set());
                                                     }
                                                 }}
                                                 className="rounded text-indigo-600 focus:ring-indigo-500 h-3.5 w-3.5 cursor-pointer"
                                             />
-                                            <span>Select All for Bulk Wage</span>
+                                            <span>{isKa ? 'ყველას მონიშვნა' : 'Select All for Bulk Wage'}</span>
                                         </label>
                                     )}
                                 </div>
@@ -740,8 +755,8 @@ const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
                     isOpen={isScannerOpen}
                     onClose={() => setIsScannerOpen(false)}
                     onScan={handleScanResult}
-                    mockEmployees={employees}
-                    inventoryItems={inventoryItems}
+                    mockEmployees={displayEmployees}
+                    inventoryItems={consumableItems}
                     initialCategory="auto"
                     title={isKa ? "დავალების სკანერი (მუშები / მასალები)" : "Task Scanner (Workers / Materials)"}
                     description={isKa ? "დაასკანერეთ მუშაკის ID ბარათი ან მასალის QR/შტრიხკოდი" : "Scan employee ID card or material QR/barcode"}

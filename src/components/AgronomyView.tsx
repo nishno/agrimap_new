@@ -2,14 +2,14 @@ import React, { useState, useMemo, useEffect } from 'react';
 import type { 
     User, NutritionPlan, PlanExecution, InventoryItem, 
     PlantationFeature, Employee, AreaPlantationFeature, 
-    DashboardWidget, PlanExecutionElement 
+    DashboardWidget, PlanExecutionElement, StockTransaction
 } from '../types';
 import { 
     PlusCircleIcon, BeakerIcon, PencilSquareIcon, 
-    CalendarDaysIcon, ArrowUturnLeftIcon, XCircleIcon, 
+    CalendarDaysIcon, ArrowUturnLeftIcon, 
     SparklesIcon, EyeIcon 
 } from './Icons';
-import { Leaf, FileText, Eye, History, Stethoscope, ScanLine, QrCode, UserCheck } from 'lucide-react';
+import { Stethoscope, ScanLine, QrCode, UserCheck, FlaskConical, List, PanelLeft, X } from 'lucide-react';
 import { AiAnalysisSuite } from './AiAnalysisSuite';
 import AgronomistConsultationManager from './Agronomy/AgronomistConsultationManager';
 import NutritionPlanModal from './NutritionPlanModal';
@@ -24,7 +24,10 @@ import { AgronomicClinicalLabModal } from '../new_engine/ui/AgronomicClinicalLab
 import QrScannerModal, { ScannerCategory, ParsedScanResult } from './QrScannerModal';
 import MaterialQrGeneratorModal from './MaterialQrGeneratorModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
+import { getAgronomyInventoryItems, applyStockAdjustmentsImmutable, type StockAdjustmentDelta } from '../utils/inventoryFilters';
+import { getAgronomyEligibleEmployees } from '../utils/employeeFilters';
 import { toast } from 'sonner';
+import AdaptiveOverflowBar from './common/AdaptiveOverflowBar';
 
 interface AgronomyViewProps {
     currentUser: User | null;
@@ -38,6 +41,7 @@ interface AgronomyViewProps {
     onAddToDashboard?: (widget: Omit<DashboardWidget, 'id' | 'order' | 'isVisible'>) => void;
     onDeletePlanExecution: (id: string) => void;
     onSetInventoryItems?: (items: InventoryItem[]) => void;
+    onSetStockTransactions?: (txs: StockTransaction[]) => void;
     activeOrgId?: string;
     onAddTask?: (task: any) => void;
     initialTab?: 'tanks' | 'calendar' | 'list' | 'ai_diagnostics' | 'consultations';
@@ -56,6 +60,7 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
         onAddToDashboard,
         onDeletePlanExecution,
         onSetInventoryItems,
+        onSetStockTransactions,
         activeOrgId,
         onAddTask,
         initialTab,
@@ -64,7 +69,8 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
         onUpdatePost,
         onNavigateCommunicator
     } = props;
-    const { t } = useLanguage();
+    const { t, language } = useLanguage();
+    const isKa = language === 'ka';
 
     const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
     const [isExecModalOpen, setIsExecModalOpen] = useState(false);
@@ -76,7 +82,8 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
     const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
 
     const [viewMode, setViewMode] = useState<'tanks' | 'calendar' | 'list' | 'ai_diagnostics' | 'consultations'>(initialTab || 'tanks');
-    const [aiInitialTool, setAiInitialTool] = useState<'disease' | 'document' | 'agro_image' | 'history'>('disease');
+    const [lastScheduleView, setLastScheduleView] = useState<'calendar' | 'list'>(initialTab === 'list' ? 'list' : 'calendar');
+    const [aiInitialTool] = useState<'disease' | 'document' | 'agro_image' | 'history'>('disease');
     const [currentDate, setCurrentDate] = useState(new Date());
     const [isClinicalLabOpen, setIsClinicalLabOpen] = useState(false);
     const [isScanModalOpen, setIsScanModalOpen] = useState(false);
@@ -84,8 +91,45 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
     const [scannerCategory, setScannerCategory] = useState<ScannerCategory>('supplies');
     const [scannerAction, setScannerAction] = useState<'charge' | 'add'>('charge');
 
+    const agronomyMaterials = useMemo(
+        () => getAgronomyInventoryItems(inventoryItems),
+        [inventoryItems]
+    );
+
+    const agronomyEligibleEmployees = useMemo(
+        () => getAgronomyEligibleEmployees(employees),
+        [employees]
+    );
+
+    const recordAgroStockTransactions = (
+        appliedChanges: ReturnType<typeof applyStockAdjustmentsImmutable>['appliedChanges'],
+        reason: string,
+        referenceId?: string
+    ) => {
+        if (!onSetStockTransactions || appliedChanges.length === 0) return;
+        const orgId = activeOrgId || (currentUser as any)?.currentOrganizationId || (currentUser as any)?.organizationId || 'org-default';
+        const now = new Date().toISOString();
+        const actorName = currentUser?.name || currentUser?.firstName || currentUser?.email?.split('@')[0] || 'Agronomist';
+        const txs: StockTransaction[] = appliedChanges.map((chg, idx) => ({
+            id: `stx-agro-${Date.now()}-${idx}`,
+            organizationId: orgId,
+            itemId: chg.item.id,
+            date: now,
+            type: chg.delta < 0 ? 'DEDUCTION' : 'REFUND',
+            quantity: Math.abs(chg.delta),
+            sourceModule: 'AGRONOMY',
+            referenceId,
+            reason,
+            chargedByUserId: currentUser?.id,
+            chargedByUserName: actorName,
+            unitPriceAtCharge: chg.item.unitCost || 0,
+            totalCostCharged: Math.round(Math.abs(chg.delta) * (chg.item.unitCost || 0) * 100) / 100,
+        }));
+        onSetStockTransactions(txs);
+    };
+
     const handleAgroScan = (rawCode: string, targetCategory?: ScannerCategory, parsed?: ParsedScanResult) => {
-        const scanData = parsed || parseUniversalScan(rawCode, employees, inventoryItems, targetCategory || 'supplies', scannerAction);
+        const scanData = parsed || parseUniversalScan(rawCode, agronomyEligibleEmployees, agronomyMaterials, targetCategory || 'supplies', scannerAction);
         const isKa = t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka';
 
         // 1. Worker Identification
@@ -95,9 +139,9 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
             return;
         }
 
-        // 2. Material / Chemical Scanned
+        // 2. Material / Chemical Scanned (strictly agro-inputs)
         const mat = scanData.material;
-        const item = mat?.item || inventoryItems.find(i => 
+        const item = mat?.item || agronomyMaterials.find(i => 
             i.id === (mat?.materialId || rawCode) ||
             (i as any).sku === (mat?.sku || rawCode) ||
             i.name.toLowerCase() === (mat?.materialName || rawCode).toLowerCase()
@@ -110,22 +154,33 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
 
         if (action === 'add') {
             if (item && onSetInventoryItems) {
-                const newStock = Math.round(((item.currentStock || 0) + qty) * 100) / 100;
-                onSetInventoryItems(inventoryItems.map(i => i.id === item.id ? { ...i, currentStock: newStock } : i));
+                const { updatedItems, changed, appliedChanges } = applyStockAdjustmentsImmutable(inventoryItems, [
+                    { inventoryItemId: item.id, delta: qty }
+                ]);
+                if (changed) {
+                    onSetInventoryItems(updatedItems);
+                    recordAgroStockTransactions(appliedChanges, `QR Intake: ${name}`);
+                }
                 toast.success(isKa ? `✓ მიღებულია საწყობში: +${qty} ${unit} ${name}` : `✓ Ingested to stock: +${qty} ${unit} ${name}`);
             } else {
                 toast.info(isKa ? `✓ სკანირებულია: ${name} (+${qty} ${unit})` : `✓ Scanned: ${name} (+${qty} ${unit})`);
             }
         } else {
             // Charge / Apply to treatment & record in Charged Execution List
+            const execId = `exec-scan-${Date.now()}`;
             if (item && onSetInventoryItems) {
-                const newStock = Math.max(0, Math.round(((item.currentStock || 0) - qty) * 100) / 100);
-                onSetInventoryItems(inventoryItems.map(i => i.id === item.id ? { ...i, currentStock: newStock } : i));
+                const { updatedItems, changed, appliedChanges } = applyStockAdjustmentsImmutable(inventoryItems, [
+                    { inventoryItemId: item.id, delta: -qty }
+                ]);
+                if (changed) {
+                    onSetInventoryItems(updatedItems);
+                    recordAgroStockTransactions(appliedChanges, `QR Treatment Charge: ${name}`, execId);
+                }
             }
 
             const defaultSectorId = plantationFeatures.find(f => f.type === 'area' || f.type === 'sector')?.id || '';
             const newExecution: PlanExecution = {
-                id: `exec-scan-${Date.now()}`,
+                id: execId,
                 planId: nutritionPlans[0]?.id || 'direct-charge',
                 date: new Date().toISOString(),
                 sectorIds: defaultSectorId ? [defaultSectorId] : [],
@@ -153,11 +208,13 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
         }
     };
 
-    const [isSidebarOpen, setIsSidebarOpen] = useState(window.innerWidth > 768);
+    const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
+        typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+    );
 
     useEffect(() => {
         const handleResize = () => {
-            if (window.innerWidth <= 768) {
+            if (window.innerWidth < 1024) {
                 setIsSidebarOpen(false);
             } else {
                 setIsSidebarOpen(true);
@@ -167,9 +224,20 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
         return () => window.removeEventListener('resize', handleResize);
     }, []);
 
-    const agronomyMaterials = useMemo(() => 
-        inventoryItems.filter(i => i.category === 'Fertilizers' || i.category === 'Pesticides'), 
-    [inventoryItems]);
+    useEffect(() => {
+        if (initialTab) {
+            setViewMode(initialTab);
+            if (initialTab === 'calendar' || initialTab === 'list') {
+                setLastScheduleView(initialTab);
+            }
+        }
+    }, [initialTab]);
+
+    const closeSidebarOnCompact = () => {
+        if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+            setIsSidebarOpen(false);
+        }
+    };
 
     const sectors = useMemo(() =>
         plantationFeatures.filter(f => f.type === 'area') as AreaPlantationFeature[],
@@ -185,45 +253,45 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
         setEditingPlan(null);
     };
 
+    const buildDiffAdjustments = (oldMats: PlanExecutionElement[] = [], newMats: PlanExecutionElement[] = []): StockAdjustmentDelta[] => {
+        const deltas: StockAdjustmentDelta[] = [];
+        // Re-add old materials
+        oldMats.forEach(om => {
+            const amount = Number(om.stockDeduction ?? om.actualQuantity ?? om.quantity ?? 0);
+            if (amount > 0) {
+                deltas.push({ inventoryItemId: om.inventoryItemId, itemName: om.newItemName, delta: amount });
+            }
+        });
+        // Deduct new materials
+        newMats.forEach(nm => {
+            const amount = Number(nm.stockDeduction ?? nm.actualQuantity ?? nm.quantity ?? 0);
+            if (amount > 0) {
+                deltas.push({ inventoryItemId: nm.inventoryItemId, itemName: nm.newItemName, delta: -amount });
+            }
+        });
+        return deltas;
+    };
+
     const handleSaveExecution = (execData: PlanExecution) => {
-        let newInventory = [...(inventoryItems || [])];
-        let inventoryChanged = false;
+        const isEditingExisting = !!(editingExec && editingExec.id);
+        const finalExecId = isEditingExisting ? execData.id : `nutriexec-${Date.now()}`;
+        const savedExec: PlanExecution = { ...execData, id: finalExecId };
 
-        const updateInventoryWithDiff = (oldMats: PlanExecutionElement[] = [], newMats: PlanExecutionElement[] = []) => {
-            // Re-add old materials
-            oldMats.forEach(om => {
-                const i = newInventory.findIndex(inv => inv.id === om.inventoryItemId || inv.name.toLowerCase() === (om.newItemName || '').toLowerCase());
-                if (i !== -1) { 
-                    newInventory[i].currentStock = Math.round((newInventory[i].currentStock + (om.stockDeduction ?? om.actualQuantity ?? om.quantity ?? 0)) * 100) / 100; 
-                    inventoryChanged = true; 
-                }
-            });
-            // Deduct new materials
-            newMats.forEach(nm => {
-                const i = newInventory.findIndex(inv => inv.id === nm.inventoryItemId || inv.name.toLowerCase() === (nm.newItemName || '').toLowerCase());
-                if (i !== -1) { 
-                    newInventory[i].currentStock = Math.max(0, Math.round((newInventory[i].currentStock - (nm.stockDeduction ?? nm.actualQuantity ?? nm.quantity ?? 0)) * 100) / 100); 
-                    inventoryChanged = true; 
-                }
-            });
-        };
+        const deltas = isEditingExisting
+            ? buildDiffAdjustments(editingExec?.isReverted ? [] : editingExec?.actualElements, execData.actualElements)
+            : buildDiffAdjustments([], execData.actualElements);
 
-        if (editingExec && editingExec.id) {
-            updateInventoryWithDiff(editingExec.actualElements, execData.actualElements);
-        } else {
-            updateInventoryWithDiff([], execData.actualElements);
-        }
+        const { updatedItems, changed, appliedChanges } = applyStockAdjustmentsImmutable(inventoryItems || [], deltas);
 
-        let newExecutions;
-        if (editingExec && editingExec.id) {
-            newExecutions = planExecutions.map(e => e.id === execData.id ? execData : e);
-        } else {
-            newExecutions = [...planExecutions, { ...execData, id: `nutriexec-${Date.now()}` }];
-        }
+        const newExecutions = isEditingExisting
+            ? planExecutions.map(e => e.id === savedExec.id ? savedExec : e)
+            : [...planExecutions, savedExec];
         
         onSetPlanExecutions(newExecutions);
-        if (inventoryChanged && onSetInventoryItems) {
-            onSetInventoryItems(newInventory);
+        if (changed && onSetInventoryItems) {
+            onSetInventoryItems(updatedItems);
+            const planName = nutritionPlans.find(p => p.id === savedExec.planId)?.name || 'Agronomy Plan';
+            recordAgroStockTransactions(appliedChanges, `Plan Execution: ${planName}`, finalExecId);
         }
 
         setIsExecModalOpen(false);
@@ -232,34 +300,23 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
 
     // Save edited execution from Detailed Log Modal with Audit Record
     const handleSaveExecutionWithAudit = (updatedExecution: PlanExecution, editReason?: string) => {
-        let newInventory = [...(inventoryItems || [])];
-        let inventoryChanged = false;
-
         const oldExec = planExecutions.find(e => e.id === updatedExecution.id);
-        if (oldExec) {
-            // Re-add old materials
-            oldExec.actualElements.forEach(om => {
-                const i = newInventory.findIndex(inv => inv.id === om.inventoryItemId || inv.name.toLowerCase() === (om.newItemName || '').toLowerCase());
-                if (i !== -1) {
-                    newInventory[i].currentStock = Math.round((newInventory[i].currentStock + (om.stockDeduction ?? om.actualQuantity ?? om.quantity ?? 0)) * 100) / 100;
-                    inventoryChanged = true;
-                }
-            });
-            // Deduct new materials
-            updatedExecution.actualElements.forEach(nm => {
-                const i = newInventory.findIndex(inv => inv.id === nm.inventoryItemId || inv.name.toLowerCase() === (nm.newItemName || '').toLowerCase());
-                if (i !== -1) {
-                    newInventory[i].currentStock = Math.max(0, Math.round((newInventory[i].currentStock - (nm.stockDeduction ?? nm.actualQuantity ?? nm.quantity ?? 0)) * 100) / 100);
-                    inventoryChanged = true;
-                }
-            });
-        }
+        const deltas = oldExec
+            ? buildDiffAdjustments(oldExec.isReverted ? [] : oldExec.actualElements, updatedExecution.actualElements)
+            : [];
+
+        const { updatedItems, changed, appliedChanges } = applyStockAdjustmentsImmutable(inventoryItems || [], deltas);
 
         const newExecutions = planExecutions.map(e => e.id === updatedExecution.id ? updatedExecution : e);
         onSetPlanExecutions(newExecutions);
 
-        if (inventoryChanged && onSetInventoryItems) {
-            onSetInventoryItems(newInventory);
+        if (changed && onSetInventoryItems) {
+            onSetInventoryItems(updatedItems);
+            recordAgroStockTransactions(
+                appliedChanges,
+                `Execution Audit Edit${editReason ? `: ${editReason}` : ''}`,
+                updatedExecution.id
+            );
         }
 
         setSelectedDetailExec(updatedExecution);
@@ -268,21 +325,14 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
     // Restore Fully: Return fertilizers to warehouse stock and mark execution as reverted
     const handleRestoreExecution = (id: string) => {
         const exec = planExecutions.find(e => e.id === id);
-        if (!exec) return;
+        if (!exec || exec.isReverted) return;
 
-        let newInventory = [...(inventoryItems || [])];
-        let inventoryChanged = false;
+        const deltas = buildDiffAdjustments(exec.actualElements, []);
+        const { updatedItems, changed, appliedChanges } = applyStockAdjustmentsImmutable(inventoryItems || [], deltas);
 
-        exec.actualElements.forEach(om => {
-            const i = newInventory.findIndex(inv => inv.id === om.inventoryItemId || inv.name.toLowerCase() === (om.newItemName || '').toLowerCase());
-            if (i !== -1) {
-                newInventory[i].currentStock = Math.round((newInventory[i].currentStock + (om.stockDeduction ?? om.actualQuantity ?? om.quantity ?? 0)) * 100) / 100;
-                inventoryChanged = true;
-            }
-        });
-
-        if (inventoryChanged && onSetInventoryItems) {
-            onSetInventoryItems(newInventory);
+        if (changed && onSetInventoryItems) {
+            onSetInventoryItems(updatedItems);
+            recordAgroStockTransactions(appliedChanges, 'Agronomy Execution Reverted / Restored', id);
         }
 
         const editorName = currentUser?.name || currentUser?.firstName || currentUser?.email?.split('@')[0] || 'Administrator';
@@ -298,373 +348,353 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
 
     const handleDeleteExecution = (id: string) => {
         if (onDeletePlanExecution) {
-            if (confirm("Are you sure you want to revert this execution? This will return the used materials to stock and remove the record.")) {
-                const exec = planExecutions.find(e => e.id === id);
-                if (exec && onSetInventoryItems) {
-                    let newInventory = [...(inventoryItems || [])];
-                    let inventoryChanged = false;
-                    exec.actualElements.forEach(om => {
-                        const i = newInventory.findIndex(inv => inv.id === om.inventoryItemId || inv.name.toLowerCase() === (om.newItemName || '').toLowerCase());
-                        if (i !== -1) { 
-                            newInventory[i].currentStock = Math.round((newInventory[i].currentStock + (om.stockDeduction ?? om.actualQuantity ?? om.quantity ?? 0)) * 100) / 100; 
-                            inventoryChanged = true; 
-                        }
-                    });
-                    if (inventoryChanged) onSetInventoryItems(newInventory);
+            const exec = planExecutions.find(e => e.id === id);
+            if (exec && !exec.isReverted && onSetInventoryItems) {
+                const deltas = buildDiffAdjustments(exec.actualElements, []);
+                const { updatedItems, changed, appliedChanges } = applyStockAdjustmentsImmutable(inventoryItems || [], deltas);
+                if (changed) {
+                    onSetInventoryItems(updatedItems);
+                    recordAgroStockTransactions(appliedChanges, 'Agronomy Execution Deleted / Stock Restored', id);
                 }
-                onDeletePlanExecution(id);
             }
+            onDeletePlanExecution(id);
         }
     };
 
-    return (
-        <main className="flex-1 bg-slate-50 flex flex-col md:flex-row overflow-hidden h-full relative">
-            {/* Sidebar Toggle (Mobile) */}
-            <button 
-                onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-                className="md:hidden absolute top-4 right-4 z-[1005] p-3 bg-white border border-slate-200 rounded-2xl shadow-xl text-indigo-600"
-            >
-                {isSidebarOpen ? <XCircleIcon size={20} /> : <BeakerIcon size={20} />}
-            </button>
+    const isScheduleView = viewMode === 'calendar' || viewMode === 'list';
 
-            {/* Sidebar */}
+    return (
+        <main className="flex-1 bg-slate-50 flex flex-col lg:flex-row overflow-hidden h-full relative">
+            {/* Mobile/Tablet Backdrop when Sidebar Drawer is Open */}
             {isSidebarOpen && (
-                <div className="fixed inset-0 md:relative md:inset-auto z-[1004] md:z-[1001] w-full md:w-[350px] lg:w-[400px] flex-shrink-0 border-r overflow-hidden flex flex-col bg-white">
-                    <div className="p-6 border-b bg-white flex-shrink-0">
-                        <div className="flex flex-col mb-6">
-                            <h1 className="text-2xl font-black italic text-slate-900 tracking-tighter uppercase">
-                                AGRONOMY <span className="text-indigo-600 not-italic">INTEL</span> / აგრონომია
-                            </h1>
-                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-[0.2em] mt-1">
-                                Precision Nutrition & Treatment Registry / კვება & მორწყვა
-                            </p>
+                <div
+                    className="lg:hidden fixed inset-0 bg-slate-900/40 backdrop-blur-[1px] z-[1003]"
+                    onClick={() => setIsSidebarOpen(false)}
+                />
+            )}
+
+            {/* Sidebar: Operational Quick Actions, Recipe Registry & Recent History */}
+            {isSidebarOpen && (
+                <aside className="fixed inset-y-0 left-0 lg:relative lg:inset-auto z-[1004] lg:z-[1001] w-[86vw] max-w-[320px] lg:w-[300px] xl:w-[330px] flex-shrink-0 border-r border-slate-200 overflow-hidden flex flex-col bg-white shadow-2xl lg:shadow-none">
+                    <div className="p-5 border-b border-slate-200 bg-white flex-shrink-0">
+                        <div className="flex items-start justify-between gap-2 mb-4">
+                            <div className="min-w-0">
+                                <h1 className="text-lg font-extrabold text-slate-900 tracking-tight truncate">
+                                    {isKa ? 'აგრონომია' : 'Agronomy'}
+                                </h1>
+                                <p className="text-xs font-medium text-slate-500 mt-0.5 truncate">
+                                    {isKa ? 'კვებისა და მორწყვის რეესტრი' : 'Nutrition & treatment registry'}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsSidebarOpen(false)}
+                                className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                                aria-label="Close sidebar"
+                            >
+                                <X size={18} />
+                            </button>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-4 mb-6">
+                        <div className="grid grid-cols-2 gap-3 mb-4">
                             <StatCard 
-                                title="RECIPES / რეცეპტები" 
+                                title={isKa ? 'რეცეპტები' : 'Recipes'} 
                                 value={nutritionPlans.length} 
-                                color="text-indigo-600" 
+                                color="text-indigo-600 tabular-nums" 
                                 onAddToDashboard={onAddToDashboard ? () => onAddToDashboard({
-                                    title: 'Agronomy Recipes',
+                                    title: isKa ? 'აგრონომიის რეცეპტები' : 'Agronomy Recipes',
                                     type: 'custom_stat',
-                                    content: { value: nutritionPlans.length, label: 'Recipes' }
+                                    content: { value: nutritionPlans.length, label: isKa ? 'რეცეპტი' : 'Recipes' }
                                 }) : undefined}
                             />
                             <StatCard 
-                                title="CYCLES / ციკლები" 
+                                title={isKa ? 'ციკლები' : 'Cycles'} 
                                 value={planExecutions.length} 
-                                color="text-emerald-600" 
+                                color="text-emerald-600 tabular-nums" 
                                 onAddToDashboard={onAddToDashboard ? () => onAddToDashboard({
-                                    title: 'Agronomy Cycles',
+                                    title: isKa ? 'აგრონომიის ციკლები' : 'Agronomy Cycles',
                                     type: 'custom_stat',
-                                    content: { value: planExecutions.length, label: 'Cycles' }
+                                    content: { value: planExecutions.length, label: isKa ? 'ციკლი' : 'Cycles' }
                                 }) : undefined}
                             />
                         </div>
 
                         <div className="flex flex-col gap-2">
                             <button 
-                                onClick={() => { setViewMode('ai_diagnostics'); setAiInitialTool('disease'); }} 
-                                className="w-full px-4 py-3 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-emerald-900/20 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
-                                title="AI Plant Disease Diagnostics, Document Comparison & Vision Suite"
-                            >
-                                <Leaf size={16} /> AI დიაგნოსტიკა & კლინიკა
-                            </button>
-                            <button 
-                                onClick={() => setViewMode('consultations')} 
-                                className={`w-full px-4 py-3 rounded-2xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                                    viewMode === 'consultations'
-                                        ? 'bg-indigo-600 text-white shadow-md'
-                                        : 'bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800'
-                                }`}
-                                title="Agronomist Consultation Schedule, Free/Paid Pricing & Bookings"
-                            >
-                                <UserCheck size={16} /> კონსულტაციები & გრაფიკი
-                            </button>
-                            <button 
-                                onClick={() => { setEditingPlan(null); setIsPlanModalOpen(true); }} 
+                                type="button"
+                                onClick={() => { setEditingExec(null); setIsExecModalOpen(true); closeSidebarOnCompact(); }} 
                                 disabled={currentUser?.isGuest}
-                                className="w-full px-4 py-3 bg-white border-2 border-slate-200 text-slate-600 rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-sm hover:bg-slate-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                                title={currentUser?.isGuest ? "Verification required" : "Recipe Registry"}
+                                className="w-full px-3.5 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-xs shadow-sm hover:bg-slate-800 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                                title={currentUser?.isGuest ? (isKa ? 'საჭიროებს ვერიფიკაციას' : 'Verification required') : (isKa ? 'მორწყვის ან კვების ჩაწერა' : 'Log treatment execution')}
                             >
-                                <PlusCircleIcon size={16} /> Recipe Registry / რეცეპტები
+                                <PlusCircleIcon size={16} />
+                                <span>{isKa ? 'მორწყვის ჩაწერა' : 'Log Treatment'}</span>
                             </button>
                             <button 
-                                onClick={() => { setEditingExec(null); setIsExecModalOpen(true); }} 
+                                type="button"
+                                onClick={() => { setEditingPlan(null); setIsPlanModalOpen(true); closeSidebarOnCompact(); }} 
                                 disabled={currentUser?.isGuest}
-                                className="w-full px-4 py-3 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl hover:bg-slate-800 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                                title={currentUser?.isGuest ? "Verification required" : "Log Treatment"}
+                                className="w-full px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                                title={currentUser?.isGuest ? (isKa ? 'საჭიროებს ვერიფიკაციას' : 'Verification required') : (isKa ? 'ახალი კვების რეცეპტი' : 'Create nutrition recipe')}
                             >
-                                <PlusCircleIcon size={16} /> Log Treatment / მორწყვის ჩაწერა
+                                <BeakerIcon size={15} />
+                                <span>{isKa ? 'ახალი რეცეპტი' : 'New Recipe'}</span>
                             </button>
 
-                            <div className="grid grid-cols-2 gap-2 pt-1">
+                            <div className="grid grid-cols-2 gap-2 pt-0.5">
                                 <button 
+                                    type="button"
                                     onClick={() => {
                                         setScannerCategory('supplies');
                                         setScannerAction('charge');
                                         setIsScanModalOpen(true);
+                                        closeSidebarOnCompact();
                                     }}
-                                    className="px-3 py-2.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-2xl font-black text-[9px] uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
-                                    title="Scan Agro-input QR codes to deduct or receive"
+                                    className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                    title={isKa ? 'აგრო-ინპუტების QR სკანირება' : 'Scan agro-input QR codes'}
                                 >
-                                    <ScanLine size={14} className="text-emerald-600" />
-                                    <span>სკანერი</span>
+                                    <ScanLine size={14} className="text-emerald-600 shrink-0" />
+                                    <span>{isKa ? 'სკანერი' : 'Scanner'}</span>
                                 </button>
                                 <button 
-                                    onClick={() => setIsQrGenModalOpen(true)}
-                                    className="px-3 py-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 rounded-2xl font-black text-[9px] uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
-                                    title="Generate Quantity-based QR Codes for Agro-inputs"
+                                    type="button"
+                                    onClick={() => { setIsQrGenModalOpen(true); closeSidebarOnCompact(); }}
+                                    className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 rounded-xl font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                    title={isKa ? 'აგრო-ინპუტების QR ეტიკეტების შექმნა' : 'Generate QR labels for agro-inputs'}
                                 >
-                                    <QrCode size={14} className="text-indigo-600" />
-                                    <span>QR შექმნა</span>
+                                    <QrCode size={14} className="text-indigo-600 shrink-0" />
+                                    <span>{isKa ? 'QR ეტიკეტი' : 'QR Labels'}</span>
                                 </button>
                             </div>
                         </div>
                     </div>
 
-                    <div className="flex-grow overflow-y-auto p-6 space-y-8 no-scrollbar">
+                    <div className="flex-grow overflow-y-auto p-5 space-y-6 no-scrollbar">
                         {/* Recipe Registry Section */}
                         <section>
-                            <h2 className="text-xs font-black text-slate-400 uppercase tracking-[0.2em] mb-4">Recipe Registry / რეცეპტების სია</h2>
-                            <div className="space-y-3">
+                            <div className="flex items-center justify-between mb-3">
+                                <h2 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                    {isKa ? 'რეცეპტები' : 'Recipes'}
+                                </h2>
+                                <span className="text-[11px] font-semibold text-slate-400 tabular-nums">{nutritionPlans.length}</span>
+                            </div>
+                            <div className="space-y-2">
                                 {nutritionPlans.map(plan => (
-                                    <div key={plan.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex justify-between items-center group hover:border-indigo-200 hover:bg-white transition-all">
-                                        <div className="flex items-center gap-3 min-w-0">
-                                            <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-400 font-black shadow-sm group-hover:text-indigo-600 transition-colors flex-shrink-0">
-                                                <BeakerIcon size={20}/>
+                                    <div key={plan.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200/70 flex justify-between items-center group hover:border-indigo-200 hover:bg-white transition-all">
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-500 group-hover:text-indigo-600 transition-colors flex-shrink-0">
+                                                <BeakerIcon size={16}/>
                                             </div>
                                             <div className="min-w-0">
-                                                <p className="font-black text-slate-800 uppercase tracking-tight text-[11px] truncate">{plan.name}</p>
-                                                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest truncate">{plan.elements.length} components / კომპონენტი</p>
+                                                <p className="font-bold text-slate-800 text-xs truncate">{plan.name}</p>
+                                                <p className="text-[11px] text-slate-500 truncate tabular-nums">
+                                                    {plan.elements.length} {isKa ? 'კომპონენტი' : 'components'}
+                                                </p>
                                             </div>
                                         </div>
-                                        <button onClick={() => { setEditingPlan(plan); setIsPlanModalOpen(true); }} className="p-2 bg-white border border-slate-200 text-slate-400 hover:text-indigo-600 rounded-lg hover:shadow-md transition-all opacity-0 group-hover:opacity-100 cursor-pointer">
-                                            <PencilSquareIcon size={16} />
+                                        <button
+                                            type="button"
+                                            onClick={() => { setEditingPlan(plan); setIsPlanModalOpen(true); closeSidebarOnCompact(); }}
+                                            className="p-1.5 bg-white border border-slate-200 text-slate-400 hover:text-indigo-600 rounded-lg transition-all opacity-100 lg:opacity-0 lg:group-hover:opacity-100 cursor-pointer shrink-0"
+                                            title={isKa ? 'რედაქტირება' : 'Edit recipe'}
+                                        >
+                                            <PencilSquareIcon size={14} />
                                         </button>
                                     </div>
                                 ))}
-                                {nutritionPlans.length === 0 && <p className="text-center text-[9px] font-black text-slate-300 uppercase tracking-widest py-4">No recipes. / რეცეპტები არ არის.</p>}
+                                {nutritionPlans.length === 0 && (
+                                    <p className="text-center text-xs text-slate-400 py-4 border border-dashed border-slate-200 rounded-xl">
+                                        {isKa ? 'რეცეპტები ჯერ არ არის' : 'No recipes yet'}
+                                    </p>
+                                )}
                             </div>
                         </section>
 
                         {/* Recent History Section */}
                         <section>
-                            <div className="flex justify-between items-center mb-4">
-                                <h2 className="text-xs font-black text-slate-400 uppercase tracking-[0.2em]">Recent History / ბოლო ისტორია</h2>
-                                <span className="text-[9px] font-bold text-slate-400 uppercase">Click to view log / ნახვა</span>
+                            <div className="flex justify-between items-center mb-3">
+                                <h2 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                    {isKa ? 'ბოლო ჩანაწერები' : 'Recent History'}
+                                </h2>
+                                <span className="text-[11px] text-slate-400 tabular-nums">{planExecutions.length}</span>
                             </div>
-                            <div className="space-y-3">
+                            <div className="space-y-2">
                                 {planExecutions.slice(0, 15).sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map(exec => {
                                     const plan = nutritionPlans.find(p => p.id === exec.planId);
                                     return (
                                         <div 
                                             key={exec.id} 
-                                            onClick={() => { setSelectedDetailExec(exec); setIsDetailModalOpen(true); }}
-                                            className={`p-4 rounded-2xl border flex justify-between items-center group cursor-pointer transition-all ${
+                                            onClick={() => { setSelectedDetailExec(exec); setIsDetailModalOpen(true); closeSidebarOnCompact(); }}
+                                            className={`p-3 rounded-xl border flex justify-between items-center group cursor-pointer transition-all ${
                                                 exec.isReverted
-                                                    ? 'bg-amber-50/60 border-amber-200 opacity-75'
-                                                    : 'bg-slate-50 border-slate-100 hover:bg-white hover:border-indigo-200 hover:shadow-sm'
+                                                    ? 'bg-amber-50/70 border-amber-200 opacity-80'
+                                                    : 'bg-slate-50 border-slate-200/70 hover:bg-white hover:border-indigo-200'
                                             }`}
                                         >
-                                            <div className="flex items-center gap-3 min-w-0">
-                                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-black shadow-sm flex-shrink-0 ${
+                                            <div className="flex items-center gap-2.5 min-w-0">
+                                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${
                                                     exec.isReverted
-                                                        ? 'bg-amber-100 text-amber-700 border border-amber-300'
-                                                        : 'bg-white border border-slate-200 text-emerald-500'
+                                                        ? 'bg-amber-100 text-amber-700 border border-amber-200'
+                                                        : 'bg-white border border-slate-200 text-emerald-600'
                                                 }`}>
-                                                    <CalendarDaysIcon size={20}/>
+                                                    <CalendarDaysIcon size={16}/>
                                                 </div>
                                                 <div className="min-w-0">
                                                     <div className="flex items-center gap-1.5">
-                                                        <p className="font-black text-slate-800 uppercase tracking-tight text-[11px] truncate">
-                                                            {plan?.name || 'Treatment'}
+                                                        <p className="font-bold text-slate-800 text-xs truncate">
+                                                            {plan?.name || (isKa ? 'მორწყვა / კვება' : 'Treatment')}
                                                         </p>
                                                         {exec.cycleFeedingNumber && (
-                                                            <span className="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 text-[8px] font-black">
+                                                            <span className="text-[10px] font-bold text-indigo-700 tabular-nums shrink-0">
                                                                 #{exec.cycleFeedingNumber}
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+                                                    <p className="text-[11px] text-slate-500 tabular-nums truncate">
                                                         {new Date(exec.date).toLocaleDateString()}
-                                                        {exec.isReverted && ' • Reverted / გაუქმებული'}
+                                                        {exec.isReverted && (isKa ? ' · გაუქმებული' : ' · Reverted')}
                                                     </p>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all" onClick={e => e.stopPropagation()}>
+                                            <div className="flex items-center gap-1 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-all shrink-0" onClick={e => e.stopPropagation()}>
                                                 <button 
-                                                    onClick={() => { setSelectedDetailExec(exec); setIsDetailModalOpen(true); }} 
-                                                    className="p-1.5 bg-white border border-slate-200 text-slate-400 hover:text-indigo-600 rounded-lg shadow-sm cursor-pointer"
-                                                    title="View Details"
+                                                    type="button"
+                                                    onClick={() => { setSelectedDetailExec(exec); setIsDetailModalOpen(true); closeSidebarOnCompact(); }} 
+                                                    className="p-1.5 bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 rounded-lg cursor-pointer"
+                                                    title={isKa ? 'დეტალების ნახვა' : 'View details'}
                                                 >
-                                                    <EyeIcon size={14} />
+                                                    <EyeIcon size={13} />
                                                 </button>
                                                 <button 
+                                                    type="button"
                                                     onClick={() => handleDeleteExecution(exec.id)} 
-                                                    className="p-1.5 bg-white border border-slate-200 text-red-400 hover:text-red-600 rounded-lg shadow-sm cursor-pointer"
-                                                    title="Revert & Delete"
+                                                    className="p-1.5 bg-white border border-slate-200 text-rose-500 hover:text-rose-700 rounded-lg cursor-pointer"
+                                                    title={isKa ? 'გაუქმება და წაშლა' : 'Revert & delete'}
                                                 >
-                                                    <ArrowUturnLeftIcon size={14} />
+                                                    <ArrowUturnLeftIcon size={13} />
                                                 </button>
                                             </div>
                                         </div>
                                     );
                                 })}
-                                {planExecutions.length === 0 && <p className="text-center text-[9px] font-black text-slate-300 uppercase tracking-widest py-4">No logs recorded yet. / ჩანაწერი არ არის.</p>}
+                                {planExecutions.length === 0 && (
+                                    <p className="text-center text-xs text-slate-400 py-4 border border-dashed border-slate-200 rounded-xl">
+                                        {isKa ? 'ჩანაწერები ჯერ არ არის' : 'No treatments logged yet'}
+                                    </p>
+                                )}
                             </div>
                         </section>
                     </div>
-                </div>
+                </aside>
             )}
 
             {/* Main Content Area */}
-            <div className="flex-1 flex flex-col overflow-hidden h-full">
-                <div className="p-4 md:p-8 flex-grow overflow-y-auto no-scrollbar">
-                    <div className="max-w-6xl mx-auto space-y-6">
-                        <div className="flex flex-wrap justify-between items-center gap-3">
-                            <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200/80 shadow-xs">
-                                <button 
-                                    onClick={() => setViewMode('tanks')} 
-                                    className={`px-4 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl flex items-center gap-2 transition-all cursor-pointer ${
-                                        viewMode === 'tanks' 
-                                            ? 'bg-white text-indigo-600 shadow-md border border-slate-200/60' 
-                                            : 'text-slate-500 hover:text-slate-800'
-                                    }`}
-                                >
-                                    <SparklesIcon size={14}/> 🚜 System Feeding & Tanks / სისტემური კვება & ავზები
-                                </button>
-                                <button 
-                                    onClick={() => setViewMode('calendar')} 
-                                    className={`px-4 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl flex items-center gap-2 transition-all cursor-pointer ${
-                                        viewMode === 'calendar' 
-                                            ? 'bg-white text-indigo-600 shadow-md border border-slate-200/60' 
-                                            : 'text-slate-500 hover:text-slate-800'
-                                    }`}
-                                >
-                                    <CalendarDaysIcon size={14}/> Calendar / კალენდარი
-                                </button>
-                                <button 
-                                    onClick={() => setViewMode('list')} 
-                                    className={`px-4 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl flex items-center gap-2 transition-all cursor-pointer ${
-                                        viewMode === 'list' 
-                                            ? 'bg-white text-indigo-600 shadow-md border border-slate-200/60' 
-                                            : 'text-slate-500 hover:text-slate-800'
-                                    }`}
-                                >
-                                    <BeakerIcon size={14}/> List View / სიის ხედი
-                                </button>
-                                <button 
-                                    onClick={() => setViewMode('consultations')} 
-                                    className={`px-4 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl flex items-center gap-2 transition-all cursor-pointer ${
-                                        viewMode === 'consultations'
-                                            ? 'bg-indigo-600 text-white shadow-md'
-                                            : 'bg-indigo-50/90 hover:bg-indigo-100 text-indigo-800 border border-indigo-200'
-                                    }`}
-                                    title="Configure your consultation schedule, Free/Paid pricing, and incoming farmer bookings"
-                                >
-                                    <UserCheck size={14} /> კონსულტაციები & გრაფიკი / Consultations
-                                </button>
-                                <button 
-                                    onClick={() => setIsClinicalLabOpen(true)} 
-                                    className="px-4 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl flex items-center gap-2 transition-all cursor-pointer bg-slate-800 hover:bg-slate-700 text-white shadow-sm active:scale-95"
-                                    title="Open Bt Audit & Clinical Lab Modal"
-                                >
-                                    <SparklesIcon size={14}/> 🔬 Clinical Lab & Bt Audit / კლინიკური ლაბი & Bt აუდიტი
-                                </button>
+            <div className="flex-1 flex flex-col overflow-hidden h-full min-w-0">
+                {/* Clean Single-Row Navigation Header */}
+                <div className="bg-white border-b border-slate-200 px-3 sm:px-6 py-3 flex-shrink-0">
+                    <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <button
+                                type="button"
+                                onClick={() => setIsSidebarOpen(prev => !prev)}
+                                className="lg:hidden px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                                title={isKa ? 'რეცეპტებისა და ისტორიის პანელი' : 'Toggle recipes & history'}
+                            >
+                                <PanelLeft size={15} />
+                                <span className="hidden sm:inline">{isKa ? 'რეესტრი' : 'Registry'}</span>
+                            </button>
 
-                                {/* Divider */}
-                                <div className="h-6 w-px bg-slate-300 mx-1 hidden lg:block" />
+                            <nav className="flex-1 min-w-0 max-w-full bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+                                <AdaptiveOverflowBar
+                                    variant="segmented"
+                                    gap={4}
+                                    menuButtonTitle={isKa ? 'აგრონომიის სხვა განყოფილებები' : 'More agronomy sections'}
+                                    items={[
+                                        {
+                                            id: 'tanks',
+                                            label: isKa ? 'სისტემური კვება' : 'Feeding & Tanks',
+                                            icon: <SparklesIcon size={14} className={viewMode === 'tanks' ? 'text-indigo-600' : 'text-slate-400'} />,
+                                            active: viewMode === 'tanks',
+                                            onClick: () => setViewMode('tanks')
+                                        },
+                                        {
+                                            id: 'schedule',
+                                            label: isKa ? 'ჟურნალი' : 'Schedule & Log',
+                                            icon: <CalendarDaysIcon size={14} className={isScheduleView ? 'text-indigo-600' : 'text-slate-400'} />,
+                                            active: isScheduleView,
+                                            onClick: () => setViewMode(lastScheduleView)
+                                        },
+                                        {
+                                            id: 'consultations',
+                                            label: isKa ? 'კონსულტაციები' : 'Consultations',
+                                            icon: <UserCheck size={14} className={viewMode === 'consultations' ? 'text-indigo-600' : 'text-slate-400'} />,
+                                            active: viewMode === 'consultations',
+                                            activeClassName: 'bg-white text-indigo-700 shadow-xs font-semibold',
+                                            onClick: () => setViewMode('consultations')
+                                        },
+                                        {
+                                            id: 'ai_diagnostics',
+                                            label: isKa ? 'AI კლინიკა' : 'AI Clinic',
+                                            icon: <Stethoscope size={14} className={viewMode === 'ai_diagnostics' ? 'text-white' : 'text-emerald-600'} />,
+                                            active: viewMode === 'ai_diagnostics',
+                                            activeClassName: 'bg-emerald-700 text-white shadow-xs font-semibold',
+                                            inactiveClassName: 'text-emerald-800 hover:bg-emerald-50 font-semibold',
+                                            onClick: () => setViewMode('ai_diagnostics')
+                                        }
+                                    ]}
+                                />
+                            </nav>
+                        </div>
 
-                                {/* AI Diagnostics & Clinic Tab */}
-                                <button 
-                                    onClick={() => {
-                                        setViewMode('ai_diagnostics');
-                                    }} 
-                                    className={`px-4 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl flex items-center gap-2 transition-all cursor-pointer ${
-                                        viewMode === 'ai_diagnostics' 
-                                            ? 'bg-emerald-700 text-white shadow-md shadow-emerald-900/20' 
-                                            : 'bg-emerald-100/80 hover:bg-emerald-200 text-emerald-900 border border-emerald-300/80'
-                                    }`}
-                                    title="AI Clinical Diagnostic, Document & Vision Suite"
-                                >
-                                    <Stethoscope size={14} className={viewMode === 'ai_diagnostics' ? 'text-white' : 'text-emerald-700'} />
-                                    <span>🔬 AI დიაგნოსტიკა & კლინიკა</span>
-                                </button>
+                        <button 
+                            type="button"
+                            onClick={() => setIsClinicalLabOpen(true)} 
+                            className="px-3 py-2 text-xs font-bold rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer bg-slate-900 hover:bg-slate-800 text-white whitespace-nowrap shrink-0"
+                            title={isKa ? 'კლინიკური ლაბორატორია და Bt აუდიტი' : 'Clinical Lab & Bt Audit'}
+                        >
+                            <FlaskConical size={14} className="text-emerald-400" />
+                            <span className="hidden sm:inline">{isKa ? 'Bt ლაბი' : 'Clinical Lab'}</span>
+                        </button>
+                    </div>
+                </div>
 
-                                {/* 4 Direct AI Tool Action Buttons matching Agri-Assistant Header */}
-                                <div className="flex items-center gap-1 pl-1">
+                <div className="p-3 sm:p-6 flex-grow overflow-y-auto no-scrollbar">
+                    <div className="max-w-6xl mx-auto space-y-5">
+                        {/* Inline Calendar / List Switcher when viewing Schedule & Log */}
+                        {isScheduleView && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3 rounded-2xl border border-slate-200/80">
+                                <div>
+                                    <h2 className="text-sm font-bold text-slate-900">
+                                        {isKa ? 'მორწყვისა და კვების ჟურნალი' : 'Treatment Schedule & Execution Log'}
+                                    </h2>
+                                    <p className="text-xs text-slate-500">
+                                        {isKa ? 'დაგეგმილი და შესრულებული აგრონომიული სამუშაოები' : 'Planned and completed agronomic applications'}
+                                    </p>
+                                </div>
+                                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/70">
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            setAiInitialTool('disease');
-                                            setViewMode('ai_diagnostics');
-                                        }}
-                                        className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-                                            viewMode === 'ai_diagnostics' && aiInitialTool === 'disease'
-                                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                                                : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        onClick={() => { setLastScheduleView('calendar'); setViewMode('calendar'); }}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                                            viewMode === 'calendar' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
                                         }`}
-                                        title="AI მცენარეთა დაავადებების დიაგნოსტიკა (Plant Disease Diagnostic)"
                                     >
-                                        <Leaf size={12} className={viewMode === 'ai_diagnostics' && aiInitialTool === 'disease' ? 'text-white' : 'text-emerald-600'} />
-                                        <span>დიაგნოსტიკა</span>
+                                        <CalendarDaysIcon size={14} />
+                                        <span>{isKa ? 'კალენდარი' : 'Calendar'}</span>
                                     </button>
-
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            setAiInitialTool('document');
-                                            setViewMode('ai_diagnostics');
-                                        }}
-                                        className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-                                            viewMode === 'ai_diagnostics' && aiInitialTool === 'document'
-                                                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                                                : 'bg-white hover:bg-blue-50 text-blue-700 border-blue-200'
+                                        onClick={() => { setLastScheduleView('list'); setViewMode('list'); }}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                                            viewMode === 'list' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
                                         }`}
-                                        title="დოკუმენტების შედარება & ლაბორატორიული ტრენდები (Document Comparison)"
                                     >
-                                        <FileText size={12} className={viewMode === 'ai_diagnostics' && aiInitialTool === 'document' ? 'text-white' : 'text-blue-600'} />
-                                        <span className="hidden sm:inline">დოკუმენტები</span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setAiInitialTool('agro_image');
-                                            setViewMode('ai_diagnostics');
-                                        }}
-                                        className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-                                            viewMode === 'ai_diagnostics' && aiInitialTool === 'agro_image'
-                                                ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
-                                                : 'bg-white hover:bg-purple-50 text-purple-700 border-purple-200'
-                                        }`}
-                                        title="აგრო ხედვა & ნიადაგის/ფოთლის ინსპექცია (Agro Vision)"
-                                    >
-                                        <Eye size={12} className={viewMode === 'ai_diagnostics' && aiInitialTool === 'agro_image' ? 'text-white' : 'text-purple-600'} />
-                                        <span className="hidden sm:inline">ხედვა</span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setAiInitialTool('history');
-                                            setViewMode('ai_diagnostics');
-                                        }}
-                                        className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-black uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-                                            viewMode === 'ai_diagnostics' && aiInitialTool === 'history'
-                                                ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                                                : 'bg-white hover:bg-amber-50 text-amber-800 border-amber-200'
-                                        }`}
-                                        title="კლინიკური სწავლება, არქივი & კოლეგების გამოცდილება (Clinical Learning & Archive)"
-                                    >
-                                        <History size={12} className={viewMode === 'ai_diagnostics' && aiInitialTool === 'history' ? 'text-white' : 'text-amber-600'} />
-                                        <span className="hidden sm:inline">სწავლება & არქივი</span>
+                                        <List size={14} />
+                                        <span>{isKa ? 'სია' : 'List'}</span>
                                     </button>
                                 </div>
                             </div>
-                        </div>
+                        )}
 
                         <div className="animate-fade-in">
                             {viewMode === 'tanks' ? (
@@ -675,6 +705,7 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                                     onSetPlanExecutions={onSetPlanExecutions}
                                     inventoryItems={inventoryItems}
                                     onSetInventoryItems={onSetInventoryItems}
+                                    onLogStockTransactions={recordAgroStockTransactions}
                                     sectors={sectors}
                                     employees={employees}
                                     onOpenExecutionDetail={(exec) => {
@@ -683,8 +714,8 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                                     }}
                                 />
                             ) : viewMode === 'calendar' ? (
-                                <div className="overflow-x-auto no-scrollbar -mx-4 md:mx-0">
-                                    <div className="min-w-[700px] p-4 md:p-0">
+                                <div className="overflow-x-auto no-scrollbar -mx-3 sm:mx-0">
+                                    <div className="min-w-[680px] px-3 sm:px-0">
                                         <CalendarView 
                                             currentDate={currentDate}
                                             setCurrentDate={setCurrentDate}
@@ -706,7 +737,7 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                                     onNavigateCommunicator={onNavigateCommunicator}
                                 />
                             ) : viewMode === 'ai_diagnostics' ? (
-                                <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xl overflow-hidden p-2 sm:p-5">
+                                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden p-2 sm:p-5">
                                     <AiAnalysisSuite
                                         mode="full"
                                         initialTool={aiInitialTool}
@@ -753,8 +784,8 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                     execution={editingExec}
                     plans={nutritionPlans}
                     sectors={sectors}
-                    employees={employees}
-                    inventoryItems={inventoryItems}
+                    employees={agronomyEligibleEmployees}
+                    inventoryItems={agronomyMaterials}
                 />
             )}
 
@@ -785,7 +816,7 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                 activeOrgId={(currentUser as any)?.currentOrganizationId || (currentUser as any)?.organizationId || (plantationFeatures[0] as any)?.organizationId || null}
                 currentUser={currentUser}
                 isSystemAdmin={Boolean((currentUser as any)?.isSystemAdmin || currentUser?.role === 'system_admin')}
-                isKa={true}
+                isKa={isKa}
             />
             
             {/* Agronomy Universal Scanner Modal */}
@@ -796,20 +827,20 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                     onScan={handleAgroScan}
                     initialCategory={scannerCategory}
                     initialAction={scannerAction}
-                    mockEmployees={employees}
-                    inventoryItems={inventoryItems}
+                    mockEmployees={agronomyEligibleEmployees}
+                    inventoryItems={agronomyMaterials}
                     onOpenGenerator={() => setIsQrGenModalOpen(true)}
                     title="აგრონომიის QR / შტრიხკოდის სკანერი"
                     description="დაასკანერეთ სასუქების, პესტიციდების და აგრო-ინპუტების QR კოდები"
                 />
             )}
 
-            {/* Agro-Input QR Code Generator Modal */}
+            {/* Agro-Input QR Code Generator Modal (Strictly Agro-Inputs — never falls back to full warehouse) */}
             {isQrGenModalOpen && (
                 <MaterialQrGeneratorModal
                     isOpen={isQrGenModalOpen}
                     onClose={() => setIsQrGenModalOpen(false)}
-                    inventoryItems={agronomyMaterials.length > 0 ? agronomyMaterials : inventoryItems}
+                    inventoryItems={agronomyMaterials}
                     defaultCategory="supplies"
                 />
             )}

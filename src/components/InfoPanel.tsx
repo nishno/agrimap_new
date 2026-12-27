@@ -8,7 +8,6 @@ import {
     RectangleGroupIcon, ArrowLongRightIcon, PlusCircleIcon, MapPinIcon, PlusIcon, XIcon,
     MapIcon, ArrowsRightLeftIcon, CheckCircleIcon
 } from './Icons';
-import { Sparkles } from 'lucide-react';
 import SeedlingGenerationModal from './SeedlingGenerationModal';
 import { calculateLineLength, getSphericalPolygonArea } from '../services/geospatialService';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -114,19 +113,19 @@ interface InfoPanelProps {
 }
 
 const DetailCard: React.FC<{ title: string; icon: React.ReactNode; children: React.ReactNode }> = ({ title, icon, children }) => (
-    <div className="bg-slate-50/80 p-4 rounded-3xl border border-slate-100 space-y-2">
-        <h4 className="text-[9px] font-black text-slate-400 uppercase tracking-[0.2em] flex items-center gap-2">
-            {icon} {title}
+    <div className="bg-slate-50/90 p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 space-y-2 min-w-0">
+        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5 truncate">
+            {icon} <span className="truncate">{title}</span>
         </h4>
-        <div className="space-y-2.5">{children}</div>
+        <div className="space-y-2 min-w-0">{children}</div>
     </div>
 );
 
 const DetailRow: React.FC<{ label: string; value: string | number; unit?: string }> = ({ label, value, unit }) => (
-    <div className="flex justify-between items-baseline text-sm">
-        <span className="text-slate-400 font-bold uppercase text-[10px] tracking-widest">{label}</span>
-        <span className="font-black text-slate-900 tracking-tight">
-            {value} {unit && <span className="text-[10px] font-black text-slate-400 ml-0.5">{unit}</span>}
+    <div className="flex justify-between items-baseline gap-2 text-xs">
+        <span className="text-slate-500 font-semibold truncate">{label}</span>
+        <span className="font-bold text-slate-950 tabular-nums whitespace-nowrap shrink-0">
+            {value} {unit && <span className="text-[11px] font-semibold text-slate-400 ml-0.5">{unit}</span>}
         </span>
     </div>
 );
@@ -135,13 +134,12 @@ const AreaDetailsView: React.FC<{
   feature: AreaPlantationFeature;
   onOpenTrenchModal: () => void;
   onOpenIrrigationModal: () => void;
-  onOpenSpatialAnalysis?: (sectorId?: string) => void;
   onDeleteItems: (ids: string[]) => void;
   onEditGeometry: () => void;
   isEditingThis: boolean;
   onUpdateFeature: (feature: PlantationFeature) => void;
   isKa?: boolean;
-}> = ({ feature, onOpenTrenchModal, onOpenIrrigationModal, onOpenSpatialAnalysis, onDeleteItems, onEditGeometry, isEditingThis, onUpdateFeature, isKa }) => {
+}> = ({ feature, onOpenTrenchModal, onOpenIrrigationModal, onDeleteItems, onEditGeometry, isEditingThis, onUpdateFeature, isKa }) => {
     const areaDetails = useMemo(() => {
         if (!feature.geometry || feature.geometry.length < 3) return { perimeter: 0, areaHa: 0 };
         const areaM2 = getSphericalPolygonArea(feature.geometry);
@@ -149,69 +147,89 @@ const AreaDetailsView: React.FC<{
     }, [feature.geometry]);
 
     return (
-        <div className="p-8 space-y-8 animate-fade-in font-sans">
-            <div className="flex justify-between items-center">
-                <div className="min-w-0 flex-1">
-                    <DebouncedInput 
-                        type="text"
-                        value={feature.name}
-                        onValueCommit={(val) => onUpdateFeature({ ...feature, name: val })}
-                        className="font-black text-3xl text-slate-900 uppercase tracking-tighter truncate leading-tight bg-transparent border-none outline-none w-full focus:ring-2 focus:ring-emerald-100 rounded-lg"
-                    />
-                    <p className="text-[10px] font-black text-emerald-600 uppercase tracking-[0.3em] mt-1">
-                        {isKa ? 'სივრცითი ობიექტი: ნაკვეთი' : 'Spatial Asset: Area'}
+        <div className="p-4 sm:p-5 space-y-4 animate-fade-in font-sans">
+            <div className="min-w-0">
+                <DebouncedInput 
+                    type="text"
+                    value={feature.name}
+                    onValueCommit={(val) => onUpdateFeature({ ...feature, name: val })}
+                    className="font-bold text-lg sm:text-xl text-slate-950 tracking-tight truncate leading-snug bg-transparent border border-transparent hover:border-slate-200 focus:border-emerald-400 outline-none w-full px-1.5 -mx-1.5 py-0.5 rounded-lg transition-colors"
+                />
+                <p className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider mt-0.5">
+                    {isKa ? 'სივრცითი ობიექტი · ნაკვეთი' : 'Spatial Asset · Area'}
+                </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+                <div className="bg-slate-50/90 p-3 rounded-xl border border-slate-200/80 min-w-0">
+                    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">
+                        {isKa ? 'ფართობი' : 'Surface Area'}
+                    </p>
+                    <p className="text-base sm:text-lg font-bold text-slate-950 tabular-nums mt-0.5 truncate">
+                        {areaDetails.areaHa.toFixed(4)} <span className="text-xs font-semibold text-slate-400">ha</span>
+                    </p>
+                </div>
+                <div className="bg-slate-50/90 p-3 rounded-xl border border-slate-200/80 min-w-0">
+                    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">
+                        {isKa ? 'პერიმეტრი' : 'Perimeter'}
+                    </p>
+                    <p className="text-base sm:text-lg font-bold text-slate-950 tabular-nums mt-0.5 truncate">
+                        {areaDetails.perimeter.toFixed(1)} <span className="text-xs font-semibold text-slate-400">m</span>
                     </p>
                 </div>
             </div>
 
-            <DetailCard title={isKa ? 'გაზომვები' : 'Measurements'} icon={<RectangleGroupIcon className="h-4 w-4"/>}>
-                <DetailRow label={isKa ? 'მთლიანი ფართობი' : 'Total Surface'} value={areaDetails.areaHa.toFixed(4)} unit="ha" />
-                <DetailRow label={isKa ? 'გარე პერიმეტრი' : 'Outer Perimeter'} value={areaDetails.perimeter.toFixed(1)} unit="m" />
-            </DetailCard>
-
-            <div className="grid grid-cols-1 gap-3">
-                {onOpenSpatialAnalysis && (
-                    <button 
-                        onClick={() => onOpenSpatialAnalysis(feature.id)}
-                        className="flex items-center gap-4 p-5 bg-gradient-to-r from-emerald-700 via-teal-700 to-emerald-800 hover:from-emerald-600 hover:to-teal-600 text-white rounded-[1.5rem] font-black text-xs uppercase tracking-widest shadow-xl shadow-emerald-700/20 transition-all active:scale-95 cursor-pointer"
+            <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                        type="button"
+                        onClick={onOpenTrenchModal}
+                        className="flex items-center justify-center gap-2 px-3 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl font-bold text-xs transition-colors cursor-pointer min-w-0"
                     >
-                        <div className="p-2 bg-white/15 rounded-xl">
-                            <Sparkles className="h-6 w-6 text-emerald-300"/>
-                        </div>
-                        <div className="text-left">
-                            <span className="block">{isKa ? 'AI სივრცითი ანალიზატორი' : 'AI Spatial Analyzer'}</span>
-                            <span className="text-[9px] text-emerald-200/90 font-medium normal-case block">
-                                {isKa ? 'ამ ნაკვეთის აზიმუტის, რიგებისა და ნერგების ანალიზი' : 'Analyze selected plot boundaries & capacity'}
-                            </span>
-                        </div>
+                        <TractorIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{isKa ? 'ბაზოების გენერირება' : 'Generate Rows'}</span>
                     </button>
-                )}
-                <button onClick={onOpenTrenchModal} className="flex items-center gap-4 p-5 bg-teal-600 hover:bg-teal-700 text-white rounded-[1.5rem] font-black text-xs uppercase tracking-widest shadow-xl shadow-teal-100 transition-all active:scale-95 cursor-pointer">
-                    <div className="p-2 bg-white/10 rounded-xl"><TractorIcon className="h-6 w-6"/></div>
-                    {isKa ? 'რიგების / თხრილების გენერირება' : 'Generate Row Trenches'}
-                </button>
-                <button onClick={onOpenIrrigationModal} className="flex items-center gap-4 p-5 bg-sky-600 hover:bg-sky-700 text-white rounded-[1.5rem] font-black text-xs uppercase tracking-widest shadow-xl shadow-sky-100 transition-all active:scale-95 cursor-pointer">
-                    <div className="p-2 bg-white/10 rounded-xl"><WaterDropIcon className="h-6 w-6"/></div>
-                    {isKa ? 'სარწყავი ბადის დაპროექტება' : 'Design Irrigation Grid'}
-                </button>
+                    <button
+                        type="button"
+                        onClick={onOpenIrrigationModal}
+                        className="flex items-center justify-center gap-2 px-3 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold text-xs transition-colors cursor-pointer min-w-0"
+                    >
+                        <WaterDropIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{isKa ? 'სარწყავი ბადე' : 'Irrigation Grid'}</span>
+                    </button>
+                </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 space-y-3">
-                <button 
-                    onClick={() => {
-                        const currentStatus = (feature as any).status || 'active';
-                        const nextStatus = currentStatus === 'completed' ? 'active' : 'completed';
-                        onUpdateFeature({ ...feature, status: nextStatus } as any);
-                    }} 
-                    className={`w-full py-5 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] flex items-center justify-center gap-3 border-2 transition-all cursor-pointer ${(feature as any).status === 'completed' ? 'bg-emerald-600 border-emerald-600 text-white shadow-emerald-100' : 'bg-slate-100 border-slate-100 text-slate-500 hover:border-emerald-200 hover:text-emerald-600 shadow-sm'}`}
+            <div className="pt-3 border-t border-slate-200/80 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                    <button 
+                        type="button"
+                        onClick={() => {
+                            const currentStatus = (feature as any).status || 'active';
+                            const nextStatus = currentStatus === 'completed' ? 'active' : 'completed';
+                            onUpdateFeature({ ...feature, status: nextStatus } as any);
+                        }} 
+                        className={`px-3 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-colors cursor-pointer min-w-0 ${(feature as any).status === 'completed' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-emerald-300 hover:text-emerald-700'}`}
+                    >
+                        <CheckCircleIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{((feature as any).status || 'active').toUpperCase()}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onEditGeometry}
+                        className={`px-3 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-colors cursor-pointer min-w-0 ${isEditingThis ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700 hover:border-blue-400 hover:text-blue-600'}`}
+                    >
+                        <WrenchScrewdriverIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{isKa ? (isEditingThis ? 'დასრულება' : 'გეომეტრია') : (isEditingThis ? 'Finish Edit' : 'Edit Shape')}</span>
+                    </button>
+                </div>
+                <button
+                    type="button"
+                    onClick={() => { if (confirm(isKa ? 'ნამდვილად გსურთ ობიექტის სამუდამოდ წაშლა?' : `Confirm permanent deletion?`)) onDeleteItems([feature.id]); }}
+                    className="w-full py-2.5 bg-red-50 text-red-600 hover:bg-red-100 border border-red-200/70 rounded-xl flex items-center justify-center gap-2 transition-colors font-bold text-xs cursor-pointer"
                 >
-                    <CheckCircleIcon className="h-5 w-5"/> {isKa ? 'ნაკვეთის სტატუსი:' : 'Area Status:'} {((feature as any).status || 'active').toUpperCase()}
-                </button>
-                <button onClick={onEditGeometry} className={`w-full py-5 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] flex items-center justify-center gap-3 border-2 transition-all cursor-pointer ${isEditingThis ? 'bg-slate-900 border-slate-900 text-white shadow-2xl' : 'bg-white border-slate-100 text-slate-500 hover:border-blue-400 hover:text-blue-600 hover:shadow-xl'}`}>
-                    <WrenchScrewdriverIcon className="h-5 w-5"/> {isKa ? (isEditingThis ? 'ცვლილებების დასრულება' : 'გეომეტრიის შეცვლა') : (isEditingThis ? 'Finalize Changes' : 'Modify Geometry')}
-                </button>
-                <button onClick={() => { if (confirm(isKa ? 'ნამდვილად გსურთ ობიექტის სამუდამოდ წაშლა?' : `Confirm permanent deletion?`)) onDeleteItems([feature.id]); }} className="w-full py-5 bg-red-50 text-red-600 rounded-[1.5rem] flex items-center justify-center hover:bg-red-100 transition-all font-black text-[10px] uppercase tracking-[0.2em] cursor-pointer">
-                    <TrashIcon className="h-5 w-5 mr-3"/> {isKa ? 'ობიექტის წაშლა' : 'Erase Asset'}
+                    <TrashIcon className="h-4 w-4 shrink-0"/>
+                    <span>{isKa ? 'ობიექტის წაშლა' : 'Delete Asset'}</span>
                 </button>
             </div>
         </div>
@@ -234,102 +252,113 @@ const LineDetailsView: React.FC<{
     const isTrench = feature.type === 'trench';
 
     return (
-        <div className="p-6 space-y-6 animate-fade-in text-slate-800">
-            <div className="flex justify-between items-center bg-white/50 p-3 rounded-2xl border border-slate-100 shadow-sm">
+        <div className="p-4 sm:p-5 space-y-4 animate-fade-in text-slate-800">
+            <div className="flex justify-between items-center gap-2 bg-slate-50/90 p-3 rounded-xl border border-slate-200/80">
                 <div className="min-w-0 flex-1">
                     <DebouncedInput 
                         type="text"
                         value={feature.name}
                         onValueCommit={(val) => onUpdateFeature({ ...feature, name: val })}
-                        className="font-black text-2xl text-slate-900 uppercase tracking-tighter truncate leading-tight bg-transparent border-none outline-none w-full focus:ring-2 focus:ring-orange-100 rounded-lg pr-4"
+                        className="font-bold text-lg text-slate-950 tracking-tight truncate leading-snug bg-transparent border-none outline-none w-full focus:ring-2 focus:ring-orange-100 rounded-lg"
                     />
-                    <p className={`text-[9px] font-black uppercase tracking-[0.3em] mt-0.5 ${isTrench ? 'text-amber-600' : 'text-orange-600'}`}>
-                        {isKa ? (isTrench ? 'აგრო ობიექტი: თხრილი' : 'სივრცითი ობიექტი: ხაზი/ბილიკი') : (isTrench ? 'Agricultural Asset: Trench' : 'Spatial Asset: Path/Line')}
+                    <p className={`text-[11px] font-semibold uppercase tracking-wider mt-0.5 ${isTrench ? 'text-amber-600' : 'text-orange-600'}`}>
+                        {isKa ? (isTrench ? 'აგრო ობიექტი · ბაზო/თხრილი' : 'სივრცითი ობიექტი · ხაზი') : (isTrench ? 'Agro Asset · Trench/Row' : 'Spatial Asset · Path')}
                     </p>
                 </div>
                 {isTrench && (
-                    <div className="flex-shrink-0 w-10 h-10 bg-amber-100 rounded-xl flex items-center justify-center text-amber-600">
+                    <div className="flex-shrink-0 w-9 h-9 bg-amber-100 rounded-xl flex items-center justify-center text-amber-600">
                         <PlusCircleIcon className="h-5 w-5" />
                     </div>
                 )}
             </div>
 
-            <div className="space-y-4">
-
-                <DetailCard title={isKa ? (isTrench ? "თხრილის პარამეტრები" : "ხაზის ტიპი") : (isTrench ? "Trench Engineering" : "Line Identity")} icon={isTrench ? <TractorIcon className="h-3 w-3"/> : <ArrowLongRightIcon className="h-3 w-3"/>}>
-                    <label className="text-[8px] font-black text-slate-400 uppercase tracking-widest block mb-1">{isKa ? 'კლასის ტიპი' : 'Class Type'}</label>
+            <div className="space-y-3">
+                <DetailCard title={isKa ? (isTrench ? "ბაზოს პარამეტრები" : "ხაზის ტიპი") : (isTrench ? "Row Engineering" : "Line Identity")} icon={isTrench ? <TractorIcon className="h-3.5 w-3.5"/> : <ArrowLongRightIcon className="h-3.5 w-3.5"/>}>
                     <select 
                         value={feature.lineType || 'row'} 
                         onChange={(e) => onUpdateFeature({...feature, lineType: e.target.value as LineType} as LinePlantationFeature)}
-                        className="w-full p-3 bg-white border border-slate-100 rounded-xl text-[10px] font-black uppercase tracking-widest text-slate-800 outline-none focus:ring-4 focus:ring-blue-100"
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
                     >
-                        <option value="row">{isKa ? (isTrench ? 'თხრილი (სტანდარტული)' : 'საწარმოო რიგი') : (isTrench ? 'Trench (Standard)' : 'Production Row')}</option>
+                        <option value="row">{isKa ? (isTrench ? 'ბაზო / თხრილი (სტანდარტული)' : 'საწარმოო რიგი') : (isTrench ? 'Trench (Standard)' : 'Production Row')}</option>
                         <option value="path">{isKa ? 'საფეხმავლო ბილიკი' : 'Pedestrian Path'}</option>
                         <option value="road">{isKa ? 'სატრანსპორტო გზა' : 'Vehicle Service Road'}</option>
                         <option value="irrigation">{isKa ? 'სარწყავი მაგისტრალი' : 'Irrigation Main Line'}</option>
                     </select>
                 </DetailCard>
 
-                <div className="grid grid-cols-2 gap-3">
-                    <DetailCard title={isKa ? "ხაზოვანი ზომა" : "Linear Scale"} icon={<InfoIcon className="h-3 w-3 text-orange-500"/>}>
-                        <p className="text-2xl font-black text-slate-800 tracking-tighter">{length.toFixed(1)}<span className="text-xs font-bold text-slate-400 ml-1">{isKa ? 'მ' : 'M'}</span></p>
+                <div className="grid grid-cols-2 gap-2.5">
+                    <DetailCard title={isKa ? "სიგრძე" : "Length"} icon={<InfoIcon className="h-3.5 w-3.5 text-orange-500"/>}>
+                        <p className="text-lg font-bold text-slate-900 tabular-nums">{length.toFixed(1)}<span className="text-xs font-semibold text-slate-400 ml-1">{isKa ? 'მ' : 'm'}</span></p>
                     </DetailCard>
-                    <DetailCard title={isKa ? "სიგანე" : "Refine Width"} icon={<InfoIcon className="h-3 w-3 text-blue-500"/>}>
+                    <DetailCard title={isKa ? "სიგანე" : "Width"} icon={<InfoIcon className="h-3.5 w-3.5 text-blue-500"/>}>
                         <div className="flex items-baseline gap-1">
                             <DebouncedInput 
                                 type="number" 
                                 step="0.1"
                                 value={String(feature.widthMeters || 0.6)} 
                                 onValueCommit={(val) => onUpdateFeature({...feature, widthMeters: parseFloat(val) || 0} as LinePlantationFeature)}
-                                className="text-2xl font-black text-slate-800 tracking-tighter bg-transparent w-full outline-none focus:text-indigo-600 transition-colors"
+                                className="text-lg font-bold text-slate-900 tabular-nums bg-transparent w-full outline-none focus:text-indigo-600 transition-colors"
                             />
-                            <span className="text-xs font-bold text-slate-400 uppercase">{isKa ? 'მ' : 'M'}</span>
+                            <span className="text-xs font-semibold text-slate-400">{isKa ? 'მ' : 'm'}</span>
                        </div>
                     </DetailCard>
                 </div>
 
-                <DetailCard title={isKa ? "მოსახლეობის ანალიტიკა" : "Population Analytics"} icon={<InfoIcon className="h-3 w-3 text-emerald-500"/>}>
+                <DetailCard title={isKa ? "ნერგების ანალიტიკა" : "Population Analytics"} icon={<InfoIcon className="h-3.5 w-3.5 text-emerald-500"/>}>
                     <DetailRow label={isKa ? "საპროექტო ლიმიტი" : "Design Limit"} value={feature.calculatedPlantCount || 0} unit={isKa ? "ძირი" : "plants"} />
                     <DetailRow label={isKa ? "რეალური აღწერა" : "Live Census"} value={childCount} unit={isKa ? "ერთ." : "items"} />
                 </DetailCard>
 
                 <div className="grid grid-cols-1 gap-2">
                     <button 
+                        type="button"
                         onClick={onOpenSeedlingModal} 
-                        className="flex items-center gap-3 p-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-lg shadow-indigo-100 transition-all active:scale-95 group cursor-pointer"
+                        className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs shadow-sm transition-colors cursor-pointer"
                     >
-                        <div className="p-1.5 bg-white/10 rounded-lg group-hover:rotate-12 transition-transform"><PlusCircleIcon className="h-5 w-5"/></div>
-                        {isKa ? (isTrench ? 'თხრილის შევსება (ავტო)' : 'ნერგების გენერირება (ავტო)') : (isTrench ? 'Populate Trench (Auto)' : 'Generate Seeds (Auto)')}
+                        <PlusCircleIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{isKa ? (isTrench ? 'ნერგების ავტო-განთავსება' : 'ნერგების გენერირება') : (isTrench ? 'Populate Row (Auto)' : 'Generate Plants (Auto)')}</span>
                     </button>
                     <button 
+                        type="button"
                         onClick={onAddSeedlingManually} 
-                        className="flex items-center gap-3 p-4 bg-white border border-slate-100 hover:border-emerald-200 text-emerald-600 rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-sm hover:shadow-lg transition-all active:scale-95 cursor-pointer"
+                        className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 bg-white border border-slate-200 hover:border-emerald-300 text-emerald-700 rounded-xl font-bold text-xs transition-colors cursor-pointer"
                     >
-                        <div className="p-1.5 bg-emerald-50 rounded-lg"><PlusIcon className="h-5 w-5"/></div>
-                        {isKa ? 'ნერგის ხელით დამატება' : 'Add Plant Manually'}
+                        <PlusIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{isKa ? 'ნერგის ხელით დამატება' : 'Add Plant Manually'}</span>
                     </button>
                 </div>
             </div>
             
-            <div className="pt-4 border-t border-slate-100 space-y-2">
+            <div className="pt-3 border-t border-slate-200/80 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                    <button 
+                        type="button"
+                        onClick={() => {
+                            const currentStatus = (feature as any).status || 'active';
+                            const nextStatus = currentStatus === 'completed' ? 'active' : 'completed';
+                            onUpdateFeature({ ...feature, status: nextStatus } as any);
+                        }} 
+                        className={`px-3 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-colors cursor-pointer min-w-0 ${(feature as any).status === 'completed' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-emerald-300 hover:text-emerald-700'}`}
+                    >
+                        <CheckCircleIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{((feature as any).status || 'active').toUpperCase()}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onEditGeometry}
+                        className={`px-3 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-colors cursor-pointer min-w-0 ${isEditingThis ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700 hover:border-blue-400 hover:text-blue-600'}`}
+                    >
+                        <WrenchScrewdriverIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{isKa ? (isEditingThis ? 'ჩაკეტვა' : 'გეომეტრია') : (isEditingThis ? 'Lock Path' : 'Edit Path')}</span>
+                    </button>
+                </div>
                 <button 
-                    onClick={() => {
-                        const currentStatus = (feature as any).status || 'active';
-                        const nextStatus = currentStatus === 'completed' ? 'active' : 'completed';
-                        onUpdateFeature({ ...feature, status: nextStatus } as any);
-                    }} 
-                    className={`w-full py-4 rounded-2xl font-black text-[9px] uppercase tracking-[0.2em] flex items-center justify-center gap-2 border-2 transition-all cursor-pointer ${(feature as any).status === 'completed' ? 'bg-emerald-600 border-emerald-600 text-white shadow-emerald-100' : 'bg-slate-100 border-slate-100 text-slate-500 hover:border-emerald-200 hover:text-emerald-600 shadow-sm'}`}
-                >
-                    <CheckCircleIcon className="h-4 w-4"/> {isKa ? 'სტატუსი:' : 'Status:'} {((feature as any).status || 'active').toUpperCase()}
-                </button>
-                <button onClick={onEditGeometry} className={`w-full py-4 rounded-2xl font-black text-[9px] uppercase tracking-[0.2em] flex items-center justify-center gap-2 border-2 transition-all cursor-pointer ${isEditingThis ? 'bg-slate-900 border-slate-900 text-white shadow-2xl scale-105' : 'bg-white border-slate-100 text-slate-500 hover:border-blue-400 hover:text-blue-600 hover:shadow-xl shadow-sm'}`}>
-                    <WrenchScrewdriverIcon className="h-4 w-4"/> {isKa ? (isEditingThis ? 'მონიშვნის ჩაკეტვა' : 'ხაზის გეომეტრიის შეცვლა') : (isEditingThis ? 'Lock Selection' : 'Refine Trench Path')}
-                </button>
-                <button 
+                    type="button"
                     onClick={() => { if (confirm(isKa ? `წაიშალოს ეს ${isTrench ? 'თხრილი' : 'ხაზი'}?` : `Erase this ${isTrench ? 'trench' : 'path'}?`)) onDeleteItems([feature.id]); }} 
-                    className="w-full py-4 text-red-600 hover:bg-red-50 rounded-2xl flex items-center justify-center transition-all font-black text-[9px] uppercase tracking-[0.2em] group cursor-pointer"
+                    className="w-full py-2.5 bg-red-50 text-red-600 hover:bg-red-100 border border-red-200/70 rounded-xl flex items-center justify-center gap-2 transition-colors font-bold text-xs cursor-pointer"
                 >
-                    <TrashIcon className="h-4 w-4 mr-2 group-hover:scale-110 transition-transform"/> {isKa ? 'ობიექტის წაშლა' : 'Wipe Asset'}
+                    <TrashIcon className="h-4 w-4 shrink-0"/>
+                    <span>{isKa ? 'ობიექტის წაშლა' : 'Delete Asset'}</span>
                 </button>
             </div>
         </div>
@@ -345,50 +374,50 @@ const NoteDetailsView: React.FC<{
   isKa?: boolean;
 }> = ({ feature, onUpdateFeature, onDeleteItems, onEditGeometry, isEditingThis, isKa }) => {
     return (
-        <div className="p-8 space-y-8 animate-fade-in">
-            <div className="min-w-0 flex-1">
+        <div className="p-4 sm:p-5 space-y-4 animate-fade-in">
+            <div className="min-w-0">
                 <DebouncedInput 
                     type="text"
                     value={feature.name}
                     onValueCommit={(val) => onUpdateFeature({ ...feature, name: val })}
-                    className="font-black text-3xl text-slate-900 uppercase tracking-tighter truncate leading-tight bg-transparent border-none outline-none w-full focus:ring-2 focus:ring-indigo-100 rounded-lg"
+                    className="font-bold text-lg sm:text-xl text-slate-950 tracking-tight truncate leading-snug bg-transparent border border-transparent hover:border-slate-200 focus:border-indigo-400 outline-none w-full px-1.5 -mx-1.5 py-0.5 rounded-lg"
                 />
-                <p className="text-[10px] font-black text-indigo-600 uppercase tracking-[0.3em] mt-1">
-                    {isKa ? 'სივრცითი ობიექტი: აღნიშვნა' : 'Spatial Asset: Placemark'}
+                <p className="text-[11px] font-semibold text-indigo-600 uppercase tracking-wider mt-0.5">
+                    {isKa ? 'სივრცითი ობიექტი · აღნიშვნა' : 'Spatial Asset · Placemark'}
                 </p>
             </div>
             
-            <DetailCard title={isKa ? "ფუნქციონალი" : "Functionality"} icon={<MapPinIcon className="h-4 w-4"/>}>
-                <div className="grid grid-cols-3 gap-2">
+            <DetailCard title={isKa ? "ფუნქციონალი" : "Functionality"} icon={<MapPinIcon className="h-3.5 w-3.5"/>}>
+                <div className="grid grid-cols-3 gap-1.5">
                     {(['checkpoint', 'camera', 'sensor'] as const).map(type => {
                         const labels: Record<string, string> = {
-                            checkpoint: isKa ? 'საგუშაგო' : 'checkpoint',
-                            camera: isKa ? 'კამერა' : 'camera',
-                            sensor: isKa ? 'სენსორი' : 'sensor'
+                            checkpoint: isKa ? 'საგუშაგო' : 'Point',
+                            camera: isKa ? 'კამერა' : 'Camera',
+                            sensor: isKa ? 'სენსორი' : 'Sensor'
                         };
                         return (
-                            <button key={type} onClick={() => onUpdateFeature({ ...feature, monitoringType: type } as NotePlantationFeature)} className={`py-3 px-1 rounded-xl text-[8px] font-black uppercase tracking-widest border-2 transition-all cursor-pointer ${feature.monitoringType === type ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg' : 'bg-white border-slate-100 text-slate-400 hover:border-indigo-100'}`}>{labels[type] || type}</button>
+                            <button key={type} type="button" onClick={() => onUpdateFeature({ ...feature, monitoringType: type } as NotePlantationFeature)} className={`py-2 px-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer truncate ${feature.monitoringType === type ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-200'}`}>{labels[type] || type}</button>
                         );
                     })}
                 </div>
             </DetailCard>
 
-            <DetailCard title={isKa ? "შენიშვნები" : "Registry Notes"} icon={<InfoIcon className="h-4 w-4"/>}>
+            <DetailCard title={isKa ? "შენიშვნები" : "Registry Notes"} icon={<InfoIcon className="h-3.5 w-3.5"/>}>
                 <DebouncedTextarea 
                     value={feature.notes || ''} 
                     onValueCommit={val => onUpdateFeature({...feature, notes: val} as NotePlantationFeature)} 
-                    className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 text-xs font-bold text-slate-700 outline-none focus:ring-4 focus:ring-indigo-50"
-                    rows={6}
+                    className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 resize-none"
+                    rows={4}
                     placeholder={isKa ? "შეიყვანეთ დაკვირვების შენიშვნა..." : "Enter site observations..."}
                 />
             </DetailCard>
             
-            <div className="pt-4 border-t border-slate-100 space-y-3">
-                <button onClick={onEditGeometry} className={`w-full py-5 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] flex items-center justify-center gap-3 border-2 transition-all cursor-pointer ${isEditingThis ? 'bg-slate-900 border-slate-900 text-white shadow-2xl' : 'bg-white border-slate-100 text-slate-500 hover:border-blue-400 hover:text-blue-600 hover:shadow-xl'}`}>
-                    <WrenchScrewdriverIcon className="h-5 w-5"/> {isKa ? (isEditingThis ? 'მონიშვნის ჩაკეტვა' : 'მარკერის გადაადგილება') : (isEditingThis ? 'Lock Marker' : 'Reposition Marker')}
+            <div className="pt-3 border-t border-slate-200/80 space-y-2">
+                <button type="button" onClick={onEditGeometry} className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border transition-colors cursor-pointer ${isEditingThis ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700 hover:border-blue-400 hover:text-blue-600'}`}>
+                    <WrenchScrewdriverIcon className="h-4 w-4 shrink-0"/> {isKa ? (isEditingThis ? 'მონიშვნის ჩაკეტვა' : 'მარკერის გადაადგილება') : (isEditingThis ? 'Lock Marker' : 'Reposition Marker')}
                 </button>
-                <button onClick={() => { if (confirm(isKa ? `წაიშალოს ეს აღნიშვნა?` : `Remove this placemark?`)) onDeleteItems([feature.id]); }} className="w-full py-5 bg-red-50 text-red-600 rounded-[1.5rem] flex items-center justify-center font-black text-[10px] uppercase tracking-[0.2em] cursor-pointer">
-                    <TrashIcon className="h-5 w-5 mr-3"/> {isKa ? 'აღნიშვნის წაშლა' : 'Erase Asset'}
+                <button type="button" onClick={() => { if (confirm(isKa ? `წაიშალოს ეს აღნიშვნა?` : `Remove this placemark?`)) onDeleteItems([feature.id]); }} className="w-full py-2.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200/70 rounded-xl flex items-center justify-center gap-2 font-bold text-xs cursor-pointer">
+                    <TrashIcon className="h-4 w-4 shrink-0"/> {isKa ? 'აღნიშვნის წაშლა' : 'Delete Asset'}
                 </button>
             </div>
         </div>
@@ -407,26 +436,26 @@ const SeedlingDetailsView: React.FC<{
 }> = ({ feature, onUpdateFeature, onDeleteItems, onEditGeometry, isEditingThis, cropVarieties, onAddCropVariety, isKa }) => {
     const conditionLabels: Record<string, string> = {
         'Good': isKa ? 'კარგი' : 'Good',
-        'Suspicious': isKa ? 'საეჭვო' : 'Suspicious',
+        'Suspicious': isKa ? 'საეჭვო' : 'Watch',
         'Dried': isKa ? 'გამხმარი' : 'Dried'
     };
 
     return (
-        <div className="p-8 space-y-8 animate-fade-in">
-             <div className="min-w-0 flex-1">
+        <div className="p-4 sm:p-5 space-y-4 animate-fade-in">
+             <div className="min-w-0">
                 <DebouncedInput 
                     type="text"
                     value={feature.name}
                     onValueCommit={(val) => onUpdateFeature({ ...feature, name: val })}
-                    className="font-black text-3xl text-slate-900 uppercase tracking-tighter truncate leading-tight bg-transparent border-none outline-none w-full focus:ring-2 focus:ring-emerald-100 rounded-lg pr-4"
+                    className="font-bold text-lg sm:text-xl text-slate-950 tracking-tight truncate leading-snug bg-transparent border border-transparent hover:border-slate-200 focus:border-emerald-400 outline-none w-full px-1.5 -mx-1.5 py-0.5 rounded-lg"
                 />
-                <p className="text-[10px] font-black text-emerald-600 uppercase tracking-[0.3em] mt-1">
-                    {isKa ? 'სივრცითი ობიექტი: ინდივიდუალური ნერგი' : 'Spatial Asset: Plant Individual'}
+                <p className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider mt-0.5">
+                    {isKa ? 'სივრცითი ობიექტი · ინდივიდუალური ნერგი' : 'Spatial Asset · Individual Plant'}
                 </p>
             </div>
 
-            <DetailCard title={isKa ? "მცენარის მდგომარეობა" : "Plant Health Pulse"} icon={<PlantIcon className="h-4 w-4"/>}>
-                <div className="grid grid-cols-3 gap-2">
+            <DetailCard title={isKa ? "მცენარის მდგომარეობა" : "Plant Health"} icon={<PlantIcon className="h-3.5 w-3.5"/>}>
+                <div className="grid grid-cols-3 gap-1.5">
                     {SEEDLING_CONDITIONS.map(cond => {
                         const colors = {
                             'Good': 'bg-emerald-600 border-emerald-600',
@@ -437,8 +466,9 @@ const SeedlingDetailsView: React.FC<{
                         return (
                             <button 
                                 key={cond} 
+                                type="button"
                                 onClick={() => onUpdateFeature({ ...feature, condition: cond } as any)} 
-                                className={`py-3 px-1 rounded-xl text-[8px] font-black uppercase tracking-widest border-2 transition-all cursor-pointer ${isActive ? `${colors[cond]} text-white shadow-lg` : 'bg-white border-slate-100 text-slate-400 hover:bg-slate-50'}`}
+                                className={`py-2 px-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer truncate ${isActive ? `${colors[cond]} text-white` : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
                             >
                                 {conditionLabels[cond] || cond}
                             </button>
@@ -446,12 +476,12 @@ const SeedlingDetailsView: React.FC<{
                     })}
                 </div>
             </DetailCard>
-            <DetailCard title={isKa ? "ჯიშის კონტროლი" : "Variety Control"} icon={<InfoIcon className="h-4 w-4"/>}>
+            <DetailCard title={isKa ? "ჯიშის კონტროლი" : "Variety Control"} icon={<InfoIcon className="h-3.5 w-3.5"/>}>
                 <div className="flex gap-2">
-                    <div className="flex-1 relative">
+                    <div className="flex-1 min-w-0 relative">
                         <DebouncedInput 
                             list="varieties-list"
-                            className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 text-xs font-black uppercase tracking-widest text-slate-700 outline-none focus:ring-4 focus:ring-blue-50"
+                            className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500"
                             value={feature.cropVariety || ''}
                             onValueCommit={newVariety => {
                                 const parts = feature.name.split(' ');
@@ -459,42 +489,48 @@ const SeedlingDetailsView: React.FC<{
                                 const newName = `${newVariety.toUpperCase()} ${indexStr}`;
                                 onUpdateFeature({ ...feature, cropVariety: newVariety, name: newName } as any);
                             }}
-                            placeholder={isKa ? "შეიყვანეთ ან აირჩიეთ ჯიში" : "TYPE OR SELECT VARIETY"}
+                            placeholder={isKa ? "შეიყვანეთ ან აირჩიეთ ჯიში" : "Type or select variety"}
                         />
                         <datalist id="varieties-list">
                             {cropVarieties.map(v => <option key={v} value={v} />)}
                         </datalist>
                     </div>
                     <button 
+                        type="button"
                         onClick={() => {
                             if (feature.cropVariety && onAddCropVariety && !cropVarieties.includes(feature.cropVariety)) {
                                 onAddCropVariety(feature.cropVariety);
                                 toast.success(isKa ? `რეგისტრირებულია: ${feature.cropVariety}` : `Registered: ${feature.cropVariety}`);
                             }
                         }}
-                        className="p-4 bg-slate-50 hover:bg-slate-100 text-slate-400 hover:text-blue-600 rounded-2xl border border-slate-100 transition-all flex-shrink-0 cursor-pointer"
+                        className="px-3 bg-white hover:bg-slate-100 text-slate-500 hover:text-blue-600 rounded-xl border border-slate-200 transition-colors flex-shrink-0 cursor-pointer"
                         title={isKa ? "ჯიშის რეგისტრაცია" : "Register Variety"}
                     >
                         <PlusIcon className="h-4 w-4" />
                     </button>
                 </div>
             </DetailCard>
-            <div className="pt-4 border-t border-slate-100 space-y-3">
-                <button 
-                    onClick={() => {
-                        const currentStatus = (feature as any).status || 'active';
-                        const nextStatus = currentStatus === 'completed' ? 'active' : 'completed';
-                        onUpdateFeature({ ...feature, status: nextStatus } as any);
-                    }} 
-                    className={`w-full py-5 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] flex items-center justify-center gap-3 border-2 transition-all cursor-pointer ${(feature as any).status === 'completed' ? 'bg-emerald-600 border-emerald-600 text-white shadow-emerald-100' : 'bg-slate-100 border-slate-100 text-slate-500 hover:border-emerald-200 hover:text-emerald-600 shadow-sm'}`}
-                >
-                    <CheckCircleIcon className="h-5 w-5"/> {isKa ? 'ნერგის სტატუსი:' : 'Plant Status:'} {((feature as any).status || 'active').toUpperCase()}
-                </button>
-                <button onClick={onEditGeometry} className={`w-full py-5 rounded-[1.5rem] font-black text-[10px] uppercase tracking-[0.2em] flex items-center justify-center gap-3 border-2 transition-all cursor-pointer ${isEditingThis ? 'bg-slate-900 border-slate-900 text-white shadow-2xl' : 'bg-white border-slate-100 text-slate-500 hover:border-blue-400 hover:text-blue-600 hover:shadow-xl'}`}>
-                    <WrenchScrewdriverIcon className="h-5 w-5"/> {isKa ? (isEditingThis ? 'ფესვის ჩაკეტვა' : 'ფესვის ადგილის შეცვლა') : (isEditingThis ? 'Lock Root' : 'Move Root Position')}
-                </button>
-                <button onClick={() => { if (confirm(isKa ? `წაიშალოს ნერგი რეესტრიდან?` : `Remove plant from registry?`)) onDeleteItems([feature.id]); }} className="w-full py-5 bg-red-50 text-red-600 rounded-[1.5rem] flex items-center justify-center font-black text-[10px] uppercase tracking-[0.2em] cursor-pointer">
-                    <TrashIcon className="h-5 w-5 mr-3"/> {isKa ? 'ჩანაწერის წაშლა' : 'Erase Record'}
+            <div className="pt-3 border-t border-slate-200/80 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                    <button 
+                        type="button"
+                        onClick={() => {
+                            const currentStatus = (feature as any).status || 'active';
+                            const nextStatus = currentStatus === 'completed' ? 'active' : 'completed';
+                            onUpdateFeature({ ...feature, status: nextStatus } as any);
+                        }} 
+                        className={`px-3 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-colors cursor-pointer min-w-0 ${(feature as any).status === 'completed' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-emerald-300 hover:text-emerald-700'}`}
+                    >
+                        <CheckCircleIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{((feature as any).status || 'active').toUpperCase()}</span>
+                    </button>
+                    <button type="button" onClick={onEditGeometry} className={`px-3 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-colors cursor-pointer min-w-0 ${isEditingThis ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700 hover:border-blue-400 hover:text-blue-600'}`}>
+                        <WrenchScrewdriverIcon className="h-4 w-4 shrink-0"/>
+                        <span className="truncate">{isKa ? (isEditingThis ? 'ჩაკეტვა' : 'ადგილი') : (isEditingThis ? 'Lock' : 'Move')}</span>
+                    </button>
+                </div>
+                <button type="button" onClick={() => { if (confirm(isKa ? `წაიშალოს ნერგი რეესტრიდან?` : `Remove plant from registry?`)) onDeleteItems([feature.id]); }} className="w-full py-2.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200/70 rounded-xl flex items-center justify-center gap-2 font-bold text-xs cursor-pointer">
+                    <TrashIcon className="h-4 w-4 shrink-0"/> {isKa ? 'ჩანაწერის წაშლა' : 'Delete Record'}
                 </button>
             </div>
         </div>
@@ -561,12 +597,12 @@ const InfoPanel: React.FC<InfoPanelProps> = (props) => {
     }, [selectedFeatureIds, plantationFeatures]);
 
     if (!feature) return (
-        <div className="h-full flex flex-col items-center justify-center p-12 text-center bg-slate-50/20 font-sans">
-            <div className="w-24 h-24 bg-slate-100 rounded-[2.5rem] flex items-center justify-center text-slate-300 mb-8 border border-white shadow-inner"><MapPinIcon size={40} /></div>
-            <h3 className="font-black text-slate-800 uppercase text-lg tracking-tighter leading-none">
+        <div className="h-full flex flex-col items-center justify-center p-6 sm:p-8 text-center bg-slate-50/40 font-sans">
+            <div className="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center text-slate-300 mb-4 border border-slate-200"><MapPinIcon size={28} /></div>
+            <h3 className="font-bold text-slate-900 text-sm">
                 {isKa ? 'ობიექტის დეტალები' : 'Inspect Feature'}
             </h3>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.25em] mt-4 leading-relaxed max-w-[200px]">
+            <p className="text-xs text-slate-500 mt-1.5 leading-relaxed max-w-[220px]">
                 {isKa ? 'აირჩიეთ ობიექტი რუკაზე მისი პარამეტრების სანახავად.' : 'Select a map object to view its spatial profile and metadata.'}
             </p>
         </div>
@@ -579,7 +615,6 @@ const InfoPanel: React.FC<InfoPanelProps> = (props) => {
                     feature={feature as AreaPlantationFeature} 
                     onOpenTrenchModal={() => onOpenTrenchModal(feature as AreaPlantationFeature)} 
                     onOpenIrrigationModal={() => onOpenIrrigationModal(feature as AreaPlantationFeature)} 
-                    onOpenSpatialAnalysis={onOpenSpatialAnalysis}
                     onDeleteItems={onDeleteItems} 
                     onEditGeometry={() => onEditGeometry(editingGeometryId === feature.id ? null : feature.id)} 
                     isEditingThis={editingGeometryId === feature.id} 

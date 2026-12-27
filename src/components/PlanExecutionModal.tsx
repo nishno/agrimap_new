@@ -4,6 +4,7 @@ import { XCircleIcon, BeakerIcon, AlertTriangleIcon, ChartBarIcon } from './Icon
 import { getSphericalPolygonArea } from '../services/geospatialService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getAgronomyEligibleEmployees } from '../utils/employeeFilters';
+import { getAgronomyInventoryItems } from '../utils/inventoryFilters';
 import { ScanLine } from 'lucide-react';
 import QrScannerModal from './QrScannerModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
@@ -37,15 +38,18 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
         notes: execution?.notes || '',
     });
 
+    const agronomyItems = useMemo(() => getAgronomyInventoryItems(inventoryItems), [inventoryItems]);
+    const eligibleEmployees = useMemo(() => getAgronomyEligibleEmployees(employees), [employees]);
+
     const handleScanResult = (result: string, category?: any, parsedData?: any) => {
         const code = result.trim();
         if (!code) return;
-        const parsed = parsedData || parseUniversalScan(code, employees, inventoryItems, 'supplies', 'charge');
+        const parsed = parsedData || parseUniversalScan(code, eligibleEmployees, agronomyItems, 'supplies', 'charge');
         setIsScannerOpen(false);
 
-        // 1. Material detected
+        // 1. Material detected (strictly agro-inputs)
         if (parsed.detectedType === 'material' || parsed.material) {
-            const mat = parsed.material?.item || inventoryItems.find(i => 
+            const mat = parsed.material?.item || agronomyItems.find(i => 
                 i.id === code || (i as any).sku === code || (i as any).barcode === code
             );
             if (mat) {
@@ -78,7 +82,7 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
 
         // 2. Personnel / Agronomist detected
         if (parsed.detectedType === 'worker' || parsed.employee) {
-            const emp = parsed.employee || findMatchingEmployee(employees, code);
+            const emp = parsed.employee || findMatchingEmployee(eligibleEmployees, code);
             if (emp) {
                 setFormState(prev => ({ ...prev, executedByEmployeeId: emp.id }));
                 toast.success(isKa ? `✓ შემსრულებელი: ${emp.name}` : `✓ Agronomist: ${emp.name}`);
@@ -106,8 +110,6 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
             }
         }
     }, [formState.planId, execution, plans]);
-
-    const eligibleEmployees = useMemo(() => getAgronomyEligibleEmployees(employees), [employees]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
         const { name, value, type } = e.currentTarget;
@@ -454,8 +456,8 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
                     isOpen={isScannerOpen}
                     onClose={() => setIsScannerOpen(false)}
                     onScan={handleScanResult}
-                    mockEmployees={employees}
-                    inventoryItems={inventoryItems}
+                    mockEmployees={eligibleEmployees}
+                    inventoryItems={agronomyItems}
                     initialCategory="supplies"
                     title={isKa ? "აგრო-ინპუტების სკანერი (სასუქები, პრეპარატები)" : "Agro-Input Scanner (Fertilizers, Chemicals)"}
                     description={isKa ? "დაასკანირეთ აგრო-ინპუტის შეფუთვის QR ან შტრიხკოდი" : "Scan agro-input container QR or barcode to log dosage"}

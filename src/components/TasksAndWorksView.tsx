@@ -28,6 +28,7 @@ import { SlidersHorizontal, Layers, FileSpreadsheet, MapPin, Tag, Sparkles, Calc
 import { exportToExcel, exportToGoogleSheetsClipboard, exportToCsv } from '../utils/excelExporter';
 import { useAiAssistant } from '../hooks/useAiAssistant';
 import { useLanguage } from '../contexts/LanguageContext';
+import { getConsumableInventoryItems } from '../utils/inventoryFilters';
 import { safeStorage } from '../services/storageService';
 import ModuleAiAssistant from './ModuleAiAssistant';
 import QrScannerModal from './QrScannerModal';
@@ -983,13 +984,14 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                 isOpen={isScannerOpen} 
                 onClose={() => setIsScannerOpen(false)} 
                 mockEmployees={systemProps.employees}
-                inventoryItems={systemProps.inventoryItems}
+                inventoryItems={getConsumableInventoryItems(systemProps.inventoryItems)}
                 initialCategory="auto"
                 title={isKa ? "სამუშაო რეესტრის QR სკანერი" : "Work Registry QR Scanner"}
                 description={isKa ? "დაასკანერეთ მუშაკის ID ბარათი ან მასალის QR/შტრიხკოდი" : "Scan worker badge or material barcode"}
                 onScan={(result, cat, parsedData) => {
                     const code = String(result).trim();
-                    const parsed = parsedData || parseUniversalScan(code, systemProps.employees, systemProps.inventoryItems, 'auto');
+                    const consumableInventory = getConsumableInventoryItems(systemProps.inventoryItems);
+                    const parsed = parsedData || parseUniversalScan(code, systemProps.employees, consumableInventory, 'auto');
 
                     // 1. Worker Identification
                     if (parsed.detectedType === 'worker' || parsed.employee) {
@@ -1029,9 +1031,9 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                         }
                     }
 
-                    // 2. Material Identification
+                    // 2. Material Identification (strictly operational consumables — never harvested produce)
                     if (parsed.detectedType === 'material' || parsed.material) {
-                        const mat = parsed.material?.item || systemProps.inventoryItems.find(i => 
+                        const mat = parsed.material?.item || consumableInventory.find(i => 
                             i.id === code || (i as any).sku === code || (i as any).barcode === code
                         );
                         if (mat) {
@@ -1054,9 +1056,12 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                                 setStandingWorkId(targetWork.id);
                             } else {
                                 const existingIdx = (targetWork.materialsUsed || []).findIndex(m => m.inventoryItemId === mat.id);
-                                let updatedMaterials = [...(targetWork.materialsUsed || [])];
+                                const updatedMaterials = (targetWork.materialsUsed || []).map(m => ({ ...m }));
                                 if (existingIdx >= 0) {
-                                    updatedMaterials[existingIdx].quantity = (Number(updatedMaterials[existingIdx].quantity) || 0) + qty;
+                                    updatedMaterials[existingIdx] = {
+                                        ...updatedMaterials[existingIdx],
+                                        quantity: (Number(updatedMaterials[existingIdx].quantity) || 0) + qty
+                                    };
                                 } else {
                                     updatedMaterials.push({ inventoryItemId: mat.id, quantity: qty });
                                 }

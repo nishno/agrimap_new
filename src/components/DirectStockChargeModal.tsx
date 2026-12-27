@@ -11,6 +11,7 @@ import {
 import { ScanLine } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getInventoryEligibleEmployees } from '../utils/employeeFilters';
+import { getDirectChargeableInventoryItems } from '../utils/inventoryFilters';
 import QrScannerModal from './QrScannerModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
 import { toast } from 'sonner';
@@ -125,8 +126,13 @@ export const DirectStockChargeModal: React.FC<DirectStockChargeModalProps> = ({
     const { formatCurrency, language } = useLanguage();
     const isKa = language === 'ka';
 
+    const chargeableItems = useMemo(
+        () => getDirectChargeableInventoryItems(inventoryItems, preselectedItem),
+        [inventoryItems, preselectedItem]
+    );
+
     // Selected item state
-    const [selectedItemId, setSelectedItemId] = useState<string>(preselectedItem?.id || (inventoryItems[0]?.id || ''));
+    const [selectedItemId, setSelectedItemId] = useState<string>(preselectedItem?.id || (chargeableItems[0]?.id || ''));
     const [searchQuery, setSearchQuery] = useState('');
     const [isScannerOpen, setIsScannerOpen] = useState(false);
 
@@ -140,14 +146,14 @@ export const DirectStockChargeModal: React.FC<DirectStockChargeModalProps> = ({
     useEffect(() => {
         if (preselectedItem?.id) {
             setSelectedItemId(preselectedItem.id);
-        } else if (inventoryItems.length > 0 && !selectedItemId) {
-            setSelectedItemId(inventoryItems[0].id);
+        } else if (chargeableItems.length > 0 && (!selectedItemId || !chargeableItems.some(i => i.id === selectedItemId))) {
+            setSelectedItemId(chargeableItems[0].id);
         }
-    }, [preselectedItem, inventoryItems, selectedItemId]);
+    }, [preselectedItem, chargeableItems, selectedItemId]);
 
     const selectedItem = useMemo(() => {
-        return inventoryItems.find(i => i.id === selectedItemId) || preselectedItem || inventoryItems[0];
-    }, [inventoryItems, selectedItemId, preselectedItem]);
+        return chargeableItems.find(i => i.id === selectedItemId) || preselectedItem || chargeableItems[0];
+    }, [chargeableItems, selectedItemId, preselectedItem]);
 
     const hasPackageContent = useMemo(() => {
         return !!(selectedItem?.packageContent && Number(selectedItem.packageContent) > 0);
@@ -160,14 +166,14 @@ export const DirectStockChargeModal: React.FC<DirectStockChargeModalProps> = ({
     }, [hasPackageContent]);
 
     const filteredItemList = useMemo(() => {
-        if (!searchQuery.trim()) return inventoryItems;
+        if (!searchQuery.trim()) return chargeableItems;
         const q = searchQuery.toLowerCase();
-        return inventoryItems.filter(i => 
+        return chargeableItems.filter(i => 
             i.name.toLowerCase().includes(q) || 
             (i.sku && i.sku.toLowerCase().includes(q)) ||
             i.category.toLowerCase().includes(q)
         );
-    }, [inventoryItems, searchQuery]);
+    }, [chargeableItems, searchQuery]);
 
     const eligibleEmployees = useMemo(() => {
         return getInventoryEligibleEmployees(employees);
@@ -620,13 +626,13 @@ export const DirectStockChargeModal: React.FC<DirectStockChargeModalProps> = ({
                     onClose={() => setIsScannerOpen(false)}
                     title={isKa ? "მასალის QR სკანერი (საწყობიდან ჩამოწერა)" : "Material QR Scanner (Direct Stock Charge)"}
                     description={isKa ? "დაასკანერეთ მასალის, სასუქის ან აგრო-ინპუტის QR კოდი" : "Scan material, fertilizer or agro-input batch QR code"}
-                    mockItems={inventoryItems}
+                    mockItems={chargeableItems}
                     onScan={(scannedResult) => {
-                        const parsed = parseUniversalScan(scannedResult, employees, inventoryItems, 'supplies', 'charge');
+                        const parsed = parseUniversalScan(scannedResult, eligibleEmployees, chargeableItems, 'supplies', 'charge');
                         setIsScannerOpen(false);
 
                         if (parsed.material && parsed.material.materialId) {
-                            const matched = inventoryItems.find(i => 
+                            const matched = chargeableItems.find(i => 
                                 i.id === parsed.material?.materialId || 
                                 (i.sku && i.sku === parsed.material?.sku) ||
                                 (i.name && parsed.material?.materialName && i.name.toLowerCase() === parsed.material.materialName.toLowerCase())
@@ -644,7 +650,7 @@ export const DirectStockChargeModal: React.FC<DirectStockChargeModalProps> = ({
                         }
 
                         // Try direct lookup
-                        const directMatch = inventoryItems.find(i => 
+                        const directMatch = chargeableItems.find(i => 
                             i.id === scannedResult || 
                             i.sku === scannedResult || 
                             (i.name && scannedResult.toLowerCase().includes(i.name.toLowerCase()))

@@ -15,9 +15,12 @@ import {
   Cpu,
   SlidersHorizontal,
   FileText,
-  Shield
+  Shield,
+  Menu,
+  PanelLeftOpen
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { safeStorage } from '../services/storageService';
 import {
   HomeIcon,
   AcademicCapIcon,
@@ -187,6 +190,53 @@ const Sidebar: React.FC<SidebarProps> = ({
   const { isDark, currentTheme } = useAppTheme();
   const [isContactOpen, setIsContactOpen] = useState(false);
   const [copiedType, setCopiedType] = useState<'phone' | 'email' | null>(null);
+  const [isAutoHidden, setIsAutoHidden] = useState<boolean>(() => {
+    try {
+      return safeStorage.getItem('agrimap_sidebar_autohide') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isPeekOpen, setIsPeekOpen] = useState(false);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const toggleAutoHide = () => {
+    setIsAutoHidden(prev => {
+      const next = !prev;
+      try {
+        safeStorage.setItem('agrimap_sidebar_autohide', String(next));
+      } catch {}
+      setIsPeekOpen(false);
+      // Trigger window resize so maps & adaptive bars expand smoothly into reclaimed width
+      window.setTimeout(() => window.dispatchEvent(new Event('resize')), 240);
+      return next;
+    });
+  };
+
+  const handlePeekEnter = () => {
+    if (hoverCloseTimerRef.current) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    setIsPeekOpen(true);
+  };
+
+  const handlePeekLeave = () => {
+    if (hoverCloseTimerRef.current) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+    }
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setIsPeekOpen(false);
+    }, 180);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (hoverCloseTimerRef.current) {
+        window.clearTimeout(hoverCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   const isKa = language === 'ka';
   const hasManagementTools = canUseManagementTools(currentUser, activeOrg?.id ?? null, memberships);
@@ -318,33 +368,108 @@ const Sidebar: React.FC<SidebarProps> = ({
     window.setTimeout(() => setCopiedType(null), 1800);
   };
 
+  const handleNavClick = (mode: AppMode) => {
+    onSetAppMode(mode);
+    if (isAutoHidden) {
+      setIsPeekOpen(false);
+    }
+  };
+
   return (
-    <aside
-      className={`module-sidebar hidden lg:flex w-60 flex-shrink-0 flex-col z-[2000] border-r transition-colors ${
-        isDark
-          ? 'bg-slate-950 text-slate-100 border-slate-800'
-          : 'bg-white text-slate-800 border-slate-200'
-      }`}
-      style={{
-        backgroundColor: currentTheme.bgSidebar || undefined,
-        borderColor: currentTheme.borderColor || undefined
-      }}
-    >
-      {/* Clean single-element brand wordmark + quiet unboxed role context */}
+    <>
+      {/* Left-edge hover & touch reveal strip when sidebar is auto-hidden */}
+      {isAutoHidden && !isPeekOpen && (
+        <div
+          onMouseEnter={handlePeekEnter}
+          className="hidden lg:flex fixed left-0 top-0 bottom-0 w-3.5 z-[2550] items-start pt-2.5 group"
+          aria-label={isKa ? 'მენიუს ჩვენება' : 'Reveal navigation sidebar'}
+        >
+          <button
+            type="button"
+            onClick={() => setIsPeekOpen(true)}
+            onTouchStart={() => setIsPeekOpen(true)}
+            title={isKa ? 'მენიუს გახსნა' : 'Open navigation menu'}
+            className={`ml-1 w-8 h-9 rounded-lg border shadow-md flex items-center justify-center transition-all cursor-pointer opacity-85 hover:opacity-100 hover:scale-105 ${
+              isDark
+                ? 'bg-slate-900/95 border-slate-700 text-slate-200 hover:bg-emerald-600 hover:text-white hover:border-emerald-500'
+                : 'bg-white/95 border-slate-200 text-slate-700 hover:bg-emerald-600 hover:text-white hover:border-emerald-600'
+            }`}
+          >
+            <Menu className="w-4 h-4" strokeWidth={2.2} />
+          </button>
+        </div>
+      )}
+
+      {/* Touch backdrop when peeking in auto-hide mode */}
+      {isAutoHidden && isPeekOpen && (
+        <div
+          className="hidden lg:block fixed inset-0 z-[2490] bg-slate-950/15"
+          onClick={() => setIsPeekOpen(false)}
+        />
+      )}
+
+      <aside
+        onMouseEnter={isAutoHidden ? handlePeekEnter : undefined}
+        onMouseLeave={isAutoHidden ? handlePeekLeave : undefined}
+        className={`module-sidebar hidden lg:flex w-60 flex-shrink-0 flex-col border-r transition-transform duration-200 ease-out ${
+          isAutoHidden
+            ? `fixed left-0 top-0 bottom-0 z-[2560] shadow-2xl ${
+                isPeekOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none'
+              }`
+            : 'relative z-[2000] translate-x-0'
+        } ${
+          isDark
+            ? 'bg-slate-950 text-slate-100 border-slate-800'
+            : 'bg-white text-slate-800 border-slate-200'
+        }`}
+        style={{
+          backgroundColor: currentTheme.bgSidebar || undefined,
+          borderColor: currentTheme.borderColor || undefined
+        }}
+      >
+      {/* Clean single-element brand wordmark + collapsible 3-line toggle + quiet unboxed role context */}
       <div
-        className={`px-4 py-4 border-b ${
+        className={`px-4 py-3.5 border-b ${
           isDark ? 'border-slate-800' : 'border-slate-100'
         }`}
       >
-        <button
-          type="button"
-          onClick={onOpenHomepage}
-          className="text-left cursor-pointer group block w-full"
-        >
-          <span translate="no" className={`notranslate text-lg font-bold tracking-tight whitespace-nowrap ${isDark ? 'text-white' : 'text-slate-900'}`}>
-            AgriMap <span className="text-emerald-600 dark:text-emerald-400">Pro</span>
-          </span>
-        </button>
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenHomepage?.();
+              if (isAutoHidden) setIsPeekOpen(false);
+            }}
+            className="text-left cursor-pointer group min-w-0 flex-1"
+          >
+            <span translate="no" className={`notranslate text-lg font-bold tracking-tight whitespace-nowrap ${isDark ? 'text-white' : 'text-slate-900'}`}>
+              AgriMap <span className="text-emerald-600 dark:text-emerald-400">Pro</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={toggleAutoHide}
+            title={
+              isAutoHidden
+                ? isKa
+                  ? 'მენიუს დამაგრება'
+                  : 'Pin navigation sidebar'
+                : isKa
+                ? 'მენიუს დამალვა (გამოჩნდება მაუსის მიტანით)'
+                : 'Auto-hide sidebar (hover left edge to reveal)'
+            }
+            aria-label={isAutoHidden ? 'Pin sidebar' : 'Hide sidebar'}
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              isAutoHidden
+                ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                : isDark
+                ? 'border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            {isAutoHidden ? <PanelLeftOpen className="w-4 h-4" /> : <Menu className="w-4 h-4" strokeWidth={2.2} />}
+          </button>
+        </div>
         <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
           <span className="truncate">{roleLabel}</span>
           {activeOrg?.name && (
@@ -378,7 +503,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     icon={item.icon}
                     label={item.label}
                     active={isCoreItemActive(item.mode)}
-                    onClick={() => onSetAppMode(item.mode)}
+                    onClick={() => handleNavClick(item.mode)}
                     isDark={isDark}
                   />
                 ))}
@@ -407,7 +532,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     icon={item.icon}
                     label={item.label}
                     active={appMode === item.mode || (item.mode === 'founders' && appMode === 'invitations')}
-                    onClick={() => onSetAppMode(item.mode)}
+                    onClick={() => handleNavClick(item.mode)}
                     isDark={isDark}
                   />
                 ))}
@@ -436,7 +561,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     icon={item.icon}
                     label={item.label}
                     active={appMode === item.mode}
-                    onClick={() => onSetAppMode(item.mode)}
+                    onClick={() => handleNavClick(item.mode)}
                     isDark={isDark}
                   />
                 ))}
@@ -456,7 +581,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           icon={<BookOpen className="h-[18px] w-[18px]" />}
           label={isKa ? 'გზამკვლევი' : 'Help & Guide'}
           active={appMode === 'guide'}
-          onClick={() => onSetAppMode('guide')}
+          onClick={() => handleNavClick('guide')}
           isDark={isDark}
         />
         <NavRow
@@ -547,6 +672,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         </div>
       )}
     </aside>
+    </>
   );
 };
 

@@ -14,9 +14,11 @@ import {
     Sprout,
     Clock,
     CheckCircle2,
-    Eye
+    Eye,
+    SlidersHorizontal
 } from 'lucide-react';
 import { toast } from 'sonner';
+import AdaptiveOverflowBar from '../common/AdaptiveOverflowBar';
 import type {
     AnnouncementCategory,
     AnnouncementCropEntry,
@@ -91,6 +93,7 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
     isKa = false
 }) => {
     const [isComposerOpen, setIsComposerOpen] = useState(false);
+    const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
     // Composer form state
     const [category, setCategory] = useState<AnnouncementCategory>(
@@ -148,13 +151,17 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
         return Array.from(set);
     }, [checkpoints]);
 
+    const activeDropdownFilterCount = [
+        filters.region !== 'ALL',
+        filters.workType !== 'ALL',
+        filters.contractType !== 'ALL',
+        filters.crop !== 'ALL'
+    ].filter(Boolean).length;
+
     const hasActiveFilters =
         filters.search.trim() !== '' ||
         filters.kind !== 'ALL' ||
-        filters.region !== 'ALL' ||
-        filters.workType !== 'ALL' ||
-        filters.contractType !== 'ALL' ||
-        filters.crop !== 'ALL';
+        activeDropdownFilterCount > 0;
 
     const openComposer = (initialCategory?: AnnouncementCategory) => {
         const nextCat = initialCategory || (activeOrganization ? 'company_hiring' : 'service_offer');
@@ -327,109 +334,128 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                     </button>
                 </div>
 
-                {/* Search Input */}
-                <div className="relative">
-                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                        type="text"
-                        value={filters.search}
-                        onChange={e => onChangeFilters({ ...filters, search: e.target.value })}
-                        placeholder={
-                            isKa
-                                ? 'ძიება: კომპანია, სამუშაო, რეგიონი, კულტურა, ჯიში...'
-                                : 'Search company, work type, region, crop, variety...'
-                        }
-                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition-all"
-                    />
+                {/* Search Input + Collapsible Filters Toggle */}
+                <div className="flex items-center gap-2">
+                    <div className="relative flex-1 min-w-0">
+                        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                            type="text"
+                            value={filters.search}
+                            onChange={e => onChangeFilters({ ...filters, search: e.target.value })}
+                            placeholder={
+                                isKa
+                                    ? 'ძიება: კომპანია, სამუშაო, რეგიონი, კულტურა...'
+                                    : 'Search company, work, region, crop...'
+                            }
+                            className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition-all"
+                        />
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setShowAdvancedFilters(prev => !prev)}
+                        className={`px-3 py-2 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            showAdvancedFilters || activeDropdownFilterCount > 0
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                    >
+                        <SlidersHorizontal size={13} />
+                        <span>{isKa ? 'ფილტრები' : 'Filters'}</span>
+                        {activeDropdownFilterCount > 0 && (
+                            <span className="px-1.5 py-0.2 rounded-md bg-emerald-600 text-white text-[10px] font-bold tabular-nums">
+                                {activeDropdownFilterCount}
+                            </span>
+                        )}
+                    </button>
                 </div>
 
                 {/* Segmented Kind Tabs */}
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                    {(
-                        [
-                            { id: 'ALL', en: 'All', ka: 'ყველა' },
-                            { id: 'HIRING', en: 'Hiring', ka: 'ვაკანსიები' },
-                            { id: 'OFFERS', en: 'Service Offers', ka: 'შეთავაზებები' },
-                            { id: 'PLANTATIONS', en: 'Plantations', ka: 'პლანტაციები' }
-                        ] as const
-                    ).map(tab => (
-                        <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => onChangeFilters({ ...filters, kind: tab.id })}
-                            className={`flex-1 py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                                filters.kind === tab.id
-                                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                                    : 'text-slate-600 hover:text-slate-900'
-                            }`}
+                <div className="p-1 bg-slate-100 rounded-lg">
+                    <AdaptiveOverflowBar
+                        variant="segmented"
+                        stretch
+                        gap={4}
+                        menuButtonTitle={isKa ? 'სხვა კატეგორიები' : 'More categories'}
+                        items={(
+                            [
+                                { id: 'ALL', en: 'All', ka: 'ყველა' },
+                                { id: 'HIRING', en: 'Hiring', ka: 'ვაკანსიები' },
+                                { id: 'OFFERS', en: 'Offers', ka: 'შეთავაზებები' },
+                                { id: 'PLANTATIONS', en: 'Plantations', ka: 'პლანტაციები' }
+                            ] as const
+                        ).map(tab => ({
+                            id: tab.id,
+                            label: isKa ? tab.ka : tab.en,
+                            active: filters.kind === tab.id,
+                            onClick: () => onChangeFilters({ ...filters, kind: tab.id })
+                        }))}
+                    />
+                </div>
+
+                {/* Collapsible Filter Dropdowns Row */}
+                {showAdvancedFilters && (
+                    <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-2 gap-2">
+                        <select
+                            value={filters.region}
+                            onChange={e => onChangeFilters({ ...filters, region: e.target.value })}
+                            className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium outline-none focus:border-emerald-500"
+                            aria-label="Filter by region"
                         >
-                            {isKa ? tab.ka : tab.en}
-                        </button>
-                    ))}
-                </div>
+                            <option value="ALL">{isKa ? 'ყველა რეგიონი' : 'All Regions'}</option>
+                            {availableRegions.map(r => (
+                                <option key={r} value={r}>{r}</option>
+                            ))}
+                        </select>
 
-                {/* Filter Dropdowns Row (Synchronized with Map Checkpoints) */}
-                <div className="grid grid-cols-2 gap-2">
-                    <select
-                        value={filters.region}
-                        onChange={e => onChangeFilters({ ...filters, region: e.target.value })}
-                        className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium outline-none focus:border-emerald-500"
-                        aria-label="Filter by region"
-                    >
-                        <option value="ALL">{isKa ? 'ყველა რეგიონი' : 'All Regions'}</option>
-                        {availableRegions.map(r => (
-                            <option key={r} value={r}>{r}</option>
-                        ))}
-                    </select>
+                        <select
+                            value={filters.workType}
+                            onChange={e => onChangeFilters({ ...filters, workType: e.target.value })}
+                            className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium outline-none focus:border-emerald-500"
+                            aria-label="Filter by work or service"
+                        >
+                            <option value="ALL">{isKa ? 'ყველა სამუშაო' : 'All Work / Services'}</option>
+                            {availableWorkTypes.map(w => (
+                                <option key={w} value={w}>{w}</option>
+                            ))}
+                        </select>
 
-                    <select
-                        value={filters.workType}
-                        onChange={e => onChangeFilters({ ...filters, workType: e.target.value })}
-                        className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium outline-none focus:border-emerald-500"
-                        aria-label="Filter by work or service"
-                    >
-                        <option value="ALL">{isKa ? 'ყველა სამუშაო' : 'All Work / Services'}</option>
-                        {availableWorkTypes.map(w => (
-                            <option key={w} value={w}>{w}</option>
-                        ))}
-                    </select>
+                        <select
+                            value={filters.contractType}
+                            onChange={e => onChangeFilters({ ...filters, contractType: e.target.value })}
+                            className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium outline-none focus:border-emerald-500"
+                            aria-label="Filter by contract type"
+                        >
+                            <option value="ALL">{isKa ? 'ყველა კონტრაქტი' : 'All Contracts'}</option>
+                            {CONTRACT_TYPE_OPTIONS.map(c => (
+                                <option key={c.value} value={c.value}>
+                                    {isKa ? c.labelKa : c.labelEn}
+                                </option>
+                            ))}
+                        </select>
 
-                    <select
-                        value={filters.contractType}
-                        onChange={e => onChangeFilters({ ...filters, contractType: e.target.value })}
-                        className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium outline-none focus:border-emerald-500"
-                        aria-label="Filter by contract type"
-                    >
-                        <option value="ALL">{isKa ? 'ყველა კონტრაქტი' : 'All Contracts'}</option>
-                        {CONTRACT_TYPE_OPTIONS.map(c => (
-                            <option key={c.value} value={c.value}>
-                                {isKa ? c.labelKa : c.labelEn}
-                            </option>
-                        ))}
-                    </select>
-
-                    <select
-                        value={filters.crop}
-                        onChange={e => onChangeFilters({ ...filters, crop: e.target.value })}
-                        className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium outline-none focus:border-emerald-500"
-                        aria-label="Filter by crop"
-                    >
-                        <option value="ALL">{isKa ? 'ყველა კულტურა' : 'All Crops / Plants'}</option>
-                        {availableCrops.map(crop => (
-                            <option key={crop} value={crop}>{crop}</option>
-                        ))}
-                    </select>
-                </div>
+                        <select
+                            value={filters.crop}
+                            onChange={e => onChangeFilters({ ...filters, crop: e.target.value })}
+                            className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium outline-none focus:border-emerald-500"
+                            aria-label="Filter by crop"
+                        >
+                            <option value="ALL">{isKa ? 'ყველა კულტურა' : 'All Crops / Plants'}</option>
+                            {availableCrops.map(crop => (
+                                <option key={crop} value={crop}>{crop}</option>
+                            ))}
+                        </select>
+                    </div>
+                )}
 
                 {/* Map Fit & Filter Reset Controls */}
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                     <button
                         type="button"
                         onClick={onFitAllFiltered}
-                        className="text-xs font-medium text-emerald-700 hover:text-emerald-800 flex items-center gap-1.5 cursor-pointer"
+                        className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 flex items-center gap-1.5 cursor-pointer"
                     >
                         <MapPin size={13} />
-                        <span>{isKa ? 'ყველას ჩვენება რუკაზე' : 'Fit All Checkpoints on Map'}</span>
+                        <span>{isKa ? 'ყველას ჩვენება რუკაზე' : 'Fit All on Map'}</span>
                     </button>
 
                     {hasActiveFilters && (
@@ -439,7 +465,7 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                             className="text-xs font-medium text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
                         >
                             <RotateCcw size={12} />
-                            <span>{isKa ? 'გასუფთავება' : 'Reset Filters'}</span>
+                            <span>{isKa ? 'გასუფთავება' : 'Reset'}</span>
                         </button>
                     )}
                 </div>
@@ -760,16 +786,16 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
             )}
 
             {/* Feed of Filtered Announcements & Plantations */}
-            <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+            <div className="flex-1 overflow-y-auto bg-slate-50/70 p-3 space-y-2.5">
                 {checkpoints.length === 0 ? (
-                    <div className="p-8 text-center space-y-3">
-                        <p className="text-sm font-semibold text-slate-700">
-                            {isKa ? 'ფილტრებით ჩეკპოინტი ვერ მოიძებნა' : 'No matching announcements or plantations'}
+                    <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3">
+                        <p className="text-sm font-bold text-slate-900">
+                            {isKa ? 'განცხადება ვერ მოიძებნა' : 'No matching announcements or plantations'}
                         </p>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 max-w-xs mx-auto">
                             {isKa
-                                ? 'შეცვალეთ ფილტრები ან დაამატეთ ახალი განცხადება კომპანიისთვის ან სერვისის შესათავაზებლად.'
-                                : 'Adjust your region, work, or crop filters, or post a new announcement for companies and workers.'}
+                                ? 'შეცვალეთ ფილტრები ან დაამატეთ ახალი განცხადება.'
+                                : 'Adjust your filters or post a new announcement.'}
                         </p>
                         <div className="flex items-center justify-center gap-2 pt-1">
                             {hasActiveFilters && (
@@ -778,7 +804,7 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                                     onClick={() => onChangeFilters(DEFAULT_ANNOUNCEMENT_FILTERS)}
                                     className="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                                 >
-                                    {isKa ? 'ფილტრების გასუფთავება' : 'Reset Filters'}
+                                    {isKa ? 'გასუფთავება' : 'Reset Filters'}
                                 </button>
                             )}
                             <button
@@ -801,10 +827,10 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                         return (
                             <div
                                 key={cp.id}
-                                className="p-4 hover:bg-slate-50/80 transition-colors space-y-2.5"
+                                className="p-4 bg-white border border-slate-200/90 hover:border-slate-300 rounded-xl shadow-2xs transition-colors space-y-2.5"
                             >
-                                {/* Top quiet kicker */}
-                                <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                                {/* Type Kicker + Location */}
+                                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
                                     <div className="flex items-center gap-1.5 min-w-0">
                                         {isOffer ? (
                                             <UserCheck size={13} className="text-blue-600 shrink-0" />
@@ -813,18 +839,18 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                                         ) : (
                                             <Building2 size={13} className="text-emerald-600 shrink-0" />
                                         )}
-                                        <span className={`font-semibold truncate ${isOffer ? 'text-blue-700' : isHiring ? 'text-amber-700' : 'text-emerald-700'}`}>
+                                        <span className={`font-semibold uppercase tracking-wide truncate ${isOffer ? 'text-blue-700' : isHiring ? 'text-amber-700' : 'text-emerald-700'}`}>
                                             {isOffer
-                                                ? (isKa ? 'სერვისის შეთავაზება' : 'Service Offer')
+                                                ? (isKa ? 'შეთავაზება' : 'Service Offer')
                                                 : isHiring
-                                                    ? (isKa ? 'სამუშაოს / სერვისის ძიება' : 'Hiring / Service Needed')
+                                                    ? (isKa ? 'ვაკანსია' : 'Hiring')
                                                     : (isKa ? 'პლანტაცია' : 'Plantation')}
                                         </span>
-                                        <span aria-hidden="true">·</span>
-                                        <span className="truncate">{cp.region}</span>
+                                        <span aria-hidden="true" className="text-slate-300">·</span>
+                                        <span className="truncate font-medium text-slate-600">{cp.region}</span>
                                         {cp.areaHa > 0 && (
                                             <>
-                                                <span aria-hidden="true">·</span>
+                                                <span aria-hidden="true" className="text-slate-300">·</span>
                                                 <span className="tabular-nums whitespace-nowrap">{cp.areaHa} ha</span>
                                             </>
                                         )}
@@ -843,23 +869,23 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                                     )}
                                 </div>
 
-                                {/* Title & Entity Name */}
+                                {/* Clear Title + Organization Subtitle */}
                                 <div>
                                     <button
                                         type="button"
                                         onClick={() => onOpenDetails(cp)}
-                                        className="text-left text-sm font-bold text-slate-900 hover:text-emerald-700 transition-colors cursor-pointer leading-snug"
+                                        className="text-left text-[15px] font-bold text-slate-950 hover:text-emerald-700 transition-colors cursor-pointer leading-snug block"
                                     >
                                         {primaryAnn?.title || cp.name}
                                     </button>
                                     {primaryAnn?.title && primaryAnn.title !== cp.name && (
-                                        <p className="text-xs font-medium text-slate-600 mt-0.5">
+                                        <p className="text-xs font-medium text-slate-500 mt-0.5">
                                             {cp.name}
                                         </p>
                                     )}
                                 </div>
 
-                                {/* Clean unboxed metadata row */}
+                                {/* Structured Metadata Line */}
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
                                     <span className="inline-flex items-center gap-1">
                                         <Sprout size={12} className="text-emerald-600 shrink-0" />
@@ -889,25 +915,26 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                                     {cp.announcements.length > 1 && (
                                         <>
                                             <span aria-hidden="true" className="text-slate-300">·</span>
-                                            <span className="text-amber-700 font-medium tabular-nums">
-                                                +{cp.announcements.length - 1} {isKa ? 'სხვა განცხადება' : 'more listings'}
+                                            <span className="text-amber-700 font-semibold tabular-nums">
+                                                +{cp.announcements.length - 1} {isKa ? 'სხვა' : 'more'}
                                             </span>
                                         </>
                                     )}
                                 </div>
 
+                                {/* Readable Description Copy */}
                                 {primaryAnn?.content && primaryAnn.content !== primaryAnn.title && (
-                                    <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
+                                    <p className="text-[13px] text-slate-700 line-clamp-2 leading-relaxed">
                                         {primaryAnn.content}
                                     </p>
                                 )}
 
-                                {/* Action Row */}
-                                <div className="flex items-center gap-1.5 pt-1">
+                                {/* Separated Action Bar */}
+                                <div className="flex items-center flex-wrap gap-1.5 pt-2.5 border-t border-slate-100">
                                     <button
                                         type="button"
                                         onClick={() => onOpenDetails(cp)}
-                                        className="px-2.5 py-1.5 bg-slate-900 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                        className="px-2.5 py-1.5 bg-slate-900 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                     >
                                         <Eye size={12} />
                                         <span>{isKa ? 'დეტალები' : 'Details'}</span>
@@ -915,15 +942,15 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                                     <button
                                         type="button"
                                         onClick={() => onSendTicket(cp, primaryAnn)}
-                                        className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                        className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                     >
                                         <Ticket size={12} />
-                                        <span>{isKa ? 'ტიკეტი' : 'Send Ticket'}</span>
+                                        <span>{isKa ? 'ტიკეტი' : 'Ticket'}</span>
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => onSendMessage(cp, primaryAnn)}
-                                        className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                        className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                     >
                                         <MessageSquare size={12} />
                                         <span>{isKa ? 'მიწერა' : 'Message'}</span>

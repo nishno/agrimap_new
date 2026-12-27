@@ -33,6 +33,7 @@ import {
 import { Megaphone, MessageSquare, Check, X, Compass, Crosshair, UserPlus, Send } from 'lucide-react';
 import MapComponent, { type MapComponentProps } from './MapComponent';
 import ResizableDivider from './common/ResizableDivider';
+import AdaptiveOverflowBar, { type AdaptiveBarItem } from './common/AdaptiveOverflowBar';
 import { safeStorage } from '../services/storageService';
 import { USE_FIREBASE } from '../config';
 import { auth, db, doc, setDoc } from '../firebase';
@@ -67,6 +68,7 @@ import {
     type SmartDirectoryKey
 } from './communicator/SmartDirectoryAndBadges';
 import { enqueueZeroLagKnowledgeIndex } from '../services/zeroLagKnowledgeIndexer';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface CommunicationHubPanelProps {
     currentUser: User | null;
@@ -256,7 +258,6 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
         forumPosts,
         initialConversationId,
         onClearInitialConversation,
-        onForwardToAnalyst,
         alerts = [],
         setAlerts,
         onSetAiTab,
@@ -278,10 +279,12 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
         harvestEntries = []
     } = props;
 
-    // Google Chat & Google Meet removed from Communicator (kept in toolbars); Announcements is the primary tab.
-    const [mainTab, setMainTab] = useState<'AI_FINDER' | 'ANNOUNCEMENTS' | 'COMMUNICATOR' | 'PARTNERS' | 'CHANNELS' | 'JOIN_REQUESTS'>('ANNOUNCEMENTS');
+    // Unified Partners & AI Finder tab; Announcements is the primary tab.
+    const [mainTab, setMainTab] = useState<'ANNOUNCEMENTS' | 'PARTNERS' | 'COMMUNICATOR' | 'CHANNELS' | 'JOIN_REQUESTS'>('ANNOUNCEMENTS');
+    const [partnersSubMode, setPartnersSubMode] = useState<'directory' | 'ai'>('directory');
     const [syncPostToChannels, setSyncPostToChannels] = useState<boolean>(true);
     const [pendingAiQuery, setPendingAiQuery] = useState<string>('');
+    const [aiQueryNonce, setAiQueryNonce] = useState<number>(0);
     const [processingJoinId, setProcessingJoinId] = useState<string | null>(null);
 
     useEffect(() => {
@@ -296,7 +299,9 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
             if (stored && stored.trim()) {
                 sessionStorage.removeItem('agrimap_pending_comm_ai_query');
                 setPendingAiQuery(stored.trim());
-                setMainTab('AI_FINDER');
+                setAiQueryNonce(n => n + 1);
+                setMainTab('PARTNERS');
+                setPartnersSubMode('ai');
             }
         } catch (_) {}
 
@@ -305,7 +310,9 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
             const q = typeof detail === 'string' ? detail : detail?.query;
             if (q && String(q).trim()) {
                 setPendingAiQuery(String(q).trim());
-                setMainTab('AI_FINDER');
+                setAiQueryNonce(n => n + 1);
+                setMainTab('PARTNERS');
+                setPartnersSubMode('ai');
                 setViewMode('panel');
             }
         };
@@ -364,7 +371,8 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
         return () => window.removeEventListener('resize', handleResize);
     }, []);
 
-    const isKa = typeof window !== 'undefined' && localStorage.getItem('agri-app-lang') === 'ka';
+    const { language } = useLanguage();
+    const isKa = language === 'ka';
 
     const [postTitle, setPostTitle] = useState('');
     const [postContent, setPostContent] = useState('');
@@ -734,137 +742,63 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                     }`}
                     style={{ width: isDesktop ? `${communicatorPanelWidth}px` : undefined }}
                 >
-                    {/* Main Tabs: AI Finder, Announcements, Forum & Hub, Partners Find */}
-                    <div className="flex border-b border-slate-200 overflow-x-auto scrollbar-hide bg-slate-50/90 shrink-0 min-h-[52px] h-[52px] items-stretch">
-                        <button
-                            type="button"
-                            onClick={() => setMainTab('AI_FINDER')}
-                            className={`flex-1 py-3 px-3.5 flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 h-full cursor-pointer ${
-                                mainTab === 'AI_FINDER'
-                                    ? 'border-emerald-600 text-emerald-700 bg-white'
-                                    : 'border-transparent text-emerald-700/80 hover:text-emerald-800 hover:bg-emerald-50/50'
-                            }`}
-                        >
-                            <SparklesIcon size={15} className="shrink-0" />
-                            <span>{isKa ? 'AI ძიება' : 'AI Finder'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setMainTab('ANNOUNCEMENTS')}
-                            className={`flex-1 py-3 px-3.5 flex items-center justify-center gap-2 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 h-full cursor-pointer ${
-                                mainTab === 'ANNOUNCEMENTS'
-                                    ? 'border-emerald-600 text-emerald-700 bg-white'
-                                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                            }`}
-                        >
-                            <Megaphone size={15} className="shrink-0" />
-                            <span>
-                                {isKa ? 'განცხადებები' : 'Announcements'}
-                                {openAnnouncementsCount > 0 ? ` (${openAnnouncementsCount})` : ''}
-                            </span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setMainTab('COMMUNICATOR')}
-                            className={`flex-1 py-3 px-3.5 flex items-center justify-center gap-2 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 h-full cursor-pointer ${
-                                mainTab === 'COMMUNICATOR'
-                                    ? 'border-indigo-600 text-indigo-700 bg-white'
-                                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                            }`}
-                        >
-                            <UserGroupIcon size={15} className="shrink-0" />
-                            <span>{isKa ? 'ფორუმი და ჰაბი' : 'Forum & Hub'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setMainTab('PARTNERS')}
-                            className={`flex-1 py-3 px-3.5 flex items-center justify-center gap-2 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 h-full cursor-pointer ${
-                                mainTab === 'PARTNERS'
-                                    ? 'border-slate-900 text-slate-900 bg-white'
-                                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                            }`}
-                        >
-                            <SearchIcon size={15} className="shrink-0" />
-                            <span>{isKa ? 'პარტნიორების ძიება' : 'Partners Find'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setMainTab('CHANNELS')}
-                            className={`flex-1 py-3 px-3.5 flex items-center justify-center gap-2 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 h-full cursor-pointer ${
-                                mainTab === 'CHANNELS'
-                                    ? 'border-emerald-600 text-emerald-700 bg-white'
-                                    : 'border-transparent text-slate-500 hover:text-slate-900'
-                            }`}
-                        >
-                            <Send size={15} className="shrink-0" />
-                            <span>WhatsApp / TG</span>
-                        </button>
-                        {canManageJoinRequests && (
-                            <button
-                                type="button"
-                                onClick={() => setMainTab('JOIN_REQUESTS')}
-                                className={`flex-1 py-3 px-3.5 flex items-center justify-center gap-2 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 h-full cursor-pointer ${
-                                    mainTab === 'JOIN_REQUESTS'
-                                        ? 'border-emerald-600 text-emerald-700 bg-white'
-                                        : 'border-transparent text-slate-500 hover:text-slate-900'
-                                }`}
-                            >
-                                <UserPlus size={15} className="shrink-0" />
-                                <span>
-                                    {isKa ? 'მოთხოვნები' : 'Join Requests'}
-                                    {pendingJoinRequests.length > 0 ? ` (${pendingJoinRequests.length})` : ''}
-                                </span>
-                            </button>
-                        )}
+                    {/* Main Tabs: Announcements, Partners & AI, Forum, WhatsApp/TG (+ Manager Join Requests) */}
+                    <div className="border-b border-slate-200 bg-slate-50/90 shrink-0 min-h-[52px] h-[52px] flex items-stretch">
+                        <AdaptiveOverflowBar
+                            variant="underline"
+                            stretch
+                            gap={0}
+                            className="h-full"
+                            menuButtonTitle={isKa ? 'დამალული განყოფილებები' : 'More tabs'}
+                            items={[
+                                {
+                                    id: 'ANNOUNCEMENTS',
+                                    label: isKa ? 'განცხადებები' : 'Announcements',
+                                    icon: <Megaphone size={15} />,
+                                    badge: openAnnouncementsCount > 0 ? openAnnouncementsCount : undefined,
+                                    active: mainTab === 'ANNOUNCEMENTS',
+                                    onClick: () => setMainTab('ANNOUNCEMENTS')
+                                },
+                                {
+                                    id: 'PARTNERS',
+                                    label: isKa ? 'პარტნიორები & AI' : 'Partners & AI',
+                                    icon: <SparklesIcon size={15} />,
+                                    active: mainTab === 'PARTNERS',
+                                    onClick: () => setMainTab('PARTNERS')
+                                },
+                                {
+                                    id: 'COMMUNICATOR',
+                                    label: isKa ? 'ფორუმი' : 'Forum',
+                                    icon: <UserGroupIcon size={15} />,
+                                    active: mainTab === 'COMMUNICATOR',
+                                    activeClassName: 'border-indigo-600 text-indigo-700 bg-white',
+                                    onClick: () => setMainTab('COMMUNICATOR')
+                                },
+                                {
+                                    id: 'CHANNELS',
+                                    label: 'WhatsApp / TG',
+                                    icon: <Send size={15} />,
+                                    active: mainTab === 'CHANNELS',
+                                    onClick: () => setMainTab('CHANNELS')
+                                },
+                                ...(canManageJoinRequests
+                                    ? [
+                                          {
+                                              id: 'JOIN_REQUESTS',
+                                              label: isKa ? 'მოთხოვნები' : 'Requests',
+                                              icon: <UserPlus size={15} />,
+                                              badge: pendingJoinRequests.length > 0 ? pendingJoinRequests.length : undefined,
+                                              active: mainTab === 'JOIN_REQUESTS',
+                                              onClick: () => setMainTab('JOIN_REQUESTS')
+                                          } as AdaptiveBarItem
+                                      ]
+                                    : [])
+                            ]}
+                        />
                     </div>
 
                     {/* Sub Content View */}
                     <div className="flex-grow flex flex-col overflow-hidden min-h-0">
-                        {/* Tab 0: AI Worker, HR & Partner Finder */}
-                        {mainTab === 'AI_FINDER' && (
-                            <CommunicatorAiAssistant
-                                currentUser={currentUser}
-                                allUsers={allUsers}
-                                employees={employees}
-                                organizations={organizations}
-                                forumPosts={forumPosts}
-                                workAssignments={workAssignments}
-                                harvestEvents={harvestEvents}
-                                harvestEntries={harvestEntries}
-                                activeOrgId={activeOrgId}
-                                activeOrgName={activeOrganization?.name}
-                                isKa={isKa}
-                                initialQuery={pendingAiQuery}
-                                onAddAnnouncement={onAddPost}
-                                onContactWorker={(worker, mode) => {
-                                    setQuickMessageRecipient({
-                                        id: worker.userId || worker.id,
-                                        name: worker.name,
-                                        type: 'user',
-                                        initialMode: mode,
-                                        contextTitle: worker.isFree
-                                            ? (isKa ? 'AI რეკომენდაცია · თავისუფალი მუშაკი' : 'AI Match · Free Worker')
-                                            : (isKa ? `AI რეკომენდაცია · თავისუფალი: ${worker.expectedFreeDate || 'მოთხოვნით'}` : `AI Match · Free on ${worker.expectedFreeDate || 'request'}`),
-                                        contextSummary: isKa
-                                            ? `გამარჯობა ${worker.name}, გვესაჭიროება მუშახელი (${worker.region}). გთხოვთ დაგვიკავშირდეთ დეტალებისთვის.`
-                                            : `Hello ${worker.name}, we would like to invite you for agricultural work in ${worker.region}. Please confirm your availability.`
-                                    });
-                                }}
-                                onContactPartner={(partner) => {
-                                    setQuickMessageRecipient({
-                                        id: partner.orgId || partner.authorId || partner.id,
-                                        name: partner.title,
-                                        type: partner.kind === 'organization' ? 'org' : 'user',
-                                        initialMode: 'ticket',
-                                        organizationId: partner.orgId,
-                                        contextTitle: partner.subtitle,
-                                        contextSummary: isKa
-                                            ? `გამარჯობა, AI-ს რეკომენდაციით დაგიკავშირდით თანამშრომლობისთვის (${partner.title}).`
-                                            : `Hello, reaching out regarding partnership / collaboration via AgriMap AI (${partner.title}).`
-                                    });
-                                }}
-                            />
-                        )}
 
                         {/* Tab 1: Announcements & Plantations Discovery */}
                         {mainTab === 'ANNOUNCEMENTS' && (
@@ -919,32 +853,37 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                     <span className="font-medium">{isKa ? 'სამუშაო ფორუმი და შეტყობინებები' : 'Community Forum & Tickets'}</span>
                                 </div>
 
-                                <div className="flex-grow overflow-y-auto p-4 space-y-3">
+                                <div className="flex-grow overflow-y-auto bg-slate-50/70 p-3.5 space-y-3">
                                     {filteredPosts.length === 0 ? (
                                         <div className="h-full flex items-center justify-center text-slate-400 text-xs">
                                             {isKa ? 'დისკუსიები ჯერ არ არის.' : 'No conversations here yet.'}
                                         </div>
                                     ) : (
                                         filteredPosts.map(post => (
-                                            <div key={post.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                                            <div key={post.id} className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs space-y-3">
                                                 <div className="flex justify-between items-start gap-2">
                                                     <div className="flex items-center gap-2.5 min-w-0">
-                                                        <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                                                        <div className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0">
                                                             <UserCircleIcon size={22} className="text-slate-400" />
                                                         </div>
                                                         <div className="min-w-0">
-                                                            <h4 className="font-semibold text-slate-900 text-xs truncate">
+                                                            <h4 className="font-bold text-slate-950 text-sm leading-snug truncate">
                                                                 {post.title || (post.isDirectMessage ? `Chat with ${post.authorId === currentUser?.id ? post.recipientName : post.authorName}` : 'Conversation')}
                                                             </h4>
                                                             <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">
-                                                                <span>{post.authorName}</span>
-                                                                <span aria-hidden="true">·</span>
+                                                                <span className="font-medium text-slate-600">{post.authorName}</span>
+                                                                <span aria-hidden="true" className="text-slate-300">·</span>
                                                                 <span className="tabular-nums">{new Date(post.timestamp).toLocaleTimeString()}</span>
                                                             </p>
                                                         </div>
                                                     </div>
+                                                    {post.isImportant && (
+                                                        <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700 shrink-0">
+                                                            {isKa ? 'აპინული' : 'Pinned'}
+                                                        </span>
+                                                    )}
                                                 </div>
-                                                <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                                                <p className="text-[13px] text-slate-700 leading-relaxed whitespace-pre-wrap">
                                                     {renderContentWithMentions(post.content)}
                                                 </p>
                                                 {post.locationGeo && Number.isFinite(post.locationGeo.lat) && Number.isFinite(post.locationGeo.lng) && (
@@ -1192,14 +1131,14 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                                         </div>
                                                     );
                                                 })()}
-                                                <div className="flex items-center justify-between pt-1">
+                                                <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
                                                     <button
                                                         type="button"
                                                         onClick={() => {
                                                             setReplyToPostId(post.id);
                                                             setPostContent(`@${post.authorName} `);
                                                         }}
-                                                        className="text-xs font-semibold text-indigo-600 hover:underline cursor-pointer"
+                                                        className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold transition-colors cursor-pointer"
                                                     >
                                                         {isKa ? 'პასუხი' : 'Reply'}
                                                     </button>
@@ -1210,16 +1149,11 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                                         )}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
-                                                        className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800 hover:underline flex items-center gap-1"
+                                                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold flex items-center gap-1 transition-colors"
                                                     >
                                                         <Send size={11} />
                                                         <span>WhatsApp</span>
                                                     </a>
-                                                    {post.isImportant && (
-                                                        <span className="text-[11px] font-semibold text-amber-700">
-                                                            {isKa ? '⭐ აპინულია' : '⭐ Pinned'}
-                                                        </span>
-                                                    )}
                                                 </div>
 
                                                 {/* 5 Message Action Badges (⭐ ✅ 💡 📌 🧠) */}
@@ -1265,7 +1199,7 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                             className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:bg-white focus:border-indigo-500 outline-none resize-none"
                                         />
                                         <div className="flex items-center justify-between gap-2">
-                                            <div className="flex items-center gap-1 overflow-x-auto scrollbar-hide">
+                                            <div className="flex items-center flex-wrap gap-1 min-w-0">
                                                 {['#მორწყვა', '/სექტორი-4', '!ანალიზი'].map(tok => (
                                                     <button
                                                         key={tok}
@@ -1392,186 +1326,290 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                             </div>
                         )}
 
-                        {/* Tab 3: Partners Find */}
+                        {/* Tab 3: Unified Partners Directory & AI Finder */}
                         {mainTab === 'PARTNERS' && (
                             <div className="flex flex-col h-full overflow-hidden">
-                                <div className="p-4 border-b border-slate-200 space-y-3 shrink-0">
-                                    <div className="relative">
-                                        <SearchIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                                        <input
-                                            type="text"
-                                            placeholder={isKa ? 'პარტნიორების ძიება...' : 'Search partners, companies, regions...'}
-                                            value={searchQuery}
-                                            onChange={e => setSearchQuery(e.target.value)}
-                                            className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-10 pr-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-slate-400 outline-none"
-                                        />
-                                    </div>
-                                    <div className="flex flex-wrap gap-1.5">
+                                {/* Mode Switcher Header: Directory | AI Finder + Utility Actions */}
+                                <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                                    <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                                         <button
                                             type="button"
-                                            onClick={() => setSortByOnline(!sortByOnline)}
-                                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                                                sortByOnline
-                                                    ? 'bg-emerald-600 text-white border-emerald-600'
-                                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                            onClick={() => setPartnersSubMode('directory')}
+                                            className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                                                partnersSubMode === 'directory'
+                                                    ? 'bg-white text-slate-900 shadow-xs'
+                                                    : 'text-slate-600 hover:text-slate-900'
                                             }`}
                                         >
-                                            Online First
+                                            <SearchIcon size={13} />
+                                            <span>{isKa ? 'დირექტორია' : 'Directory'}</span>
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                if (onSetAiTab) onSetAiTab('market');
-                                                onSetAppMode('ai');
-                                            }}
-                                            className="px-3 py-1.5 rounded-lg text-xs font-medium border bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700 transition-colors cursor-pointer"
+                                            onClick={() => setPartnersSubMode('ai')}
+                                            className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                                                partnersSubMode === 'ai'
+                                                    ? 'bg-white text-emerald-700 shadow-xs'
+                                                    : 'text-slate-600 hover:text-emerald-700'
+                                            }`}
                                         >
-                                            Market Intelligence
+                                            <SparklesIcon size={13} />
+                                            <span>{isKa ? 'AI ძიება' : 'AI Finder'}</span>
                                         </button>
-                                        {['ALL', 'COMPANY', 'BUYER', 'SELLER', 'WORKER', 'AGRONOMIST', 'SHOP'].map(role => (
-                                            <button
-                                                key={role}
-                                                type="button"
-                                                onClick={() => setRoleFilter(role)}
-                                                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                                                    roleFilter === role
-                                                        ? 'bg-slate-900 text-white border-slate-900'
-                                                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                                                }`}
-                                            >
-                                                {role === 'ALL' ? 'All' : role.charAt(0) + role.slice(1).toLowerCase()}
-                                            </button>
-                                        ))}
+                                    </div>
+
+                                    {partnersSubMode === 'directory' && (
                                         <button
                                             type="button"
                                             onClick={handleExportPartners}
-                                            className="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer ml-auto"
+                                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                                         >
-                                            Export CSV
+                                            CSV
                                         </button>
+                                    )}
+                                </div>
+
+                                {partnersSubMode === 'ai' ? (
+                                    <div className="flex-1 min-h-0 overflow-hidden">
+                                        <CommunicatorAiAssistant
+                                            currentUser={currentUser}
+                                            allUsers={allUsers}
+                                            employees={employees}
+                                            organizations={organizations}
+                                            forumPosts={forumPosts}
+                                            workAssignments={workAssignments}
+                                            harvestEvents={harvestEvents}
+                                            harvestEntries={harvestEntries}
+                                            activeOrgId={activeOrgId}
+                                            activeOrgName={activeOrganization?.name}
+                                            isKa={isKa}
+                                            initialQuery={pendingAiQuery}
+                                            queryNonce={aiQueryNonce}
+                                            onAddAnnouncement={onAddPost}
+                                            onContactWorker={(worker, mode) => {
+                                                setQuickMessageRecipient({
+                                                    id: worker.userId || worker.id,
+                                                    name: worker.name,
+                                                    type: 'user',
+                                                    initialMode: mode,
+                                                    contextTitle: worker.isFree
+                                                        ? (isKa ? 'AI რეკომენდაცია · თავისუფალი მუშაკი' : 'AI Match · Free Worker')
+                                                        : (isKa ? `AI რეკომენდაცია · თავისუფალი: ${worker.expectedFreeDate || 'მოთხოვნით'}` : `AI Match · Free on ${worker.expectedFreeDate || 'request'}`),
+                                                    contextSummary: isKa
+                                                        ? `გამარჯობა ${worker.name}, გვესაჭიროება მუშახელი (${worker.region}). გთხოვთ დაგვიკავშირდეთ დეტალებისთვის.`
+                                                        : `Hello ${worker.name}, we would like to invite you for agricultural work in ${worker.region}. Please confirm your availability.`
+                                                });
+                                            }}
+                                            onContactPartner={(partner) => {
+                                                setQuickMessageRecipient({
+                                                    id: partner.orgId || partner.authorId || partner.id,
+                                                    name: partner.title,
+                                                    type: partner.kind === 'organization' ? 'org' : 'user',
+                                                    initialMode: 'ticket',
+                                                    organizationId: partner.orgId,
+                                                    contextTitle: partner.subtitle,
+                                                    contextSummary: isKa
+                                                        ? `გამარჯობა, AI-ს რეკომენდაციით დაგიკავშირდით თანამშრომლობისთვის (${partner.title}).`
+                                                        : `Hello, reaching out regarding partnership / collaboration via AgriMap AI (${partner.title}).`
+                                                });
+                                            }}
+                                        />
                                     </div>
-                                </div>
-
-                                <div className="flex-grow overflow-y-auto divide-y divide-slate-100">
-                                    {filteredPartners.map(partner => {
-                                        const isOrg = (partner as any).type !== undefined;
-                                        const partnerCrops = crops.filter(
-                                            c => c.organizationId === (partner as any).id || (partner as any).organizationId === c.organizationId
-                                        );
-                                        const matchedCheckpoint = allCheckpoints.find(
-                                            cp => cp.organizationId === partner.id || cp.recipientId === partner.id
-                                        );
-
-                                        return (
-                                            <div
-                                                key={partner.id}
-                                                className="p-4 bg-white hover:bg-slate-50/70 transition-colors group relative space-y-2.5"
-                                            >
-                                                <div className="flex items-center gap-3">
-                                                    <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center border border-slate-200 overflow-hidden shrink-0">
-                                                        {(partner as any).avatar ? (
-                                                            <img src={(partner as any).avatar} alt={partner.name} className="w-full h-full object-cover" />
-                                                        ) : isOrg ? (
-                                                            <BuildingStorefrontIcon size={20} className="text-emerald-600" />
-                                                        ) : (
-                                                            <UserCircleIcon size={24} className="text-slate-400" />
-                                                        )}
-                                                    </div>
-                                                    <div className="min-w-0 flex-1">
-                                                        <h4
-                                                            className="font-bold text-slate-900 text-sm hover:text-emerald-700 cursor-pointer truncate"
-                                                            onClick={() => {
-                                                                if (matchedCheckpoint) setSelectedCheckpoint(matchedCheckpoint);
-                                                                else onSetAppMode('profile');
-                                                            }}
-                                                        >
-                                                            {partner.name}
-                                                        </h4>
-                                                        <p className="text-xs text-slate-500 truncate">
-                                                            {isOrg
-                                                                ? (partner as any).type
-                                                                : (partner as User).roles?.find(r => ['Buyer', 'seller', 'worker', 'Agronomist', 'Agro-Shop'].includes(r || '')) || 'Partner'}
-                                                            {' · '}
-                                                            {partner.region || 'Georgia'}
-                                                            {!isOrg && isUserOnline(partner as User) ? ' · Online' : ''}
-                                                        </p>
-                                                    </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            onForwardToAnalyst?.({
-                                                                name: partner.name,
-                                                                region: partner.region,
-                                                                crops: partnerCrops.map(c => c.name),
-                                                                areaHa: (partner as any).areaHa
-                                                            })
-                                                        }
-                                                        className="p-1.5 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer"
-                                                        title="Forward to Market Intelligence"
-                                                    >
-                                                        <SparklesIcon size={16} />
-                                                    </button>
+                                ) : (
+                                    <>
+                                        {/* Directory Search & Role Filters */}
+                                        <div className="p-3.5 bg-white border-b border-slate-200 space-y-2.5 shrink-0">
+                                            <div className="flex items-center gap-2">
+                                                <div className="relative flex-1 min-w-0">
+                                                    <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
+                                                    <input
+                                                        type="text"
+                                                        placeholder={isKa ? 'ძიება: პარტნიორი, კომპანია, რეგიონი...' : 'Search partners, companies, regions...'}
+                                                        value={searchQuery}
+                                                        onChange={e => setSearchQuery(e.target.value)}
+                                                        className="w-full h-9 bg-slate-50 border border-slate-200 rounded-lg pl-9 pr-3 py-1.5 text-xs leading-normal text-slate-800 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none"
+                                                    />
                                                 </div>
-
-                                                <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                                                    {(partner as any).publicData?.description ||
-                                                        (partner as any).description ||
-                                                        `${isOrg ? (partner as any).type : (partner as User).roles?.join(', ')} active in ${partner.region || 'Georgia'}.`}
-                                                </p>
-
-                                                <div className="flex items-center gap-2">
-                                                    {matchedCheckpoint && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setSelectedCheckpoint(matchedCheckpoint)}
-                                                            className="px-3 py-1.5 bg-slate-900 hover:bg-emerald-700 text-white rounded-lg font-medium text-xs transition-colors cursor-pointer"
-                                                        >
-                                                            {isKa ? 'დეტალები' : 'Details'}
-                                                        </button>
-                                                    )}
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setQuickMessageRecipient({
-                                                                id: partner.id,
-                                                                name: partner.name,
-                                                                type: isOrg ? 'org' : 'user',
-                                                                organizationId: isOrg ? partner.id : undefined,
-                                                                initialMode: 'chat'
-                                                            });
-                                                        }}
-                                                        className="flex-1 py-1.5 px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 rounded-lg font-medium text-xs transition-colors cursor-pointer"
-                                                    >
-                                                        {isKa ? 'მიწერა / ტიკეტი' : 'Message / Ticket'}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            if (matchedCheckpoint) {
-                                                                handleFocusCheckpoint(matchedCheckpoint);
-                                                                return;
-                                                            }
-                                                            const latlng = (partner as any).location;
-                                                            if (latlng && Array.isArray(latlng) && latlng.length === 2) {
-                                                                const lat = Number(latlng[0]);
-                                                                const lng = Number(latlng[1]);
-                                                                if (Number.isFinite(lat) && Number.isFinite(lng)) {
-                                                                    props.onSetFlyToBounds([[lat - 0.01, lng - 0.01], [lat + 0.01, lng + 0.01]]);
-                                                                    return;
-                                                                }
-                                                            }
-                                                            toast.info('Partner has no registered map location.');
-                                                        }}
-                                                        className="p-1.5 bg-white text-slate-500 hover:bg-slate-100 hover:text-emerald-700 rounded-lg transition-colors border border-slate-200 cursor-pointer"
-                                                        title={isKa ? 'რუკაზე ჩვენება' : 'Show on Map'}
-                                                    >
-                                                        <MapPinIcon size={16} />
-                                                    </button>
-                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSortByOnline(!sortByOnline)}
+                                                    className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                                        sortByOnline
+                                                            ? 'bg-emerald-600 text-white border-emerald-600'
+                                                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                                    }`}
+                                                >
+                                                    {isKa ? 'ონლაინ' : 'Online'}
+                                                </button>
                                             </div>
-                                        );
-                                    })}
-                                </div>
+                                            <AdaptiveOverflowBar
+                                                variant="pills"
+                                                gap={6}
+                                                menuButtonTitle={isKa ? 'სხვა როლები' : 'More roles'}
+                                                items={(
+                                                    [
+                                                        { id: 'ALL', en: 'All', ka: 'ყველა' },
+                                                        { id: 'COMPANY', en: 'Company', ka: 'კომპანია' },
+                                                        { id: 'BUYER', en: 'Buyer', ka: 'მყიდველი' },
+                                                        { id: 'SELLER', en: 'Seller', ka: 'გამყიდველი' },
+                                                        { id: 'WORKER', en: 'Worker', ka: 'მუშაკი' },
+                                                        { id: 'AGRONOMIST', en: 'Agronomist', ka: 'აგრონომი' },
+                                                        { id: 'SHOP', en: 'Shop', ka: 'მაღაზია' }
+                                                    ] as const
+                                                ).map(role => ({
+                                                    id: role.id,
+                                                    label: isKa ? role.ka : role.en,
+                                                    active: roleFilter === role.id,
+                                                    onClick: () => setRoleFilter(role.id)
+                                                }))}
+                                            />
+                                        </div>
+
+                                        {/* Partner Cards */}
+                                        <div className="flex-grow overflow-y-auto bg-slate-50/70 p-3 space-y-2.5">
+                                            {filteredPartners.length === 0 ? (
+                                                <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
+                                                    <p className="text-sm font-bold text-slate-800">
+                                                        {isKa ? 'პარტნიორი ვერ მოიძებნა' : 'No matching partners found'}
+                                                    </p>
+                                                    <p className="text-xs text-slate-500 mt-1">
+                                                        {isKa ? 'სცადეთ სხვა ფილტრი ან გადართეთ AI ძიებაზე.' : 'Try another filter or switch to AI Finder.'}
+                                                    </p>
+                                                </div>
+                                            ) : (
+                                                filteredPartners.map(partner => {
+                                                    const isOrg = (partner as any).type !== undefined;
+                                                    const partnerCrops = crops.filter(
+                                                        c => c.organizationId === (partner as any).id || (partner as any).organizationId === c.organizationId
+                                                    );
+                                                    const matchedCheckpoint = allCheckpoints.find(
+                                                        cp => cp.organizationId === partner.id || cp.recipientId === partner.id
+                                                    );
+                                                    const partnerRoleLabel = isOrg
+                                                        ? (partner as any).type
+                                                        : (partner as User).roles?.find(r => ['Buyer', 'seller', 'worker', 'Agronomist', 'Agro-Shop'].includes(r || '')) || 'Partner';
+
+                                                    const handlePartnerInPlaceAi = () => {
+                                                        const cropList = partnerCrops.map(c => c.name).filter(Boolean).join(', ');
+                                                        const regionText = partner.region || (isKa ? 'საქართველო' : 'Georgia');
+                                                        const queryText = isKa
+                                                            ? `გააანალიზე პარტნიორი და მსგავსი კანდიდატები: ${partner.name} (${partnerRoleLabel}, ${regionText}${cropList ? `, კულტურები: ${cropList}` : ''})`
+                                                            : `Analyze partner & matching opportunities: ${partner.name} (${partnerRoleLabel}, ${regionText}${cropList ? `, crops: ${cropList}` : ''})`;
+                                                        setPendingAiQuery(queryText);
+                                                        setAiQueryNonce(n => n + 1);
+                                                        setPartnersSubMode('ai');
+                                                    };
+
+                                                    return (
+                                                        <div
+                                                            key={partner.id}
+                                                            className="p-4 bg-white border border-slate-200/90 hover:border-slate-300 rounded-xl shadow-2xs transition-colors space-y-3"
+                                                        >
+                                                            {/* Card Header: Name + Quiet Metadata */}
+                                                            <div className="flex items-center gap-3">
+                                                                <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center border border-slate-200 overflow-hidden shrink-0">
+                                                                    {(partner as any).avatar ? (
+                                                                        <img src={(partner as any).avatar} alt={partner.name} className="w-full h-full object-cover" />
+                                                                    ) : isOrg ? (
+                                                                        <BuildingStorefrontIcon size={20} className="text-emerald-600" />
+                                                                    ) : (
+                                                                        <UserCircleIcon size={24} className="text-slate-400" />
+                                                                    )}
+                                                                </div>
+                                                                <div className="min-w-0 flex-1">
+                                                                    <h4
+                                                                        className="font-bold text-slate-950 text-[15px] leading-snug hover:text-emerald-700 cursor-pointer truncate"
+                                                                        onClick={() => {
+                                                                            if (matchedCheckpoint) setSelectedCheckpoint(matchedCheckpoint);
+                                                                            else onSetAppMode('profile');
+                                                                        }}
+                                                                    >
+                                                                        {partner.name}
+                                                                    </h4>
+                                                                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                                                                        <span className="font-medium text-slate-600">{partnerRoleLabel}</span>
+                                                                        {' · '}
+                                                                        {partner.region || 'Georgia'}
+                                                                        {!isOrg && isUserOnline(partner as User) ? (
+                                                                            <span className="text-emerald-600 font-semibold"> · {isKa ? 'ონლაინ' : 'Online'}</span>
+                                                                        ) : ''}
+                                                                    </p>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Body Copy */}
+                                                            <p className="text-[13px] text-slate-700 line-clamp-2 leading-relaxed">
+                                                                {(partner as any).publicData?.description ||
+                                                                    (partner as any).description ||
+                                                                    `${isOrg ? (partner as any).type : (partner as User).roles?.join(', ') || 'Partner'} active in ${partner.region || 'Georgia'}.`}
+                                                            </p>
+
+                                                            {/* Separated Footer Actions */}
+                                                            <div className="flex items-center flex-wrap gap-1.5 pt-2.5 border-t border-slate-100">
+                                                                {matchedCheckpoint && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setSelectedCheckpoint(matchedCheckpoint)}
+                                                                        className="px-2.5 py-1.5 bg-slate-900 hover:bg-emerald-700 text-white rounded-lg font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                                                                    >
+                                                                        {isKa ? 'დეტალები' : 'Details'}
+                                                                    </button>
+                                                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setQuickMessageRecipient({
+                                                                            id: partner.id,
+                                                                            name: partner.name,
+                                                                            type: isOrg ? 'org' : 'user',
+                                                                            organizationId: isOrg ? partner.id : undefined,
+                                                                            initialMode: 'chat'
+                                                                        });
+                                                                    }}
+                                                                    className="flex-1 py-1.5 px-3 bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 rounded-lg font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                                                                >
+                                                                    {isKa ? 'მიწერა / ტიკეტი' : 'Message / Ticket'}
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={handlePartnerInPlaceAi}
+                                                                    className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg font-semibold text-xs flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                                                                    title={isKa ? 'AI ძიება და ანალიზი კომუნიკატორში' : 'Run AI Match inside Communicator'}
+                                                                >
+                                                                    <SparklesIcon size={13} />
+                                                                    <span>{isKa ? 'AI ძიება' : 'AI Match'}</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        if (matchedCheckpoint) {
+                                                                            handleFocusCheckpoint(matchedCheckpoint);
+                                                                            return;
+                                                                        }
+                                                                        const latlng = (partner as any).location;
+                                                                        if (latlng && Array.isArray(latlng) && latlng.length === 2) {
+                                                                            const lat = Number(latlng[0]);
+                                                                            const lng = Number(latlng[1]);
+                                                                            if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                                                                                props.onSetFlyToBounds([[lat - 0.01, lng - 0.01], [lat + 0.01, lng + 0.01]]);
+                                                                                return;
+                                                                            }
+                                                                        }
+                                                                        toast.info(isKa ? 'პარტნიორს რუკის ლოკაცია არ აქვს მითითებული.' : 'Partner has no registered map location.');
+                                                                    }}
+                                                                    className="p-1.5 bg-white text-slate-500 hover:bg-slate-100 hover:text-emerald-700 rounded-lg transition-colors border border-slate-200 cursor-pointer"
+                                                                    title={isKa ? 'რუკაზე ჩვენება' : 'Show on Map'}
+                                                                >
+                                                                    <MapPinIcon size={15} />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })
+                                            )}
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         )}
 

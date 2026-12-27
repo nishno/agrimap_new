@@ -33,7 +33,8 @@ import {
   Video,
   WifiOff,
   CornerDownRight,
-  CornerUpLeft
+  CornerUpLeft,
+  Coins
 } from 'lucide-react';
 import { getEffectiveUserAiQuota, isUnlimitedPrivilegeUser } from '../services/geminiService';
 
@@ -1170,6 +1171,37 @@ const Header: React.FC<HeaderProps> = ({
                       )}
                     </div>
                   )}
+
+                  {/* Last Component: AI Credits & Packages */}
+                  {onOpenAiTopUp && (
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAssistantHubOpen(false);
+                          onOpenAiTopUp();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-3 bg-emerald-50/70 dark:bg-emerald-500/10 hover:bg-emerald-100/80 dark:hover:bg-emerald-500/20 border border-emerald-200/70 dark:border-emerald-800/60 transition-colors cursor-pointer"
+                      >
+                        <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                          <Coins className="w-4 h-4" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-emerald-950 dark:text-emerald-200">
+                              <span translate="no" className="notranslate">AI</span> {isKa ? 'კრედიტები' : 'Credits'}
+                            </span>
+                            <span translate="no" className="notranslate text-[11px] font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                              {isUnlimited ? '∞ AI' : `${totalAvailableTokens} AI`}
+                            </span>
+                          </span>
+                          <span className="block text-[11px] text-emerald-800/75 dark:text-emerald-300/75 truncate">
+                            {isKa ? 'ბალანსი, შევსება და პაკეტები' : 'Balance, top-up & packages'}
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1204,21 +1236,6 @@ const Header: React.FC<HeaderProps> = ({
               ) : (
                 <CornerDownRight className="w-4 h-4" />
               )}
-            </button>
-          )}
-
-          {!isGuest && onOpenAiTopUp && (
-            <button
-              type="button"
-              onClick={onOpenAiTopUp}
-              className={`h-9 px-3 rounded-lg border text-xs font-mono font-semibold tabular-nums flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                isDark
-                  ? 'border-slate-800 text-emerald-300 hover:bg-slate-800'
-                  : 'border-slate-200 text-emerald-700 hover:bg-emerald-50/60'
-              }`}
-              title={isKa ? 'AI კრედიტები' : 'AI credit balance'}
-            >
-              <span translate="no" className="notranslate">{isUnlimited ? '∞ AI' : `${totalAvailableTokens} AI`}</span>
             </button>
           )}
 

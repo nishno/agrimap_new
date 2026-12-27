@@ -12,6 +12,9 @@ import {
     ArrowUturnLeftIcon, CalendarDaysIcon
 } from '../Icons';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { getAgronomyEligibleEmployees } from '../../utils/employeeFilters';
+import { getAgronomyInventoryItems, applyStockAdjustmentsImmutable, convertBaseConsumptionToStockUnits, type AppliedStockChange, type StockAdjustmentDelta } from '../../utils/inventoryFilters';
+import { toast } from 'sonner';
 
 interface SystemFeedingTankMonitorProps {
     currentUser: User | null;
@@ -20,6 +23,7 @@ interface SystemFeedingTankMonitorProps {
     onSetPlanExecutions: (executions: PlanExecution[]) => void;
     inventoryItems: InventoryItem[];
     onSetInventoryItems?: (items: InventoryItem[]) => void;
+    onLogStockTransactions?: (changes: AppliedStockChange[], reason: string, referenceId?: string) => void;
     sectors: AreaPlantationFeature[];
     employees: Employee[];
     onOpenExecutionDetail?: (execution: PlanExecution) => void;
@@ -143,11 +147,15 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
     onSetPlanExecutions,
     inventoryItems = [],
     onSetInventoryItems,
+    onLogStockTransactions,
     sectors = [],
     employees = [],
     onOpenExecutionDetail
 }) => {
     const { formatCurrency } = useLanguage();
+
+    const eligibleEmployees = useMemo(() => getAgronomyEligibleEmployees(employees), [employees]);
+    const agronomyItems = useMemo(() => getAgronomyInventoryItems(inventoryItems), [inventoryItems]);
 
     // Tanks state
     const [tanks, setTanks] = useState<FertigationTank[]>(() => {
@@ -205,7 +213,7 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
 
     const [executionMode, setExecutionMode] = useState<'AUTO' | 'MANUAL'>('MANUAL');
     const [sessionDate, setSessionDate] = useState<string>(new Date().toISOString().split('T')[0]);
-    const [operatorId, setOperatorId] = useState<string>(employees[0]?.id || '');
+    const [operatorId, setOperatorId] = useState<string>(() => getAgronomyEligibleEmployees(employees)[0]?.id || '');
     const [sessionNotes, setSessionNotes] = useState<string>('');
 
     // Active selected plan
@@ -655,40 +663,41 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
         const activeEnabledDetails = consumptionSummary.details.filter(d => d.isEnabled);
 
         if (activeEnabledDetails.every(d => d.consumedLiters === 0)) {
-            alert('No fertilizer consumption recorded from active tanks. Please adjust tank levels or click "Execute 1 Auto Feed".');
+            toast.warning('No fertilizer consumption recorded from active tanks. Please adjust tank levels or click "Execute 1 Auto Feed".');
             return;
         }
 
         const totalDuration = selectedSectors.reduce((sum, s) => sum + s.durationMinutes, 0);
         const currentFeedingNumber = activeCycle.feedings.length + 1;
 
-        // 1. Update Master Stock Inventory (Deduct only exact consumed kg from enabled tanks)
+        // 1. Update Master Stock Inventory immutably (Deduct only exact consumed stock units from enabled tanks)
         if (onSetInventoryItems) {
-            const updatedStock = [...inventoryItems];
-            let changed = false;
+            const deltas: StockAdjustmentDelta[] = [];
 
             activeEnabledDetails.forEach(tank => {
                 tank.consumedMaterials.forEach(mat => {
                     if (mat.consumedKg > 0) {
-                        const stockIdx = updatedStock.findIndex(i => i.id === mat.inventoryItemId || i.name.toLowerCase() === mat.name.toLowerCase());
-                        if (stockIdx !== -1) {
-                            const item = updatedStock[stockIdx];
-                            const isContainer = (item.packageContent && item.packageContent > 0) || ['bag', 'bags', 'sack', 'bottle', 'can', 'drum'].includes((item.unitOfMeasure || '').toLowerCase());
-                            
-                            let deduction = mat.consumedKg;
-                            if (isContainer && item.packageContent && item.packageContent > 0) {
-                                deduction = mat.consumedKg / item.packageContent;
+                        const matchedItem = inventoryItems.find(
+                            i => i.id === mat.inventoryItemId || i.name.toLowerCase() === mat.name.toLowerCase()
+                        );
+                        if (matchedItem) {
+                            const deduction = convertBaseConsumptionToStockUnits(mat.consumedKg, matchedItem);
+                            if (deduction > 0) {
+                                deltas.push({ inventoryItemId: matchedItem.id, delta: -deduction });
                             }
-                            
-                            item.currentStock = Math.max(0, Math.round((item.currentStock - deduction) * 100) / 100);
-                            changed = true;
                         }
                     }
                 });
             });
 
+            const { updatedItems, changed, appliedChanges } = applyStockAdjustmentsImmutable(inventoryItems, deltas);
             if (changed) {
-                onSetInventoryItems(updatedStock);
+                onSetInventoryItems(updatedItems);
+                onLogStockTransactions?.(
+                    appliedChanges,
+                    `System Tank Feeding #${currentFeedingNumber} (${activePlan?.name || activeCycle.recipeName})`,
+                    activeCycle.cycleId
+                );
             }
         }
 
@@ -962,9 +971,9 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
                             className="w-full bg-[#FAFBF8] border border-[#CFDCCB] rounded-xl px-3 py-2 text-xs font-bold text-[#163022] focus:border-emerald-600 focus:bg-white focus:outline-none"
                         >
                             <option value="">-- Select Operator / აირჩიეთ ოპერატორი --</option>
-                            {employees.map(emp => (
+                            {eligibleEmployees.map(emp => (
                                 <option key={emp.id} value={emp.id}>
-                                    {emp.name} ({emp.role})
+                                    {emp.name} {emp.role ? `(${emp.role})` : ''}
                                 </option>
                             ))}
                         </select>
@@ -1563,7 +1572,7 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
                                                     value={item.name}
                                                     onChange={e => {
                                                         const val = e.target.value;
-                                                        const found = inventoryItems.find(i => i.name.toLowerCase() === val.toLowerCase());
+                                                        const found = agronomyItems.find(i => i.name.toLowerCase() === val.toLowerCase());
                                                         setMixingIngredients(prev => prev.map((ing, i) => i === idx ? {
                                                             ...ing,
                                                             name: val,
@@ -1608,7 +1617,7 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
                                 </div>
 
                                 <datalist id="mix-mat-list">
-                                    {inventoryItems.map(i => (
+                                    {agronomyItems.map(i => (
                                         <option key={i.id} value={i.name}>{i.name} (Stock / ნაშთი: {i.currentStock} {i.unitOfMeasure})</option>
                                     ))}
                                 </datalist>

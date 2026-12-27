@@ -18,6 +18,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import QrScannerModal from './QrScannerModal';
 import ScannedIdCardModal from './ScannedIdCardModal';
 import { findMatchingEmployee } from '../utils/employeeMatching';
+import { getPermanentEmployees, getDailyAndSeasonalWorkers } from '../utils/employeeFilters';
 
 export interface StaffAttendanceWidgetProps {
     logs?: DailyLogEntry[];
@@ -47,9 +48,14 @@ export const StaffAttendanceWidget: React.FC<StaffAttendanceWidgetProps> = ({
     const { t } = useLanguage();
     const isKa = t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka';
     const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const [rosterGroup, setRosterGroup] = useState<'permanent' | 'daily'>('permanent');
     const [isExpanded, setIsExpanded] = useState<boolean>(true);
     const [isScannerOpen, setIsScannerOpen] = useState(false);
     const [scannedCardEmployee, setScannedCardEmployee] = useState<Employee | null>(null);
+
+    const permanentStaff = useMemo(() => getPermanentEmployees(employees), [employees]);
+    const dailyWorkers = useMemo(() => getDailyAndSeasonalWorkers(employees), [employees]);
+    const activeGroupEmployees = rosterGroup === 'permanent' ? permanentStaff : dailyWorkers;
 
     // Global Hardware Scanner listener for the Dashboard HR widget
     useEffect(() => {
@@ -74,12 +80,13 @@ export const StaffAttendanceWidget: React.FC<StaffAttendanceWidgetProps> = ({
     }, [employees]);
 
     const stats = useMemo(() => {
-        const todayLogs = logs.filter(l => l.date && l.date.startsWith(date));
+        const activeIds = new Set(activeGroupEmployees.map(e => e.id));
+        const todayLogs = logs.filter(l => l.date && l.date.startsWith(date) && activeIds.has(l.employeeId));
         const present = todayLogs.filter(l => l.logType === 'Present').length;
         const absent = todayLogs.filter(l => l.logType === 'Absent').length;
         const late = todayLogs.filter(l => l.logType === 'Late').length;
-        return { present, absent, late, total: employees.length };
-    }, [logs, date, employees]);
+        return { present, absent, late, total: activeGroupEmployees.length };
+    }, [logs, date, activeGroupEmployees]);
 
     const handleLog = (empId: string, logType: 'Present' | 'Absent' | 'Late') => {
         if (!onSetDailyLogs) return;
@@ -91,20 +98,25 @@ export const StaffAttendanceWidget: React.FC<StaffAttendanceWidgetProps> = ({
             logType
         };
         onSetDailyLogs([...otherLogs, newEntry]);
-        toast.success(`Marked ${logType} for today`);
+        toast.success(isKa ? `სტატუსი განახლდა: ${logType}` : `Marked ${logType} for today`);
     };
 
     const handleMarkAllPresent = () => {
-        if (!onSetDailyLogs) return;
-        const otherLogs = logs.filter(l => !(l.date && l.date.startsWith(date)));
-        const newEntries: DailyLogEntry[] = employees.map(emp => ({
+        if (!onSetDailyLogs || activeGroupEmployees.length === 0) return;
+        const activeIds = new Set(activeGroupEmployees.map(e => e.id));
+        const otherLogs = logs.filter(l => !(l.date && l.date.startsWith(date) && activeIds.has(l.employeeId)));
+        const newEntries: DailyLogEntry[] = activeGroupEmployees.map(emp => ({
             id: `log-${Date.now()}-${emp.id}`,
             employeeId: emp.id,
             date,
             logType: 'Present'
         }));
         onSetDailyLogs([...otherLogs, ...newEntries]);
-        toast.success(`Marked all ${employees.length} employees Present`);
+        toast.success(
+            isKa
+                ? `მონიშნულია ${activeGroupEmployees.length} თანამშრომელი (ესწრება)`
+                : `Marked all ${activeGroupEmployees.length} staff Present`
+        );
     };
 
     const getStatus = (empId: string) => {
@@ -112,13 +124,13 @@ export const StaffAttendanceWidget: React.FC<StaffAttendanceWidgetProps> = ({
         return log?.logType;
     };
 
-    // Default employees if list is empty for demo/preview
-    const displayEmployees = employees.length > 0 ? employees : [
+    // Show strictly the active group (default: permanent staff only; fallback preview only if total employees is empty)
+    const displayEmployees = employees.length > 0 ? activeGroupEmployees : (rosterGroup === 'permanent' ? [
         { id: 'emp-1', name: 'David Beridze', employeeType: 'Chief Agronomist' },
         { id: 'emp-2', name: 'Levan Maisuradze', employeeType: 'Tractor Operator' },
         { id: 'emp-3', name: 'Nino Kalandadze', employeeType: 'Quality Inspector' },
         { id: 'emp-4', name: 'Giorgi Tkeshelashvili', employeeType: 'Irrigation Lead' }
-    ] as unknown as Employee[];
+    ] as unknown as Employee[] : []);
 
     return (
         <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between">
@@ -173,6 +185,30 @@ export const StaffAttendanceWidget: React.FC<StaffAttendanceWidgetProps> = ({
                             className="bg-slate-50 px-2 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider text-slate-700 outline-none border border-slate-200" 
                         />
                     </div>
+                </div>
+
+                {/* Permanent vs Daily Workers Switcher */}
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl mb-3 w-fit border border-slate-200/70">
+                    <button
+                        type="button"
+                        onClick={() => setRosterGroup('permanent')}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                            rosterGroup === 'permanent' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                    >
+                        <span>{isKa ? 'მუდმივი' : 'Permanent'}</span>
+                        <span className="text-[9px] px-1 rounded bg-emerald-100 text-emerald-700">{permanentStaff.length}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setRosterGroup('daily')}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                            rosterGroup === 'daily' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                    >
+                        <span>{isKa ? 'მკრეფავები & დღიური' : 'Pickers & Daily'}</span>
+                        <span className="text-[9px] px-1 rounded bg-amber-100 text-amber-700">{dailyWorkers.length}</span>
+                    </button>
                 </div>
 
                 {/* KPI stats */}

@@ -1290,7 +1290,7 @@ const App: React.FC = () => {
     }, [language]);
     const [showPostRegChoice, setShowPostRegChoice] = useState(false);
     const [autoOpenHRModal, setAutoOpenHRModal] = useState(false);
-    const [aiTab, setAiTab] = useState<'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics'>('agro');
+    const [aiTab, setAiTab] = useState<'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics' | 'phenology_weather' | 'credits' | 'god_mode' | 'feedback_agent'>('agro');
     const [forwardedPartnerData, setForwardedPartnerData] = useState<any>(null);
     const [lastRegisteredOrgName, setLastRegisteredOrgName] = useState('');
     const [isRegisteringOnMap, setIsRegisteringOnMap] = useState<boolean>(() => {
@@ -6965,12 +6965,15 @@ const App: React.FC = () => {
                     inventoryItems={canManageActiveOrg ? (inventoryItems || []) : []}
                     stockTransactions={canManageActiveOrg ? (stockTransactions || []) : []}
                     nutritionPlans={canManageActiveOrg ? (nutritionPlans || []) : []}
+                    planExecutions={canManageActiveOrg ? (planExecutions || []) : []}
                     workAssignments={canManageActiveOrg ? (workAssignments || []) : []}
                     dailyLogs={canManageActiveOrg ? (dailyLogs || []) : []}
                     harvestEvents={canManageActiveOrg ? (activeHarvestEvents || []) : []}
+                    harvestEntries={canManageActiveOrg ? (harvestEntries || []) : []}
                     accounts={canManageActiveOrg ? (accounts || []) : []}
                     activeOrgId={canManageActiveOrg ? activeOrgId : null}
                     currentUser={currentUser}
+                    canSeeSuperAdminAi={Boolean(isRoot || isSystemAdmin)}
                     onUpdateUser={handleUpdateUser}
                     onOpenRegistration={() => setIsRegisterModalOpen(true)}
                     onOpenVerification={() => setAppMode('profile')}
@@ -6981,6 +6984,8 @@ const App: React.FC = () => {
                     onAddTask={canManageActiveOrg ? handleAddTask : undefined}
                     onAddPost={handleAddPost}
                     onNavigateToCommunicator={() => setAppMode('community')}
+                    onNavigateMode={setAppMode}
+                    onOpenFeedbackModal={() => setIsFeedbackAgentOpen(true)}
                 />
             );
             case 'marketplace': return <MarketplaceView currentUser={currentUser} listings={listings || []} bids={bids || []} reviews={reviews || []} onSetReviews={setReviews} onSaveListing={handleSaveListing} onAddBid={handleAddBid} mapProps={mapProps} onSetRoute={() => {}} onSetFlyToBounds={setFlyToBounds} plantationFeatures={plantationFeatures || []} crops={crops || []} harvestEvents={activeHarvestEvents || harvestEvents || []} organizations={organizations || []} />;
@@ -7197,7 +7202,7 @@ const App: React.FC = () => {
                 };
                 return <FoundersView 
                     inventoryItems={inventoryItems || []} 
-                    onSetInventoryItems={setInventoryItems} 
+                    onSetInventoryItems={handleSetInventoryItems} 
                     harvestEvents={activeHarvestEvents} 
                     harvestEntries={harvestEntries || []}
                     harvestedProduce={harvestedProduce || []}
@@ -7361,7 +7366,8 @@ const App: React.FC = () => {
                         employees={employees} 
                         onAddToDashboard={() => {}} 
                         onDeletePlanExecution={handleDeletePlanExecution} 
-                        onSetInventoryItems={setInventoryItems}
+                        onSetInventoryItems={handleSetInventoryItems}
+                        onSetStockTransactions={handleSetStockTransactions}
                         activeOrgId={activeOrgId}
                         onAddTask={handleAddTask}
                         onUpdateUser={handleUpdateUser}

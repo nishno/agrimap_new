@@ -1,14 +1,14 @@
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import L from 'leaflet';
 import type { 
     AnalysisResult, GroundingSource, SoilData, SoilAnalysisResult, 
     UploadedDocument, PlantDiseaseAnalysis, DashboardWidget, 
     AgroCultureAnalysis, SuitabilityItem, NutritionPlan, User, 
     Organization, PlantationFeature, Crop, InventoryItem,
-    StockTransaction, PlanExecution, WorkAssignment, DailyLogEntry, HarvestEvent, Account,
+    StockTransaction, PlanExecution, WorkAssignment, DailyLogEntry, HarvestEvent, HarvestEntry, Account,
     AnalysisModuleScope, AnalysisTriggerMode, AnalysisIntervalCadence, 
-    AiAnomalyAlert, AiAnalysisReport, AiAnalysisScheduleConfig
+    AiAnomalyAlert, AiAnalysisReport, AiAnalysisScheduleConfig, AppMode
 } from '../types';
 import { isValidCoordinate } from '../types';
 import MapComponent from './MapComponent';
@@ -20,9 +20,30 @@ import {
     CheckIcon, ArrowPathIcon, BriefcaseIcon, BanknotesIcon, TractorIcon,
     MapIcon
 } from './Icons';
-import { Stethoscope, MessageSquare, HelpCircle, UserCheck, Compass, Send } from 'lucide-react';
+import {
+    Stethoscope,
+    MessageSquare,
+    HelpCircle,
+    UserCheck,
+    Compass,
+    Send,
+    Leaf,
+    CloudRain,
+    Coins,
+    ShieldCheck,
+    Bot,
+    Layers,
+    Lock,
+    CheckCircle2,
+    ArrowUpRight
+} from 'lucide-react';
 import AiAnalysisSuite from './AiAnalysisSuite';
 import AgronomistBookingModal, { isRegisteredAgronomist } from './Agronomy/AgronomistBookingModal';
+import { AiPlantTissueAnalysisPanel } from './AiPlantTissueAnalysisPanel';
+import { WeatherStationWidget } from './WeatherStationWidget';
+import { AiRouterAndGodModePanel } from './AiRouterAndGodModePanel';
+import { FeedbackAiAgentHub } from './FeedbackAiAgentHub';
+import { SpatialAnalysisModal } from '../new_engine/ui/SpatialAnalysisModal';
 import type { MapComponentProps } from './MapComponent';
 import WidgetActionToolbar from './WidgetActionToolbar';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -30,10 +51,15 @@ import {
     generateAgroCultureAnalysis,
     evaluateAiAccessGate,
     checkAndDeductAiCredit,
+    getEffectiveUserAiQuota,
+    isUnlimitedPrivilegeUser,
+    DEFAULT_AI_CREDIT_PACKS,
+    DEFAULT_AI_SUBSCRIPTION_PLANS,
     triggerAiRegistrationPrompt,
     triggerAiVerificationPrompt,
     triggerAiTopUpModal
 } from '../services/geminiService';
+import { isRootSuperAdminEmail } from '../types/aiGovernance';
 import { recordLearnedAiKnowledge } from '../services/smartLocalAiEngine';
 import { godAIKnowledgeEngine } from '../new_engine/ai/GodAIKnowledgeEngine';
 import { 
@@ -42,8 +68,20 @@ import {
 } from '../services/crossModuleAnalysisService';
 import { toast } from 'sonner';
 import ResizableDivider from './common/ResizableDivider';
+import AdaptiveOverflowBar, { type AdaptiveBarItem } from './common/AdaptiveOverflowBar';
 import { safeStorage } from '../services/storageService';
 
+export type AiAnalystTab =
+    | 'agro'
+    | 'diagnostics'
+    | 'phenology_weather'
+    | 'market'
+    | 'cross_module'
+    | 'credits'
+    | 'god_mode'
+    | 'feedback_agent';
+
+export type AiAnalystInputTab = AiAnalystTab | 'global';
 
 interface AiAnalystViewProps {
   onSearch: (query: string) => void;
@@ -66,8 +104,8 @@ interface AiAnalystViewProps {
   organizations?: Organization[];
   crops?: Crop[];
   forwardedPartnerData?: any;
-  initialTab?: 'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics';
-  onTabChange?: (tab: 'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics') => void;
+  initialTab?: AiAnalystInputTab;
+  onTabChange?: (tab: AiAnalystTab) => void;
   inventoryItems?: InventoryItem[];
   stockTransactions?: StockTransaction[];
   nutritionPlans?: NutritionPlan[];
@@ -75,12 +113,16 @@ interface AiAnalystViewProps {
   workAssignments?: WorkAssignment[];
   dailyLogs?: DailyLogEntry[];
   harvestEvents?: HarvestEvent[];
+  harvestEntries?: HarvestEntry[];
   accounts?: Account[];
   activeOrgId?: string | null;
   currentUser?: User | null;
+  canSeeSuperAdminAi?: boolean;
   onAddTask?: (task: any) => void;
   onAddPost?: (post: Partial<import('../types').ForumPost>) => void;
   onNavigateToCommunicator?: () => void;
+  onNavigateMode?: (mode: AppMode) => void;
+  onOpenFeedbackModal?: () => void;
   onUpdateUser?: (updated: User) => void;
   onOpenRegistration?: () => void;
   onOpenVerification?: () => void;
@@ -118,33 +160,76 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
         initialTab, onTabChange
     } = props;
 
-    const [activeTab, setActiveTab] = useState<'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics'>(() => {
-        if (props.personalOnly && initialTab && ['cross_module', 'global', 'market'].includes(initialTab)) {
+    // Role & Package access permissions
+    const isSuperAdmin = useMemo(() => {
+        if (props.canSeeSuperAdminAi) return true;
+        if (isRootSuperAdminEmail(props.currentUser?.email)) return true;
+        const userRoles = props.currentUser?.roles || [];
+        return userRoles.some((r) => {
+            const upper = String(r).toUpperCase();
+            return upper === 'ROOT_SUPER_ADMIN' || upper === 'SUPER_ADMIN' || upper === 'SYSTEM_ADMIN';
+        });
+    }, [props.canSeeSuperAdminAi, props.currentUser]);
+
+    const hasEnterpriseAccess = !props.personalOnly || isSuperAdmin;
+    const isGuestUser = !props.currentUser || Boolean(props.currentUser.isGuest);
+    const aiQuota = useMemo(() => getEffectiveUserAiQuota(props.currentUser), [props.currentUser]);
+    const isUnlimitedUser = useMemo(
+        () => isUnlimitedPrivilegeUser(props.currentUser) || Boolean(aiQuota.isUnlimited),
+        [props.currentUser, aiQuota]
+    );
+
+    const normalizeTab = (tab?: AiAnalystInputTab): AiAnalystTab => {
+        if (!tab) return 'agro';
+        if (tab === 'global') return hasEnterpriseAccess ? 'market' : 'diagnostics';
+        if ((tab === 'god_mode' || tab === 'feedback_agent') && !isSuperAdmin) {
+            return 'agro';
+        }
+        if (!hasEnterpriseAccess && (tab === 'cross_module' || tab === 'market')) {
             return 'diagnostics';
         }
-        return initialTab || 'agro';
-    });
+        return tab;
+    };
+
+    const [activeTab, setActiveTab] = useState<AiAnalystTab>(() => normalizeTab(initialTab));
+    const [phenologySubTab, setPhenologySubTab] = useState<'tissue' | 'weather'>('tissue');
+    const [isSpatialModalOpen, setIsSpatialModalOpen] = useState(false);
+    const [selectedSpatialSectorId, setSelectedSpatialSectorId] = useState<string>('ALL');
+
+    const sectorFeatures = useMemo(
+        () =>
+            (mapProps?.plantationFeatures || []).filter(
+                (f) => f.type === 'area' || f.type === 'sector' || f.type === 'boundary'
+            ),
+        [mapProps?.plantationFeatures]
+    );
 
     useEffect(() => {
-        if (props.personalOnly && ['cross_module', 'global', 'market'].includes(activeTab)) {
+        if (!isSuperAdmin && (activeTab === 'god_mode' || activeTab === 'feedback_agent')) {
+            setActiveTab('agro');
+        } else if (!hasEnterpriseAccess && (activeTab === 'cross_module' || activeTab === 'market')) {
             setActiveTab('diagnostics');
         }
-    }, [props.personalOnly, activeTab]);
+    }, [hasEnterpriseAccess, isSuperAdmin, activeTab]);
 
     useEffect(() => {
         if (initialTab) {
-            if (props.personalOnly && ['cross_module', 'global', 'market'].includes(initialTab)) {
-                setActiveTab('diagnostics');
-            } else {
-                setActiveTab(initialTab);
-            }
+            setActiveTab(normalizeTab(initialTab));
         }
-    }, [initialTab, props.personalOnly]);
+    }, [initialTab, hasEnterpriseAccess, isSuperAdmin]);
 
-    const handleTabChange = (tab: 'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics') => {
-        setActiveTab(tab);
-        if (onTabChange) onTabChange(tab);
+    const handleTabChange = (tab: AiAnalystInputTab) => {
+        const normalized = normalizeTab(tab);
+        setActiveTab(normalized);
+        if (onTabChange) onTabChange(normalized);
     };
+
+    const isFullWidthTab =
+        activeTab === 'diagnostics' ||
+        activeTab === 'phenology_weather' ||
+        activeTab === 'credits' ||
+        activeTab === 'god_mode' ||
+        activeTab === 'feedback_agent';
 
     // Operational Cross-Module State
     const [crossConfig, setCrossConfig] = useState<AiAnalysisScheduleConfig>(getSavedAnalysisConfig());
@@ -225,12 +310,22 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
 
     useEffect(() => {
         if (forwardedPartnerData) {
-            const targetTab = forwardedPartnerData.type === 'market' ? 'market' : 'global';
-            handleTabChange(targetTab);
+            handleTabChange('market');
             if (forwardedPartnerData.type === 'market') {
-                setSearchQuery("Provide comprehensive market intelligence and trade analytics for local and export corridors.");
+                setSearchQuery(
+                    isKa
+                        ? 'მიაწოდე სრული ბაზრისა და საექსპორტო მიმართულებების ანალიზი.'
+                        : 'Provide comprehensive market intelligence and trade analytics for local and export corridors.'
+                );
             } else {
-                setSearchQuery(`Analyze strategic partnership viability with ${forwardedPartnerData.name || 'identified entity'} in ${forwardedPartnerData.region || 'the target region'}. Crops: ${forwardedPartnerData.crops?.join(', ') || 'N/A'}.`);
+                if (forwardedPartnerData.region) {
+                    setRegionSearch(forwardedPartnerData.region);
+                }
+                setSearchQuery(
+                    isKa
+                        ? `გააანალიზე ბაზრისა და პარტნიორობის პერსპექტივა: ${forwardedPartnerData.name || 'კომპანია'} (${forwardedPartnerData.region || 'საქართველო'}). კულტურები: ${forwardedPartnerData.crops?.join(', ') || 'ზოგადი'}.`
+                        : `Analyze market & strategic partnership viability with ${forwardedPartnerData.name || 'identified entity'} in ${forwardedPartnerData.region || 'the target region'}. Crops: ${forwardedPartnerData.crops?.join(', ') || 'N/A'}.`
+                );
             }
         }
     }, [forwardedPartnerData]);
@@ -589,71 +684,127 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
 
     const handleSearchSubmit = (e: React.FormEvent) => { e.preventDefault(); if (searchQuery.trim()) onSearch(searchQuery); };
     
-    const TabButton = ({ id, label, icon }: { id: typeof activeTab, label: string, icon: React.ReactNode }) => (
-        <button
-            onClick={() => handleTabChange(id)}
-            className={`flex-1 flex items-center justify-center gap-2 p-3 text-sm font-semibold transition-colors border-b-2 ${activeTab === id ? 'border-green-600 text-green-700' : 'border-transparent text-gray-500 hover:bg-gray-100'}`}
-        >
-            {icon}
-            <span className="hidden sm:inline">{label}</span>
-        </button>
-    );
+    const totalRemainingCredits = isUnlimitedUser
+        ? Infinity
+        : (aiAccessGate.dailyRemaining || 0) +
+          (aiAccessGate.subscriptionRemaining || 0) +
+          (aiAccessGate.paidRemaining || 0);
+
+    const activeTierLabel = isSuperAdmin
+        ? isKa ? 'სუპერ ადმინი · სრული წვდომა' : 'Super Admin · Full Access'
+        : isUnlimitedUser
+            ? isKa ? 'შეუზღუდავი პაკეტი' : 'Unlimited Tier'
+            : aiQuota.subscriptionTier && aiQuota.subscriptionTier !== 'none'
+                ? aiQuota.subscriptionTier.replace(/_/g, ' ').toUpperCase()
+                : (aiQuota.aiCreditsBalance || 0) > 0
+                    ? isKa ? 'კრედიტ პაკეტი' : 'Credit Pack'
+                    : isGuestUser
+                        ? isKa ? 'სტუმარი (შეზღუდული)' : 'Guest (Limited)'
+                        : isKa ? 'სტანდარტული უფასო' : 'Standard Free';
+
+    const navItems: AdaptiveBarItem[] = [
+        {
+            id: 'agro',
+            label: isKa ? 'აგრო დამგეგმავი' : (t('ai.agro_intel') || 'Agro Planner'),
+            icon: <BeakerIcon className="h-4 w-4 shrink-0" />,
+            active: activeTab === 'agro',
+            onClick: () => handleTabChange('agro')
+        },
+        {
+            id: 'diagnostics',
+            label: isKa ? 'დიაგნოსტიკა' : 'Diagnostics',
+            icon: <Stethoscope className="h-4 w-4 text-emerald-600 shrink-0" />,
+            active: activeTab === 'diagnostics',
+            onClick: () => handleTabChange('diagnostics')
+        },
+        {
+            id: 'phenology_weather',
+            label: isKa ? 'ფენოლოგია & ამინდი' : 'Phenology & Weather',
+            icon: <Leaf className="h-4 w-4 text-emerald-600 shrink-0" />,
+            active: activeTab === 'phenology_weather',
+            onClick: () => handleTabChange('phenology_weather')
+        },
+        ...(hasEnterpriseAccess
+            ? ([
+                  {
+                      id: 'market',
+                      label: isKa ? 'ბაზარი & გლობალური' : 'Market & Global',
+                      icon: <ChartBarIcon className="h-4 w-4 text-indigo-600 shrink-0" />,
+                      active: activeTab === 'market',
+                      onClick: () => handleTabChange('market')
+                  },
+                  {
+                      id: 'cross_module',
+                      label: isKa ? 'ოპერაციული აუდიტი' : 'Operational Audit',
+                      icon: <ClockIcon className="h-4 w-4 text-emerald-600 shrink-0" />,
+                      active: activeTab === 'cross_module',
+                      onClick: () => handleTabChange('cross_module')
+                  }
+              ] as AdaptiveBarItem[])
+            : []),
+        {
+            id: 'credits',
+            label: isKa ? 'AI კრედიტები' : 'AI Credits',
+            icon: <Coins className="h-4 w-4 text-amber-600 shrink-0" />,
+            badge: isUnlimitedUser ? '∞' : isGuestUser ? undefined : totalRemainingCredits,
+            active: activeTab === 'credits',
+            onClick: () => handleTabChange('credits')
+        },
+        ...(isSuperAdmin
+            ? ([
+                  {
+                      id: 'god_mode',
+                      label: isKa ? 'AI Router & God Mode' : 'AI Router & God Mode',
+                      icon: <ShieldCheck className="h-4 w-4 text-violet-600 shrink-0" />,
+                      active: activeTab === 'god_mode',
+                      onClick: () => handleTabChange('god_mode')
+                  },
+                  {
+                      id: 'feedback_agent',
+                      label: isKa ? 'Feedback AI აგენტი' : 'Feedback AI Agent',
+                      icon: <Bot className="h-4 w-4 text-sky-600 shrink-0" />,
+                      active: activeTab === 'feedback_agent',
+                      onClick: () => handleTabChange('feedback_agent')
+                  }
+              ] as AdaptiveBarItem[])
+            : [])
+    ];
 
     return (
         <div className="flex flex-col h-full relative">
-            {/* Switcher Button: 100% Map vs 100% Panel (Mobile & Tablet only) */}
-            <div className="lg:hidden absolute top-2.5 right-2.5 z-[1005] flex items-center gap-1.5">
-                <button 
-                    type="button"
-                    onClick={handleToggleViewMode}
-                    className="px-3.5 py-2 bg-slate-900/95 hover:bg-black text-white rounded-2xl shadow-xl flex items-center gap-2 border border-slate-700/80 backdrop-blur-md active:scale-95 transition-all text-xs font-black uppercase tracking-wider cursor-pointer"
-                    title={viewMode === 'map' ? (isKa ? "პანელზე დაბრუნება" : "Back to Panel") : (isKa ? "მხოლოდ რუკის ჩვენება" : "Switch to Map View")}
-                >
-                    {viewMode === 'map' ? (
-                        <>
-                            <SparklesIcon className="w-4 h-4 text-emerald-400 shrink-0" />
-                            <span>{isKa ? 'პანელი' : 'Only Panel'}</span>
-                        </>
-                    ) : (
-                        <>
-                            <MapIcon className="w-4 h-4 text-emerald-400 shrink-0" />
-                            <span>{isKa ? 'მხოლოდ რუკა' : 'Only Map'}</span>
-                        </>
-                    )}
-                </button>
-            </div>
+            <div className="bg-white border-b border-slate-200 flex-shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex-1 min-w-0">
+                        <AdaptiveOverflowBar
+                            variant="underline"
+                            stretch={false}
+                            gap={2}
+                            menuButtonTitle={isKa ? 'AI მოდულების მენიუ' : 'AI modules menu'}
+                            items={navItems}
+                        />
+                    </div>
 
-            <div className="bg-white border-b flex-shrink-0">
-                <div className="flex items-center">
-                    <TabButton id="agro" label={t('ai.agro_intel')} icon={<BeakerIcon className="h-5 w-5" />} />
-                    <TabButton id="diagnostics" label={isKa ? 'დიაგნოსტიკა & კლინიკა' : 'Diagnostics & Clinical Tools'} icon={<Stethoscope className="h-5 w-5 text-emerald-600" />} />
-                    {!props.personalOnly && (
-                        <>
-                            <TabButton id="cross_module" label={isKa ? 'ოპერაციული ანალიზი & განრიგი' : 'Operational Anomaly & Schedule'} icon={<ClockIcon className="h-5 w-5 text-emerald-600" />} />
-                            <TabButton id="global" label={t('ai.global_intel')} icon={<SparklesIcon className="h-5 w-5" />} />
-                            <TabButton id="market" label={t('ai.market_analysis')} icon={<ChartBarIcon className="h-5 w-5" />} />
-                        </>
+                    {/* Tablet/Mobile Map vs Panel Switcher - Only for split map tabs */}
+                    {!isFullWidthTab && (
+                        <button 
+                            type="button"
+                            onClick={handleToggleViewMode}
+                            className="flex lg:hidden items-center gap-1.5 px-3 py-1.5 my-1.5 mr-2 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-black text-white border border-slate-700 transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                            title={viewMode === 'map' ? (isKa ? 'პანელზე დაბრუნება' : 'Back to Panel') : (isKa ? 'რუკის ჩვენება' : 'Show Map')}
+                        >
+                            {viewMode === 'map' ? (
+                                <>
+                                    <SparklesIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    <span>{isKa ? 'პანელი' : 'Panel'}</span>
+                                </>
+                            ) : (
+                                <>
+                                    <MapIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    <span>{isKa ? 'რუკა' : 'Map'}</span>
+                                </>
+                            )}
+                        </button>
                     )}
-
-                    {/* Tablet/Mobile Map / Panel Switcher Button - Hidden on PC */}
-                    <button 
-                        type="button"
-                        onClick={handleToggleViewMode}
-                        className="flex lg:hidden items-center gap-1.5 px-3 py-1.5 my-1.5 mr-2 rounded-xl text-[10px] font-black uppercase tracking-wider bg-slate-900 hover:bg-black text-white border border-slate-700 active:scale-95 transition-all shrink-0 cursor-pointer self-center"
-                        title={viewMode === 'map' ? (isKa ? "პანელზე დაბრუნება" : "Back to Panel") : (isKa ? "მხოლოდ რუკის ჩვენება" : "Switch to Map View")}
-                    >
-                        {viewMode === 'map' ? (
-                            <>
-                                <SparklesIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                <span>{isKa ? 'პანელი' : 'Only Panel'}</span>
-                            </>
-                        ) : (
-                            <>
-                                <MapIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                <span>{isKa ? 'მხოლოდ რუკა' : 'Only Map'}</span>
-                            </>
-                        )}
-                    </button>
                 </div>
             </div>
 
@@ -665,6 +816,7 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                         currentUser={props.currentUser}
                         sectorOptions={props.personalOnly ? [] : (Array.from(new Set((props.mapProps?.plantationFeatures || []).map((f: any) => f?.name).filter(Boolean))) as string[])}
                         onAddTask={props.personalOnly ? undefined : props.onAddTask}
+                        onRequestConsultation={() => setIsBookingModalOpen(true)}
                         onAddNutritionPlan={
                             props.personalOnly
                                 ? undefined
@@ -679,6 +831,386 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                         : undefined
                         }
                     />
+                </div>
+            ) : activeTab === 'phenology_weather' ? (
+                <div className="flex-1 overflow-y-auto bg-slate-50">
+                    <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-5">
+                        {/* Clean Minimalist Sub-Switcher */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl p-4">
+                            <div className="min-w-0">
+                                <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                                    {phenologySubTab === 'tissue'
+                                        ? (isKa ? 'AI ქსოვილისა და 4-სეზონიანი ფენოლოგიის ანალიზი' : 'AI Plant Tissue & 4-Season Phenology')
+                                        : (isKa ? 'AI ამინდის სადგური და აგრო-პროგნოზი' : 'AI Weather Station & Agro Forecast')}
+                                </h2>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                    {phenologySubTab === 'tissue'
+                                        ? (isKa ? 'ფენოლოგიური ეტაპების, სექტორის კამერებისა და მცენარის მდგომარეობის AI შეფასება.' : 'Seasonal phenology tracking, sector camera frames, and plant health intelligence.')
+                                        : (isKa ? 'მიკროკლიმატის მონიტორინგი, ყინვისა და ნალექის რისკების AI ანალიზი.' : 'Microclimate telemetry, frost alerts, and spray-window AI insights.')}
+                                </p>
+                            </div>
+                            <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/80 shrink-0 self-start sm:self-center">
+                                <button
+                                    type="button"
+                                    onClick={() => setPhenologySubTab('tissue')}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                        phenologySubTab === 'tissue'
+                                            ? 'bg-white text-slate-900 shadow-xs'
+                                            : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                >
+                                    <Leaf className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>{isKa ? '4-სეზონიანი ფენოლოგია' : '4-Season Phenology'}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setPhenologySubTab('weather')}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                        phenologySubTab === 'weather'
+                                            ? 'bg-white text-slate-900 shadow-xs'
+                                            : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                >
+                                    <CloudRain className="w-3.5 h-3.5 text-sky-600" />
+                                    <span>{isKa ? 'AI ამინდის სადგური' : 'AI Weather Station'}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {phenologySubTab === 'tissue' ? (
+                            hasEnterpriseAccess ? (
+                                <AiPlantTissueAnalysisPanel
+                                    orgId={props.activeOrgId || 'global'}
+                                    currentUser={props.currentUser}
+                                    plantationFeatures={mapProps?.plantationFeatures || []}
+                                    soilAnalysisResult={props.soilAnalysisResult}
+                                    nutritionPlans={props.nutritionPlans || []}
+                                    planExecutions={props.planExecutions || []}
+                                    workAssignments={props.workAssignments || []}
+                                    dailyLogs={props.dailyLogs || []}
+                                    harvestEvents={props.harvestEvents || []}
+                                    harvestEntries={props.harvestEntries || []}
+                                    variant="inline"
+                                    theme="light"
+                                />
+                            ) : (
+                                <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center max-w-xl mx-auto space-y-3">
+                                    <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 flex items-center justify-center mx-auto">
+                                        <Lock className="w-5 h-5" />
+                                    </div>
+                                    <h3 className="text-base font-bold text-slate-900">
+                                        {isKa ? 'საჭიროა აქტიური მეურნეობა ან პაკეტი' : 'Active Farm Workspace or Package Required'}
+                                    </h3>
+                                    <p className="text-xs text-slate-600 leading-relaxed">
+                                        {isKa
+                                            ? '4-სეზონიანი ფენოლოგიისა და ქსოვილის AI ანალიზი უკავშირდება თქვენი მეურნეობის სექტორებსა და კამერებს. გააქტიურეთ კომპანია ან შეამოწმეთ AI პაკეტები.'
+                                            : '4-Season Phenology & Plant Tissue AI connects to your farm sectors and cameras. Activate a farm organization or view available AI packages.'}
+                                    </p>
+                                    <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setPhenologySubTab('weather')}
+                                            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+                                        >
+                                            {isKa ? 'გადასვლა AI ამინდზე' : 'Open AI Weather'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleTabChange('credits')}
+                                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                                        >
+                                            {isKa ? 'პაკეტების ნახვა' : 'View Packages'}
+                                        </button>
+                                    </div>
+                                </div>
+                            )
+                        ) : (
+                            <WeatherStationWidget
+                                onNavigateMode={(mode) => props.onNavigateMode?.(mode as AppMode)}
+                                plantationFeatures={mapProps?.plantationFeatures || []}
+                                activeOrgId={props.activeOrgId}
+                            />
+                        )}
+                    </div>
+                </div>
+            ) : activeTab === 'credits' ? (
+                <div className="flex-1 overflow-y-auto bg-slate-50">
+                    <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-5">
+                        {/* Top Balance & Access Summary */}
+                        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                                <div>
+                                    <h2 className="text-lg font-bold text-slate-900">
+                                        {isKa ? 'AI კრედიტები და წვდომის ცენტრი' : 'AI Credits & Access Center'}
+                                    </h2>
+                                    <p className="text-xs text-slate-500 mt-1">
+                                        {isKa
+                                            ? 'მართეთ AI ტოკენების ბალანსი და ნახეთ, რომელი მოდულებია გააქტიურებული თქვენი როლისა და პაკეტის მიხედვით.'
+                                            : 'Manage your AI token balance and view which tools are enabled for your role and active plan.'}
+                                    </p>
+                                </div>
+                                {isGuestUser ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => (props.onOpenRegistration ? props.onOpenRegistration() : triggerAiRegistrationPrompt())}
+                                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                    >
+                                        {isKa ? 'რეგისტრაცია / შესვლა' : 'Register / Sign In'}
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => (props.onOpenAiTopUp ? props.onOpenAiTopUp() : triggerAiTopUpModal())}
+                                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                    >
+                                        <Coins className="w-4 h-4" />
+                                        <span>{isKa ? 'ბალანსის შევსება / პაკეტები' : 'Top Up / Manage Plans'}</span>
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+                                    <p className="text-[11px] font-medium text-slate-500">
+                                        {isKa ? 'ხელმისაწვდომი ბალანსი' : 'Available Balance'}
+                                    </p>
+                                    <p className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
+                                        {isUnlimitedUser ? '∞' : isGuestUser ? '0' : totalRemainingCredits}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                                        {isUnlimitedUser
+                                            ? (isKa ? 'შეუზღუდავი ადმინ/პრო წვდომა' : 'Unlimited privileged access')
+                                            : isGuestUser
+                                                ? (isKa ? 'საჭიროა რეგისტრაცია' : 'Registration required')
+                                                : (isKa
+                                                    ? `დღიური: ${aiAccessGate.dailyRemaining} · პაკეტი: ${aiAccessGate.subscriptionRemaining + aiAccessGate.paidRemaining}`
+                                                    : `Daily: ${aiAccessGate.dailyRemaining} · Pack: ${aiAccessGate.subscriptionRemaining + aiAccessGate.paidRemaining}`)}
+                                    </p>
+                                </div>
+                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+                                    <p className="text-[11px] font-medium text-slate-500">
+                                        {isKa ? 'აქტიური პაკეტი / სტატუსი' : 'Active Plan / Tier'}
+                                    </p>
+                                    <p className="text-sm font-bold text-slate-900 mt-1.5 truncate">{activeTierLabel}</p>
+                                    <p className="text-[11px] text-slate-500 mt-1 truncate">
+                                        {(props.currentUser?.roles || []).length > 0
+                                            ? (props.currentUser?.roles || []).join(', ')
+                                            : (isKa ? 'როლი არ არის არჩეული' : 'No role assigned')}
+                                    </p>
+                                </div>
+                                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80">
+                                    <p className="text-[11px] font-medium text-slate-500">
+                                        {isKa ? 'დღიური უფასო ლიმიტი' : 'Daily Free Allowance'}
+                                    </p>
+                                    <p className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
+                                        {isUnlimitedUser ? '∞' : `${aiAccessGate.dailyRemaining}/${aiQuota.dailyFreeLimit ?? 3}`}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 mt-1">
+                                        {isKa ? 'ივსება ყოველდღე 00:00 (თბილისი)' : 'Resets daily at 00:00 (Tbilisi)'}
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Role & Package AI Tool Matrix */}
+                        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                            <h3 className="text-sm font-bold text-slate-900">
+                                {isKa ? 'AI მოდულების წვდომა როლისა და პაკეტის მიხედვით' : 'AI Module Access by Role & Plan'}
+                            </h3>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {[
+                                    {
+                                        tab: 'agro' as AiAnalystTab,
+                                        title: isKa ? 'აგრო დამგეგმავი & სექტორის AI' : 'Agro Planner & Sector Spatial AI',
+                                        desc: isKa ? '50 კმ კულტურების შერჩევა და რუკის სექტორების სივრცითი ანალიზი.' : '50 km crop suitability and map sector spatial analysis.',
+                                        cost: isKa ? '1 ტოკენი' : '1 token',
+                                        unlocked: !isGuestUser
+                                    },
+                                    {
+                                        tab: 'diagnostics' as AiAnalystTab,
+                                        title: isKa ? 'დიაგნოსტიკა (დაავადება, დოკუმენტი, ფოტო)' : 'Diagnostics (Disease, Labs, Photo)',
+                                        desc: isKa ? 'დაავადებების შეფასება, ლაბორატორიული ანალიზები და აგრონომის ჩანაწერები.' : 'Disease assessment, lab document OCR, and agronomist records.',
+                                        cost: isKa ? '1 ტოკენი' : '1 token',
+                                        unlocked: !isGuestUser
+                                    },
+                                    {
+                                        tab: 'phenology_weather' as AiAnalystTab,
+                                        title: isKa ? '4-სეზონიანი ფენოლოგია & AI ამინდი' : '4-Season Phenology & AI Weather',
+                                        desc: isKa ? 'მცენარის ქსოვილის ფოტო-ანალიზი და აგრო-ამინდის სადგური.' : 'Seasonal plant tissue vision and microclimate weather intelligence.',
+                                        cost: isKa ? '1 ტოკენი / უფასო' : '1 token / Free',
+                                        unlocked: hasEnterpriseAccess || !isGuestUser
+                                    },
+                                    {
+                                        tab: 'market' as AiAnalystTab,
+                                        title: isKa ? 'ბაზრისა და გლობალური ანალიტიკა' : 'Market & Global Intelligence',
+                                        desc: isKa ? 'საექსპორტო ფასები, მოთხოვნა და რეგიონული რეესტრის სინთეზი.' : 'Export prices, demand trends, and regional registry synthesis.',
+                                        cost: isKa ? '1 ტოკენი' : '1 token',
+                                        unlocked: hasEnterpriseAccess
+                                    },
+                                    {
+                                        tab: 'cross_module' as AiAnalystTab,
+                                        title: isKa ? 'ოპერაციული AI აუდიტი' : 'Cross-Module Operational Audit',
+                                        desc: isKa ? 'საწყობის, კვების, სამუშაოებისა და ფინანსების ანომალიების აღმოჩენა.' : 'Multi-module anomaly checks across stock, agronomy, labor, and finance.',
+                                        cost: isKa ? '2 ტოკენი' : '2 tokens',
+                                        unlocked: hasEnterpriseAccess
+                                    },
+                                    ...(isSuperAdmin
+                                        ? [
+                                              {
+                                                  tab: 'god_mode' as AiAnalystTab,
+                                                  title: 'AI Router & God Mode',
+                                                  desc: isKa ? 'მოდელების როუტერი, ცოდნის ბაზა და სისტემური არქივი (მხოლოდ სუპერ ადმინი).' : 'Model routing, knowledge base, and archive (Super Admin only).',
+                                                  cost: isKa ? 'სისტემური' : 'System',
+                                                  unlocked: true
+                                              },
+                                              {
+                                                  tab: 'feedback_agent' as AiAnalystTab,
+                                                  title: isKa ? 'Feedback AI აგენტი' : 'Feedback AI Agent',
+                                                  desc: isKa ? 'შეტყობინებების ცენტრი და უკუკავშირის AI დამუშავება (მხოლოდ სუპერ ადმინი).' : 'Feedback message center and AI triage (Super Admin only).',
+                                                  cost: isKa ? 'სისტემური' : 'System',
+                                                  unlocked: true
+                                              }
+                                          ]
+                                        : [])
+                                ].map((item) => (
+                                    <div
+                                        key={item.tab}
+                                        className="p-4 rounded-xl border border-slate-200 flex items-start justify-between gap-3 bg-white hover:border-slate-300 transition-colors"
+                                    >
+                                        <div className="min-w-0 space-y-1">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="text-xs font-bold text-slate-900">{item.title}</span>
+                                                <span
+                                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                                                        item.unlocked
+                                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                                    }`}
+                                                >
+                                                    {item.unlocked ? (
+                                                        <CheckCircle2 className="w-3 h-3" />
+                                                    ) : (
+                                                        <Lock className="w-3 h-3" />
+                                                    )}
+                                                    {item.unlocked
+                                                        ? (isKa ? 'აქტიური' : 'Active')
+                                                        : (isKa ? 'კომპანია / პაკეტი' : 'Org / Plan')}
+                                                </span>
+                                            </div>
+                                            <p className="text-xs text-slate-500 leading-relaxed">{item.desc}</p>
+                                            <p className="text-[11px] font-medium text-slate-400 tabular-nums">{item.cost}</p>
+                                        </div>
+                                        {item.unlocked && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleTabChange(item.tab)}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 shrink-0 cursor-pointer whitespace-nowrap"
+                                            >
+                                                <span>{isKa ? 'გახსნა' : 'Open'}</span>
+                                                <ArrowUpRight className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Credit Packs & Subscriptions Preview */}
+                        {!isUnlimitedUser && (
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <h3 className="text-sm font-bold text-slate-900">
+                                            {isKa ? 'ერთჯერადი კრედიტ პაკეტები' : 'One-Time Credit Packs'}
+                                        </h3>
+                                        <span className="text-[11px] text-slate-400">{isKa ? 'ვადა არ გასდის' : 'Never expires'}</span>
+                                    </div>
+                                    <div className="space-y-2">
+                                        {DEFAULT_AI_CREDIT_PACKS.map((pack) => (
+                                            <div
+                                                key={pack.id}
+                                                className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200/80 bg-slate-50/60"
+                                            >
+                                                <div className="min-w-0">
+                                                    <p className="text-xs font-bold text-slate-900">
+                                                        {isKa ? pack.nameKa : pack.name} ·{' '}
+                                                        <span className="text-emerald-700 tabular-nums">{pack.credits} AI</span>
+                                                    </p>
+                                                    <p className="text-[11px] text-slate-500 truncate">
+                                                        {isKa ? pack.descriptionKa : pack.description}
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => (props.onOpenAiTopUp ? props.onOpenAiTopUp() : triggerAiTopUpModal())}
+                                                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold tabular-nums shrink-0 cursor-pointer whitespace-nowrap"
+                                                >
+                                                    {pack.priceGel} ₾
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <h3 className="text-sm font-bold text-slate-900">
+                                            {isKa ? 'თვიური გამოწერის პაკეტები' : 'Monthly AI Subscriptions'}
+                                        </h3>
+                                        <span className="text-[11px] text-slate-400">{isKa ? 'განახლებადი' : 'Monthly refresh'}</span>
+                                    </div>
+                                    <div className="space-y-2">
+                                        {DEFAULT_AI_SUBSCRIPTION_PLANS.slice(0, 4).map((plan) => (
+                                            <div
+                                                key={plan.id}
+                                                className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200/80 bg-slate-50/60"
+                                            >
+                                                <div className="min-w-0">
+                                                    <p className="text-xs font-bold text-slate-900 truncate">
+                                                        {isKa ? plan.nameKa : plan.name} ·{' '}
+                                                        <span className="text-indigo-700 tabular-nums">
+                                                            {plan.isUnlimited ? '∞' : `${plan.tokenAllowance} AI`}
+                                                        </span>
+                                                    </p>
+                                                    <p className="text-[11px] text-slate-500 truncate">
+                                                        {isKa ? plan.descriptionKa : plan.description}
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => (props.onOpenAiTopUp ? props.onOpenAiTopUp() : triggerAiTopUpModal())}
+                                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold tabular-nums shrink-0 cursor-pointer whitespace-nowrap"
+                                                >
+                                                    {plan.priceGel} ₾/{isKa ? 'თვე' : 'mo'}
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            ) : activeTab === 'god_mode' && isSuperAdmin ? (
+                <div className="flex-1 overflow-y-auto bg-slate-50 p-4 sm:p-6">
+                    <div className="max-w-7xl mx-auto">
+                        <AiRouterAndGodModePanel
+                            currentUser={props.currentUser || null}
+                            organizations={organizations}
+                            variant="root_god_mode"
+                            isKa={isKa}
+                        />
+                    </div>
+                </div>
+            ) : activeTab === 'feedback_agent' && isSuperAdmin ? (
+                <div className="flex-1 overflow-y-auto bg-slate-50 p-4 sm:p-6">
+                    <div className="max-w-7xl mx-auto">
+                        <FeedbackAiAgentHub
+                            currentUser={props.currentUser || null}
+                            onNavigateMode={props.onNavigateMode}
+                            onOpenFeedbackModal={props.onOpenFeedbackModal}
+                        />
+                    </div>
                 </div>
             ) : (
             <div className="flex-1 overflow-hidden flex flex-col lg:flex-row h-full w-full bg-gray-100 relative">
@@ -851,139 +1383,213 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                     )}
 
                     
-                    {activeTab === 'global' && (
-                        <div className="p-6 space-y-6 animate-fade-in">
-                            <div>
-                                <h2 className="text-xl font-black text-slate-900 uppercase tracking-tight mb-1">{t('ai.global_intel')}</h2>
-                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-6">{t('ai.regional_distribution')}</p>
-                                
-                                <div className="space-y-4">
-                                    <form onSubmit={(e) => { e.preventDefault(); onSearch(searchQuery); }} className="relative">
+                    {activeTab === 'market' && (
+                        <div className="p-5 sm:p-6 space-y-5 animate-fade-in">
+                            {/* Section Header + Market Analytics Quick Launch */}
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                    <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                                        {isKa ? 'ბაზრისა და გლობალური ანალიტიკა' : 'Market & Global Intelligence'}
+                                    </h2>
+                                    <p className="text-xs text-slate-500 mt-1">
+                                        {isKa
+                                            ? 'გლობალური ფასების, საექსპორტო ტრენდებისა და შიდა რეგიონული რეესტრის ერთიანი ანალიზი.'
+                                            : 'Unified global market trends, pricing intelligence, and internal regional registry synthesis.'}
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={loading}
+                                    onClick={() => {
+                                        const regionLabel = regionSearch.trim() || (isKa ? 'საქართველო' : 'Georgia');
+                                        const marketPrompt = isKa
+                                            ? `ბაზრის ანალიტიკა (${regionLabel}): მიმდინარე აგრო-ბაზრის ფასები, მოთხოვნა-მიწოდების ტენდენციები, საექსპორტო კორიდორები და სეზონური რეკომენდაციები.`
+                                            : `Market Analytics (${regionLabel}): Current agricultural commodity prices, supply-demand trends, export corridors, and seasonal trade recommendations.`;
+                                        setSearchQuery(marketPrompt);
+                                        onSearch(marketPrompt);
+                                    }}
+                                    className="px-3 py-2 rounded-xl text-xs font-bold border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 disabled:opacity-50 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                    <ChartBarIcon className="w-4 h-4 shrink-0" />
+                                    <span>{isKa ? 'ბაზრის ანალიტიკა' : 'Market Analytics'}</span>
+                                </button>
+                            </div>
+
+                            {/* 1. Unified Global & Market AI Query */}
+                            <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                                <label className="block text-xs font-bold text-slate-800">
+                                    {isKa ? 'გლობალური და საბაზრო AI კითხვა' : 'Global & Market AI Query'}
+                                </label>
+                                <form
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        if (!searchQuery.trim()) return;
+                                        if (regionalData && regionSearch.trim()) {
+                                            const contextQuery = `[HYBRID MARKET & GLOBAL ANALYSIS]\nRegion: ${regionSearch}\nInternal Registry: ${regionalData.plantations} companies, ${regionalData.workers.total} workers.\nLocal Crops: ${regionalData.crops.map(c => c.name).join(', ') || 'General'}\n\nQuestion: ${searchQuery}`;
+                                            onSearch(contextQuery);
+                                        } else {
+                                            onSearch(searchQuery);
+                                        }
+                                    }}
+                                    className="flex gap-2"
+                                >
+                                    <div className="relative flex-1 min-w-0">
+                                        <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                                         <input
                                             type="text"
                                             value={searchQuery}
                                             onChange={(e) => setSearchQuery(e.target.value)}
-                                            placeholder="Ask global AI about trends, prices..."
-                                            className="w-full p-4 pr-12 bg-slate-50 border border-slate-100 rounded-2xl text-xs font-bold focus:ring-2 focus:ring-indigo-100 outline-none transition-all shadow-sm"
+                                            placeholder={
+                                                isKa
+                                                    ? 'მაგ: მოცვის საექსპორტო ფასები ევროპაში, მოთხოვნა...'
+                                                    : 'Ask about export prices, demand trends, trade corridors...'
+                                            }
+                                            className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none"
                                         />
-                                        <button type="submit" className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-indigo-600">
-                                            <SearchIcon size={20} />
-                                        </button>
-                                    </form>
-                                    
-                                    <p className="text-[9px] text-slate-400 italic">This analysis uses global data sources independently of internal registries.</p>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {activeTab === 'market' && (
-                        <div className="p-6 space-y-6 animate-fade-in">
-                            <div>
-                                <h2 className="text-xl font-black text-slate-900 uppercase tracking-tight mb-1">{t('ai.market_analysis')}</h2>
-                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-6">Internal Registry + Global AI Synthesis</p>
-                                
-                                <div className="relative mb-6">
-                                    <input 
-                                        type="text"
-                                        placeholder="Search Region for Combined Analysis..."
-                                        value={regionSearch}
-                                        onChange={e => setRegionSearch(e.target.value)}
-                                        className="w-full pl-12 pr-4 py-4 bg-slate-50 border border-slate-100 rounded-[1.5rem] text-xs font-black text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-100 outline-none transition-all"
-                                    />
-                                    <SearchIcon className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={20} />
-                                    <button 
-                                        onClick={handleRegionalSearch}
-                                        className="absolute right-2 top-1/2 -translate-y-1/2 bg-indigo-600 text-white px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-700 transition-all shadow-lg shadow-indigo-100"
+                                    </div>
+                                    <button
+                                        type="submit"
+                                        disabled={loading || !searchQuery.trim()}
+                                        className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                                     >
-                                        Analyze Hybrid
+                                        {loading ? <ArrowPathIcon className="w-4 h-4 animate-spin" /> : <SparklesIcon size={14} />}
+                                        <span>{isKa ? 'ანალიზი' : 'Analyze'}</span>
+                                    </button>
+                                </form>
+                            </div>
+
+                            {/* 2. Regional Internal Registry Context (Optional Hybrid Filter) */}
+                            <div className="p-4 bg-white border border-slate-200 rounded-2xl space-y-3">
+                                <div>
+                                    <h3 className="text-xs font-bold text-slate-800">
+                                        {isKa ? 'რეგიონული რეესტრის სინთეზი' : 'Regional Registry Synthesis'}
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500 mt-0.5">
+                                        {isKa
+                                            ? 'მიუთითეთ რეგიონი ან კომპანია შიდა მონაცემებისა და გლობალური ბაზრის შესადარებლად.'
+                                            : 'Filter a region or company to combine internal registry metrics with global market data.'}
+                                    </p>
+                                </div>
+                                <div className="flex gap-2">
+                                    <div className="relative flex-1 min-w-0">
+                                        <MapPinIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                                        <input
+                                            type="text"
+                                            placeholder={isKa ? 'მაგ: გურია, კახეთი, აჭარა...' : 'e.g. Guria, Kakheti, Adjara...'}
+                                            value={regionSearch}
+                                            onChange={e => setRegionSearch(e.target.value)}
+                                            onKeyDown={e => {
+                                                if (e.key === 'Enter' && regionSearch.trim()) {
+                                                    e.preventDefault();
+                                                    handleRegionalSearch();
+                                                }
+                                            }}
+                                            className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-indigo-500 outline-none"
+                                        />
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={handleRegionalSearch}
+                                        disabled={loading || !regionSearch.trim()}
+                                        className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                                    >
+                                        {isKa ? 'რეგიონის სინთეზი' : 'Run Hybrid'}
                                     </button>
                                 </div>
-                            </div>
 
-                            {regionalData && (
-                                <div className="space-y-6 animate-slide-up">
-                                    {/* Hybrid Intelligence UI elements */}
-                                    <div className="p-4 bg-indigo-900 text-white rounded-[2rem] border border-indigo-100 shadow-xl relative overflow-hidden">
-                                        <div className="absolute -right-4 -top-4 opacity-10">
-                                            <SparklesIcon size={80} />
+                                {regionalData && (
+                                    <div className="pt-2 space-y-3 border-t border-slate-100 animate-fade-in">
+                                        <div className="grid grid-cols-3 gap-2.5">
+                                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80">
+                                                <p className="text-[11px] font-medium text-slate-500">{isKa ? 'კომპანიები' : 'Companies'}</p>
+                                                <p className="text-lg font-extrabold text-slate-900 tabular-nums mt-0.5">{regionalData.plantations}</p>
+                                            </div>
+                                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80">
+                                                <p className="text-[11px] font-medium text-slate-500">{isKa ? 'მუშახელი' : 'Workers'}</p>
+                                                <p className="text-lg font-extrabold text-slate-900 tabular-nums mt-0.5">{regionalData.workers.total}</p>
+                                            </div>
+                                            <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200/80">
+                                                <p className="text-[11px] font-medium text-emerald-700">{isKa ? 'თავისუფალი' : 'Available'}</p>
+                                                <p className="text-lg font-extrabold text-emerald-800 tabular-nums mt-0.5">{regionalData.workers.free}</p>
+                                            </div>
                                         </div>
-                                        <div className="flex justify-between items-end relative z-10">
-                                            <div>
-                                                <p className="text-[8px] font-black text-indigo-300 uppercase tracking-widest mb-1">Internal Pulse</p>
-                                                <div className="flex gap-4">
-                                                    <div>
-                                                        <p className="text-xl font-black">{regionalData.plantations}</p>
-                                                        <p className="text-[8px] uppercase tracking-tighter opacity-70">Companies</p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-xl font-black">{regionalData.workers.total}</p>
-                                                        <p className="text-[8px] uppercase tracking-tighter opacity-70">Workers</p>
-                                                    </div>
+
+                                        {regionalData.crops.length > 0 && (
+                                            <div className="space-y-1.5">
+                                                <p className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+                                                    <PlantIcon size={13} className="text-emerald-600" />
+                                                    <span>{isKa ? 'რეგიონის კულტურები' : 'Registered Crops'}</span>
+                                                </p>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {regionalData.crops.slice(0, 6).map((c, i) => (
+                                                        <span key={i} className="px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 tabular-nums">
+                                                            {c.name}: {c.area} ha
+                                                        </span>
+                                                    ))}
                                                 </div>
                                             </div>
-                                            <div className="text-right">
-                                                <p className="text-[8px] font-black text-indigo-300 uppercase tracking-widest mb-1">AI Match</p>
-                                                <p className="text-sm font-black text-emerald-400">HIGH DEMAND</p>
-                                            </div>
-                                        </div>
-                                    </div>
+                                        )}
 
-                                    {/* Crop Distribution */}
-                                    <div className="bg-slate-50 p-4 rounded-[2rem] border border-slate-100">
-                                        <h4 className="text-[10px] font-black text-slate-800 uppercase tracking-widest mb-3 flex items-center gap-2">
-                                            <PlantIcon size={12} /> Registry Context
-                                        </h4>
-                                        <div className="flex flex-wrap gap-2">
-                                            {regionalData.crops.slice(0, 5).map((c, i) => (
-                                                <span key={i} className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-[9px] font-bold text-slate-600">
-                                                    {c.name}: {c.area}ha
-                                                </span>
-                                            ))}
-                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={handleExportReport}
+                                            className="w-full py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                        >
+                                            <ClipboardDocumentIcon size={14} />
+                                            <span>{isKa ? 'ანგარიშის ექსპორტი (.txt)' : 'Export Regional Report'}</span>
+                                        </button>
                                     </div>
+                                )}
+                            </div>
 
-                                    {/* AI Chat-like Assistant Trigger */}
-                                    <div className="border-t pt-6">
-                                        <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-4">Deep Intelligence Query</p>
-                                        <form onSubmit={(e) => {
-                                            e.preventDefault();
-                                            if (searchQuery.trim()) {
-                                                let contextQuery = `[HYBRID ANALYSIS REQUEST]\nRegion: ${regionSearch}\nInternal Data: ${regionalData.plantations} companies, ${regionalData.workers.total} workers.\nLocal Crops: ${regionalData.crops.map(c => c.name).join(', ')}\n\nUser Question: ${searchQuery}`;
-                                                onSearch(contextQuery);
-                                            }
-                                        }} className="relative">
-                                            <input
-                                                type="text"
-                                                value={searchQuery}
-                                                onChange={(e) => setSearchQuery(e.target.value)}
-                                                placeholder="Ask specifically about this hybrid context..."
-                                                className="w-full p-4 pr-12 bg-indigo-50/50 border border-indigo-100 rounded-2xl text-[10px] font-bold focus:ring-2 focus:ring-indigo-200 outline-none transition-all shadow-inner"
-                                            />
-                                            <button type="submit" className="absolute right-4 top-1/2 -translate-y-1/2 text-indigo-600 hover:text-indigo-800">
-                                                <SearchIcon size={18} />
-                                            </button>
-                                        </form>
-                                    </div>
-
-                                    <button 
-                                        onClick={handleExportReport}
-                                        className="w-full py-4 bg-white border border-slate-200 text-slate-800 rounded-[2rem] font-black text-[10px] uppercase tracking-widest hover:bg-slate-50 transition-all flex items-center justify-center gap-2"
-                                    >
-                                        <ClipboardDocumentIcon size={14} /> Full Intel Export
-                                    </button>
+                            {/* Loading / Error / Unified AI Result */}
+                            {loading && (
+                                <div className="p-5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-center gap-2.5 text-xs font-semibold text-slate-600">
+                                    <ArrowPathIcon className="w-4 h-4 text-indigo-600 animate-spin" />
+                                    <span>{isKa ? 'მიმდინარეობს ბაზრის AI ანალიზი...' : 'Running market & global AI analysis...'}</span>
                                 </div>
                             )}
 
-                            {analysisResult && (
-                                <div className="space-y-4 animate-slide-up bg-indigo-50/20 p-6 rounded-[2.5rem] border border-indigo-100/50">
-                                    <div className="flex items-center gap-2 mb-2">
+                            {error && (
+                                <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-medium text-rose-700 flex items-start gap-2">
+                                    <AlertTriangleIcon className="w-4 h-4 shrink-0 mt-0.5" />
+                                    <span>{error}</span>
+                                </div>
+                            )}
+
+                            {analysisResult && !loading && (
+                                <div className="space-y-3 animate-fade-in bg-indigo-50/40 p-5 rounded-2xl border border-indigo-200/70">
+                                    <div className="flex items-center gap-2">
                                         <div className="p-1.5 bg-indigo-600 rounded-lg text-white">
                                             <SparklesIcon size={14} />
                                         </div>
-                                        <span className="text-[10px] font-black text-indigo-900 uppercase tracking-widest">{t('ai.strategic_synthesis')}</span>
+                                        <h3 className="text-xs font-bold text-indigo-950">
+                                            {isKa ? 'სტრატეგიული დასკვნა' : (t('ai.strategic_synthesis') || 'Strategic Synthesis')}
+                                        </h3>
                                     </div>
-                                    <p className="text-xs font-semibold text-slate-700 leading-relaxed whitespace-pre-wrap">{analysisResult.summary}</p>
+                                    <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">{analysisResult.summary}</p>
+                                    {sources && sources.length > 0 && (
+                                        <div className="pt-2.5 border-t border-indigo-200/60 space-y-1.5">
+                                            <p className="text-[11px] font-semibold text-indigo-900">
+                                                {isKa ? 'წყაროები:' : 'Sources:'}
+                                            </p>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {sources.slice(0, 5).map((src, idx) => (
+                                                    src.web?.uri ? (
+                                                        <a
+                                                            key={idx}
+                                                            href={src.web.uri}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="text-[11px] font-medium text-indigo-700 hover:underline bg-white px-2 py-1 rounded-lg border border-indigo-200/70 truncate max-w-[220px]"
+                                                        >
+                                                            {src.web.title || src.web.uri}
+                                                        </a>
+                                                    ) : null
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>
@@ -1009,6 +1615,50 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                             : '1) Pin or search your land parcel on the map. 2) Enter soil lab results OR check "No soil lab test" (no need to type zeros). 3) AI analyzes plantations within a 50 km radius—covering cultivation, care, yield, and market sales statistics—to recommend the best crops.'}
                                     </p>
                                 </div>
+
+                                {/* Map Sector Spatial AI Analyzer (Consolidated from Map InfoPanel) */}
+                                {hasEnterpriseAccess && sectorFeatures.length > 0 && (
+                                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <Layers className="w-4 h-4 text-emerald-600 shrink-0" />
+                                                <span className="text-xs font-bold text-slate-900 truncate">
+                                                    {isKa ? 'სექტორის სივრცითი AI ანალიზი' : 'Sector Spatial AI Analyzer'}
+                                                </span>
+                                            </div>
+                                            <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                                                {sectorFeatures.length} {isKa ? 'სექტორი' : 'sectors'}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-500 leading-relaxed">
+                                            {isKa
+                                                ? 'აირჩიეთ რუკაზე დახაზული სექტორი აზიმუტის, რიგებისა და ნერგების სივრცითი ანალიზისთვის.'
+                                                : 'Select a mapped sector to run azimuth, row layout, and seedling density AI analysis.'}
+                                        </p>
+                                        <div className="flex items-center gap-2">
+                                            <select
+                                                value={selectedSpatialSectorId}
+                                                onChange={(e) => setSelectedSpatialSectorId(e.target.value)}
+                                                className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-emerald-500"
+                                            >
+                                                <option value="ALL">{isKa ? 'ყველა სექტორი' : 'All Mapped Sectors'}</option>
+                                                {sectorFeatures.map((sf) => (
+                                                    <option key={sf.id} value={sf.id}>
+                                                        {sf.name || sf.id}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsSpatialModalOpen(true)}
+                                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                                            >
+                                                <SparklesIcon className="w-3.5 h-3.5" />
+                                                <span>{isKa ? 'ანალიზი' : 'Analyze'}</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                             
                             <form onSubmit={handleAgroAnalyze} noValidate className="space-y-4 border border-slate-200 p-4 rounded-2xl bg-slate-50/80">
@@ -1381,30 +2031,6 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                 </div>
                             )}
 
-                            {/* Agronomist Consultation Directory Modal */}
-                            <AgronomistBookingModal
-                                isOpen={isBookingModalOpen}
-                                onClose={() => setIsBookingModalOpen(false)}
-                                allUsers={allUsers}
-                                currentUser={props.currentUser}
-                                locationGeo={{
-                                    lat: agroInput.locationGeo.lat,
-                                    lng: agroInput.locationGeo.lng,
-                                    label: isKa ? 'Agro-Intelligence ლოკაცია' : 'Agro-Intelligence Pin'
-                                }}
-                                initialTopic={
-                                    agroInput.targetCultureQuestion.trim() ||
-                                    (agroInput.aiReport?.suitabilityRanking?.[0]?.crop
-                                        ? (isKa
-                                            ? `კონსულტაცია კულტურაზე: ${agroInput.aiReport.suitabilityRanking[0].crop}`
-                                            : `Consultation about: ${agroInput.aiReport.suitabilityRanking[0].crop}`)
-                                        : '')
-                                }
-                                onBookConsultation={(post) => {
-                                    if (props.onAddPost) props.onAddPost(post);
-                                }}
-                                onNavigateCommunicator={props.onNavigateToCommunicator}
-                            />
                         </div>
                     )}
                 </div>
@@ -1458,6 +2084,41 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                 )}
             </div>
             )}
+
+            {/* Shared Agronomist Consultation Directory Modal (accessible from Agro Planner & Diagnostics) */}
+            <AgronomistBookingModal
+                isOpen={isBookingModalOpen}
+                onClose={() => setIsBookingModalOpen(false)}
+                allUsers={allUsers}
+                currentUser={props.currentUser}
+                locationGeo={{
+                    lat: agroInput.locationGeo.lat,
+                    lng: agroInput.locationGeo.lng,
+                    label: isKa ? 'Agro-Intelligence ლოკაცია' : 'Agro-Intelligence Pin'
+                }}
+                initialTopic={
+                    agroInput.targetCultureQuestion.trim() ||
+                    (agroInput.aiReport?.suitabilityRanking?.[0]?.crop
+                        ? (isKa
+                            ? `კონსულტაცია კულტურაზე: ${agroInput.aiReport.suitabilityRanking[0].crop}`
+                            : `Consultation about: ${agroInput.aiReport.suitabilityRanking[0].crop}`)
+                        : '')
+                }
+                onBookConsultation={(post) => {
+                    if (props.onAddPost) props.onAddPost(post);
+                }}
+                onNavigateCommunicator={props.onNavigateToCommunicator}
+            />
+
+            {/* Sector Spatial AI Analysis Modal (accessible right inside AI Agro Analyst) */}
+            <SpatialAnalysisModal
+                isOpen={isSpatialModalOpen}
+                onClose={() => setIsSpatialModalOpen(false)}
+                activeOrgId={props.activeOrgId || null}
+                features={mapProps?.plantationFeatures || []}
+                activeSectorId={selectedSpatialSectorId === 'ALL' ? undefined : selectedSpatialSectorId}
+                isKa={isKa}
+            />
         </div>
     );
 };

@@ -35,6 +35,7 @@ import { MapElementPropertiesPanel } from './MapElementPropertiesPanel';
 import { AiPlantTissueAnalysisPanel } from './AiPlantTissueAnalysisPanel';
 import { FloatingOnlineWeatherBadge } from './SystemManagement/HardwareLabs/FloatingOnlineWeatherBadge';
 import { type CustomTerrainSlope, setActiveSlopesCache } from '../utils/demTerrainViewshed';
+import { AdaptiveOverflowBar, type AdaptiveBarItem } from './common/AdaptiveOverflowBar';
 
 interface DesignViewProps {
   layers: Layer[];
@@ -109,10 +110,11 @@ interface MapComponentsProps extends Pick<DesignViewProps, 'layers' | 'plantatio
     onOpenCropModal?: (tab: 'crops' | 'plantation') => void;
     onOpenCompanyRegistration?: () => void;
     onStartMapRegistration?: (data: { name: string; crops?: string[]; area?: number }) => void;
+    onClosePanel?: () => void;
 }
 
 const MapComponents: React.FC<MapComponentsProps> = (props) => {
-    const { layers, plantationFeatures, selectedFeatureIds, onSelectFeature, onAddLayer, onDeleteItems, onUpdateLayer, onUpdateFeature, onReparentFeature, onSetActiveDrawingTool, activeDrawingTool, onSendToBack, onBringToFront, onGenerateTrenches, onGenerateIrrigation, onGenerateSeedlings, harvestLogs, activeOrg, organizations, onOpenCropModal, onOpenCompanyRegistration, onStartMapRegistration } = props;
+    const { layers, plantationFeatures, selectedFeatureIds, onSelectFeature, onAddLayer, onDeleteItems, onUpdateLayer, onUpdateFeature, onReparentFeature, onSetActiveDrawingTool, activeDrawingTool, onSendToBack, onBringToFront, onGenerateTrenches, onGenerateIrrigation, onGenerateSeedlings, harvestLogs, activeOrg, organizations, onOpenCropModal, onOpenCompanyRegistration, onStartMapRegistration, onClosePanel } = props;
     const { language } = useLanguage();
     const isKa = language === 'ka';
     const [contextMenu, setContextMenu] = useState<{ x: number, y: number, item: TreeItem } | null>(null);
@@ -337,23 +339,24 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
         <div 
             onDragOver={(e) => e.preventDefault()}
             onDrop={onDropToRoot}
-            className={`fixed sm:absolute top-14 sm:top-6 left-0 sm:left-6 bottom-20 sm:bottom-6 w-full sm:w-80 bg-[#0a1224]/95 backdrop-blur-xl sm:border sm:border-white/10 sm:rounded-[2.5rem] shadow-[0_32px_64px_rgba(0,0,0,0.5)] z-[2000] flex flex-col overflow-hidden text-white animate-slide-right transition-all duration-300 ${isPanelMinimized ? '-translate-x-[calc(100%-48px)]' : ''}`}
+            className={`relative w-full h-full bg-[#0a1224]/95 backdrop-blur-xl border border-white/10 rounded-2xl sm:rounded-3xl shadow-[0_24px_48px_rgba(0,0,0,0.45)] flex flex-col overflow-hidden text-white transition-all duration-300 ${isPanelMinimized ? '-translate-x-[calc(100%-44px)]' : ''}`}
         >
             <button 
                 onClick={() => setIsPanelMinimized(!isPanelMinimized)}
-                className="absolute top-1/2 -right-3 -translate-y-1/2 w-6 h-12 bg-[#1a2b4b] border border-white/10 rounded-full flex items-center justify-center hover:bg-blue-600 transition-all z-50 shadow-xl cursor-pointer"
+                className="hidden sm:flex absolute top-1/2 -right-3 -translate-y-1/2 w-6 h-12 bg-[#1a2b4b] border border-white/10 rounded-full items-center justify-center hover:bg-blue-600 transition-all z-50 shadow-xl cursor-pointer"
                 title={isPanelMinimized ? (isKa ? "პანელის ჩვენება" : "Show Panel") : (isKa ? "პანელის დამალვა" : "Hide Panel")}
             >
                 <ChevronDownIcon size={12} className={`text-white/50 transition-transform ${isPanelMinimized ? 'rotate-90' : '-rotate-90'}`} />
             </button>
 
-            <div className={`px-5 pt-5 pb-3 flex justify-between items-center transition-opacity ${isPanelMinimized ? 'opacity-0' : 'opacity-100'}`}>
-                <div>
-                    <h2 className="text-lg md:text-xl font-black italic tracking-tighter uppercase leading-none">{isKa ? 'რუკის' : 'MAP'} <span className="text-blue-500">{isKa ? 'აქტივები' : 'ASSETS'}</span></h2>
-                    <p className="text-[7px] md:text-[8px] font-black text-slate-500 uppercase tracking-[0.25em] mt-1.5">{isKa ? 'კომპონენტები' : 'Map Assets'}</p>
+            <div className={`px-3.5 sm:px-4 pt-3.5 sm:pt-4 pb-2.5 flex justify-between items-center gap-2 transition-opacity ${isPanelMinimized ? 'opacity-0' : 'opacity-100'}`}>
+                <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-black italic tracking-tighter uppercase leading-none truncate">{isKa ? 'რუკის' : 'MAP'} <span className="text-blue-500">{isKa ? 'აქტივები' : 'ASSETS'}</span></h2>
+                    <p className="text-[8px] font-bold text-slate-400 uppercase tracking-[0.2em] mt-1 truncate">{isKa ? 'კომპონენტები' : 'Map Assets'}</p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1 shrink-0">
                     <button 
+                        type="button"
                         onClick={() => {
                             const nextExpanded = !isAllExpanded;
                             setIsAllExpanded(nextExpanded);
@@ -365,12 +368,13 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
                                 { icon: nextExpanded ? '📖' : '📂' }
                             );
                         }}
-                        className="p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl shadow-lg border border-white/5 active:scale-90 transition-all cursor-pointer"
-                        title={isAllExpanded ? (isKa ? 'ყველას ჩაკეცვა (დააჭირეთ გასაშლელად/ჩასაკეცად)' : 'Collapse All (click to toggle)') : (isKa ? 'ყველას გაშლა (დააჭირეთ გასაშლელად/ჩასაკეცად)' : 'Expand All (click to toggle)')}
+                        className="p-1.5 sm:p-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl border border-white/5 active:scale-95 transition-all cursor-pointer"
+                        title={isAllExpanded ? (isKa ? 'ყველას ჩაკეცვა' : 'Collapse All') : (isKa ? 'ყველას გაშლა' : 'Expand All')}
                     >
-                        {isAllExpanded ? <ArrowsPointingInIcon size={17} /> : <ArrowsPointingOutIcon size={17} />}
+                        {isAllExpanded ? <ArrowsPointingInIcon size={15} /> : <ArrowsPointingOutIcon size={15} />}
                     </button>
                     <button
+                        type="button"
                         onClick={() => {
                             if (!isSearchOpen) {
                                 setIsSearchOpen(true);
@@ -381,24 +385,30 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
                                 setIsSearchOpen(false);
                             }
                         }}
-                        className={`p-2 rounded-xl shadow-lg border active:scale-90 transition-all cursor-pointer ${
+                        className={`p-1.5 sm:p-2 rounded-xl border active:scale-95 transition-all cursor-pointer ${
                             isSearchOpen || searchQuery || assetFilterType !== 'all'
                                 ? 'bg-blue-600/30 text-blue-300 border-blue-400/40 hover:bg-blue-600/40'
                                 : 'bg-slate-800 hover:bg-slate-700 text-white border-white/5'
                         }`}
                         title={isKa ? 'ძებნა (ნერგები, სექტორები, ბაზოები)' : 'Search Assets (Plants, Sectors, Rows)'}
                     >
-                        <SearchIcon size={17} />
+                        <SearchIcon size={15} />
                     </button>
                     <button 
+                        type="button"
                         onClick={() => setIsAddMenuOpen(!isAddMenuOpen)}
-                        className="p-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl shadow-lg shadow-blue-900/20 active:scale-90 transition-all cursor-pointer"
+                        className="p-1.5 sm:p-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl active:scale-95 transition-all cursor-pointer"
                         title={isKa ? "ფენის / საქაღალდის დამატება" : "Add Layer / Folder"}
                     >
-                        <PlusIcon size={17} />
+                        <PlusIcon size={15} />
                     </button>
-                    <button onClick={() => onSelectFeature(null)} className="md:hidden p-2 bg-white/10 rounded-xl text-white">
-                        <XIcon size={17} />
+                    <button
+                        type="button"
+                        onClick={() => (onClosePanel ? onClosePanel() : onSelectFeature(null))}
+                        className="p-1.5 sm:p-2 bg-white/10 hover:bg-white/20 rounded-xl text-white transition-colors cursor-pointer"
+                        title={isKa ? 'პანელის დახურვა' : 'Close Panel'}
+                    >
+                        <XIcon size={15} />
                     </button>
                 </div>
             </div>
@@ -448,9 +458,9 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
                                 key={tab.id}
                                 type="button"
                                 onClick={() => setAssetFilterType(tab.id)}
-                                className={`py-1 rounded-lg text-[9px] font-black uppercase tracking-tight transition-all cursor-pointer border ${
+                                className={`py-1.5 px-1 rounded-lg text-[10px] font-bold tracking-tight transition-colors cursor-pointer border truncate ${
                                     assetFilterType === tab.id
-                                        ? 'bg-blue-600 text-white border-blue-400/50 shadow-sm'
+                                        ? 'bg-blue-600 text-white border-blue-400/50'
                                         : 'bg-white/5 text-slate-400 border-white/5 hover:text-white hover:bg-white/10'
                                 }`}
                             >
@@ -3218,7 +3228,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                             </button>
                         </div>
                     ) : (
-                        /* Full Expanded Movable Toolbar */
+                        /* Full Expanded Movable Toolbar with Adaptive 3-Line Overflow Menu */
                         <div 
                             onPointerDown={handleToolbarPointerDown}
                             onPointerMove={handleToolbarPointerMove}
@@ -3227,7 +3237,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                                 backgroundColor: `rgba(255, 255, 255, ${toolbarTransparency / 100})`,
                                 backdropFilter: 'blur(16px)'
                             }}
-                            className="border border-slate-200/80 shadow-2xl rounded-2xl p-0.5 md:p-1 flex items-center gap-0.5 md:gap-1 w-auto max-w-full overflow-x-auto no-scrollbar transition-colors duration-150"
+                            className="border border-slate-200/80 shadow-2xl rounded-2xl p-1 flex items-center gap-1 w-auto max-w-[calc(100vw-24px)] transition-colors duration-150"
                         >
                             {/* Drag Handle (Touch & Mouse) */}
                             <div 
@@ -3237,284 +3247,192 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                                 <GripVerticalIcon size={15} className="group-hover:scale-110 transition-transform text-slate-500" />
                             </div>
 
-                            <div className="h-6 w-px bg-slate-200 mx-px md:mx-0.5 shrink-0" />
+                            <div className="h-6 w-px bg-slate-200 mx-px shrink-0" />
 
-                            {/* Offline Toggle */}
-                            <button 
-                                onClick={() => onToggleOffline?.(!isManualOffline)}
-                                className={`p-1 md:p-2 rounded-xl transition-all flex items-center gap-1.5 border shrink-0 cursor-pointer ${isManualOffline ? 'bg-orange-500 text-white border-orange-400 shadow-sm' : 'hover:bg-slate-50 text-slate-400 border-transparent'}`}
-                                title={isManualOffline ? (isKa ? "ონლაინ რეჟიმზე გადართვა" : "Switch to Online Mode") : (isKa ? "ოფლაინ რეჟიმზე გადასვლა" : "Go Offline (LAN Mode)")}
-                            >
-                                <ShieldCheckIcon size={13} className="md:w-[15px] md:h-[15px]" />
-                            </button>
-
-                            <div className="h-6 w-px bg-slate-200 mx-px md:mx-0.5 shrink-0" />
-
-                            {/* Search, Satellite, Simulation, Layers Buttons */}
-                            <div className="flex items-center gap-1 shrink-0">
-                                <button 
-                                    onClick={() => setIsSearchOpen(!isSearchOpen)}
-                                    className={`p-1 md:p-2 rounded-xl transition-all flex items-center gap-1 border shrink-0 cursor-pointer ${isSearchOpen ? 'bg-indigo-600 border-indigo-500 text-white shadow-md scale-105' : 'hover:bg-slate-50 text-slate-600 border-transparent'}`}
-                                    title={isKa ? "რუკის ობიექტების ძიება" : "Search map features"}
-                                >
-                                    <SearchIcon size={13} className="md:w-[15px] md:h-[15px]" />
-                                    <span className="text-[9px] font-black uppercase hidden sm:inline">{isKa ? 'ძიება' : 'Search'}</span>
-                                </button>
-                                <button 
-                                    onClick={() => setIsSatellite(!isSatellite)}
-                                    className={`p-1 md:p-2 rounded-xl transition-all flex items-center gap-1 border shrink-0 cursor-pointer ${isSatellite ? 'bg-emerald-600 border-emerald-500 text-white shadow-md scale-105' : 'hover:bg-slate-50 text-slate-600 border-transparent'}`}
-                                    title={isKa ? "სატელიტური ხედის გადართვა" : "Toggle satellite view"}
-                                >
-                                    <MapIcon size={13} className="md:w-[15px] md:h-[15px]" />
-                                    <span className="text-[9px] font-black uppercase hidden sm:inline">{isSatellite ? (isKa ? 'სატ' : 'Sat') : (isKa ? 'რუკა' : 'Map')}</span>
-                                </button>
-                                
-                                {/* Simulation Mode Toggle Button */}
-                                <button 
-                                    onClick={() => {
-                                        const next = !isSimulationMode;
-                                        setIsSimulationMode(next);
-                                        if (next) {
-                                            logMapPlannerAction("Simulation Mode Enabled", "Activated offline draft simulation mode");
-                                            setIsSandboxDismissed(false);
-                                        } else {
-                                            onSetActiveDrawingTool({ tool: null });
-                                            logMapPlannerAction("Simulation Mode Disabled", "Turned off simulation mode");
+                            {/* Adaptive Priority+ Tool Bar — overflowing tools fold into 3-line Menu automatically */}
+                            <div className="min-w-0 flex-1 max-w-[calc(100vw-160px)] sm:max-w-[calc(100vw-220px)]">
+                                <AdaptiveOverflowBar
+                                    variant="toolbar"
+                                    gap={3}
+                                    menuButtonTitle={isKa ? 'დამალული ხელსაწყოები' : 'More map tools'}
+                                    items={[
+                                        {
+                                            id: 'search',
+                                            label: isKa ? 'ძიება' : 'Search',
+                                            icon: <SearchIcon size={14} />,
+                                            active: isSearchOpen,
+                                            activeClassName: 'bg-indigo-600 border-indigo-500 text-white shadow-sm',
+                                            title: isKa ? 'რუკის ობიექტების ძიება' : 'Search map features',
+                                            onClick: () => setIsSearchOpen(!isSearchOpen)
+                                        },
+                                        {
+                                            id: 'satellite',
+                                            label: isSatellite ? (isKa ? 'სატელიტი' : 'Satellite') : (isKa ? 'რუკა' : 'Map'),
+                                            icon: <MapIcon size={14} />,
+                                            active: isSatellite,
+                                            activeClassName: 'bg-emerald-600 border-emerald-500 text-white shadow-sm',
+                                            title: isKa ? 'სატელიტური ხედის გადართვა' : 'Toggle satellite view',
+                                            onClick: () => setIsSatellite(!isSatellite)
+                                        },
+                                        {
+                                            id: 'simulation',
+                                            label: isSimulationMode ? (isKa ? 'სიმულაცია ON' : 'Sim ON') : (isKa ? 'სიმულაცია' : 'Simulate'),
+                                            icon: <SparklesIcon size={14} />,
+                                            badge: draftFeatures.length > 0 ? draftFeatures.length : undefined,
+                                            active: isSimulationMode,
+                                            activeClassName: 'bg-amber-500 border-amber-500 text-slate-950 font-bold shadow-sm',
+                                            title: isSimulationMode ? (isKa ? '[აქტიური] სიმულაციის რეჟიმი' : '[ACTIVE] Simulation Mode') : (isKa ? 'სიმულაციის რეჟიმის ჩართვა' : 'Activate Simulation Mode'),
+                                            onClick: () => {
+                                                const next = !isSimulationMode;
+                                                setIsSimulationMode(next);
+                                                if (next) {
+                                                    logMapPlannerAction("Simulation Mode Enabled", "Activated offline draft simulation mode");
+                                                    setIsSandboxDismissed(false);
+                                                } else {
+                                                    onSetActiveDrawingTool({ tool: null });
+                                                    logMapPlannerAction("Simulation Mode Disabled", "Turned off simulation mode");
+                                                }
+                                            }
+                                        },
+                                        {
+                                            id: 'layers',
+                                            label: isLayersHidden ? (isKa ? 'ფენები გამორთ.' : 'Layers OFF') : (isKa ? 'ფენები' : 'Layers'),
+                                            icon: <RectangleStackIcon size={14} />,
+                                            active: isLayersHidden,
+                                            activeClassName: 'bg-slate-900 border-slate-800 text-white shadow-sm',
+                                            title: isLayersHidden ? (isKa ? 'რუკის ფენების ჩვენება' : 'Show Map Layers') : (isKa ? 'რუკის ფენების დამალვა' : 'Hide Map Layers'),
+                                            onClick: () => setIsLayersHidden(!isLayersHidden)
+                                        },
+                                        {
+                                            id: 'tool-area',
+                                            label: isKa ? 'ფართობის მოხაზვა' : 'Draw Area',
+                                            compactToolbar: true,
+                                            icon: <RectangleGroupIcon size={15} />,
+                                            active: activeDrawingTool.tool === 'area',
+                                            activeClassName: 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-300',
+                                            title: isKa ? 'ფართობის პოლიგონის მოხაზვა' : 'Draw Area polygon',
+                                            onClick: () => handleSetTool('area')
+                                        },
+                                        {
+                                            id: 'tool-boundary',
+                                            label: isKa ? 'საზღვრის მოხაზვა' : 'Boundary',
+                                            compactToolbar: true,
+                                            icon: <ShieldCheckIcon size={15} />,
+                                            active: activeDrawingTool.tool === 'boundary',
+                                            activeClassName: 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-300',
+                                            title: isKa ? 'კომპანიის / ნაკვეთის საზღვარი' : 'Draw Company Boundary',
+                                            onClick: () => handleSetTool('boundary')
+                                        },
+                                        {
+                                            id: 'tool-line',
+                                            label: isKa ? 'ხაზი / ბაზო' : 'Draw Path / Row',
+                                            compactToolbar: true,
+                                            icon: <ArrowLongRightIcon size={15} />,
+                                            active: activeDrawingTool.tool === 'line',
+                                            activeClassName: 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-300',
+                                            title: isKa ? 'გზის ან თხრილის ხაზის გავლება' : 'Draw Path or Trench line',
+                                            onClick: () => handleSetTool('line')
+                                        },
+                                        {
+                                            id: 'tool-note',
+                                            label: isKa ? 'მარკერის დასმა' : 'Place Marker',
+                                            compactToolbar: true,
+                                            icon: <MapPinIcon size={15} />,
+                                            active: activeDrawingTool.tool === 'note',
+                                            activeClassName: 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-300',
+                                            title: isKa ? 'მარკერის დასმა რუკაზე' : 'Place Marker on map',
+                                            onClick: () => handleSetTool('note')
+                                        },
+                                        {
+                                            id: 'tool-measure',
+                                            label: isKa ? 'მანძილის გაზომვა' : 'Measure',
+                                            compactToolbar: true,
+                                            icon: <RulerIcon size={15} />,
+                                            active: activeDrawingTool.tool === 'measure',
+                                            activeClassName: 'bg-purple-600 text-white shadow-sm ring-2 ring-purple-300',
+                                            title: isKa ? 'მანძილის გაზომვა' : 'Measure distance',
+                                            onClick: () => handleSetTool('measure')
+                                        },
+                                        {
+                                            id: 'tool-pencil',
+                                            label: isKa ? 'თავისუფალი ფანქარი' : 'Freehand Pencil',
+                                            compactToolbar: true,
+                                            icon: <PenTool size={14} className={activeDrawingTool.tool === 'pencil' ? 'text-slate-950' : 'text-amber-600'} />,
+                                            active: activeDrawingTool.tool === 'pencil',
+                                            activeClassName: 'bg-amber-500 text-slate-950 shadow-sm ring-2 ring-amber-300',
+                                            title: isKa ? 'ფანქარი (თავისუფალი ხაზვა)' : 'Pencil Tool (Freehand drawing)',
+                                            onClick: () => handleSetTool('pencil' as any)
+                                        },
+                                        {
+                                            id: 'spatial-ai',
+                                            label: isKa ? 'AI სივრცითი ანალიზი' : 'AI Spatial Analyze',
+                                            compactToolbar: true,
+                                            icon: <SparklesIcon size={15} className="text-emerald-600" />,
+                                            inactiveClassName: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200/80',
+                                            title: isKa ? 'AI სივრცითი და აგრონომიული ანალიზატორი' : 'AI Spatial & Agronomic Analyzer',
+                                            onClick: () => setIsSpatialAnalysisOpen(true)
+                                        },
+                                        {
+                                            id: 'delete-selected',
+                                            label: isKa ? 'მონიშნულის წაშლა' : 'Delete Selected',
+                                            compactToolbar: true,
+                                            icon: <TrashIcon size={15} />,
+                                            badge: (selectedFeatureIds.length > 0 || editingGeometryId) ? (selectedFeatureIds.length || 1) : undefined,
+                                            active: selectedFeatureIds.length > 0 || !!editingGeometryId,
+                                            activeClassName: 'bg-red-600 hover:bg-red-700 text-white shadow-sm',
+                                            inactiveClassName: 'hover:bg-red-50 text-slate-500 hover:text-red-600',
+                                            title: isKa ? 'მონიშნული ობიექტის წაშლა' : 'Delete selected feature',
+                                            onClick: () => handleUnifiedDelete()
+                                        },
+                                        {
+                                            id: 'offline-toggle',
+                                            label: isManualOffline ? (isKa ? 'ონლაინ რეჟიმი' : 'Go Online') : (isKa ? 'ოფლაინ (LAN)' : 'Offline Mode'),
+                                            compactToolbar: true,
+                                            icon: <ShieldCheckIcon size={15} />,
+                                            active: !!isManualOffline,
+                                            activeClassName: 'bg-orange-500 text-white border-orange-400',
+                                            title: isManualOffline ? (isKa ? 'ონლაინ რეჟიმზე გადართვა' : 'Switch to Online Mode') : (isKa ? 'ოფლაინ რეჟიმზე გადასვლა' : 'Go Offline (LAN Mode)'),
+                                            onClick: () => onToggleOffline?.(!isManualOffline)
+                                        },
+                                        {
+                                            id: 'clear-map',
+                                            label: isKa ? 'რუკის გასუფთავება' : 'Clear Map',
+                                            compactToolbar: true,
+                                            icon: <RefreshCwIcon size={15} />,
+                                            inactiveClassName: 'hover:bg-red-50 text-slate-500 hover:text-red-600',
+                                            title: isKa ? 'რუკის ყველა ობიექტის გასუფთავება' : 'Clear All Map Features',
+                                            onClick: () => props.onClearMap?.()
+                                        },
+                                        {
+                                            id: 'scale-toggle',
+                                            label: `${isKa ? 'მასშტაბი' : 'Scale'} ${Math.round(toolbarScale * 100)}%`,
+                                            compactToolbar: true,
+                                            icon: <ArrowsPointingInIcon size={13} />,
+                                            title: isKa ? 'პანელის მასშტაბის შეცვლა' : 'Resize toolbar scale',
+                                            onClick: handleToggleToolbarScale
                                         }
-                                    }}
-                                    className={`relative p-1 md:p-2 rounded-xl transition-all flex items-center gap-1.5 border shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 active:ring-2 active:ring-amber-400 ${
-                                        isSimulationMode 
-                                            ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/30 ring-2 ring-amber-400 ring-offset-2 scale-105' 
-                                            : 'hover:bg-slate-100 text-slate-600 border-transparent hover:scale-105'
-                                    }`}
-                                    title={isSimulationMode ? (isKa ? "[აქტიური] სიმულაციის რეჟიმი - გამოსართავად დააწკაპუნეთ" : "[ACTIVE] Simulation Mode - Click to turn off") : (isKa ? "ოფლაინ სიმულაციის რეჟიმის ჩართვა" : "Activate Offline Draft Simulation Mode")}
-                                >
-                                    {isSimulationMode && (
-                                        <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500 border border-white"></span>
-                                        </span>
-                                    )}
-                                    <span className="text-xs">🎮</span>
-                                    <span className="text-[9px] font-black uppercase hidden sm:inline">{isSimulationMode ? (isKa ? 'სიმ. ჩართ' : 'Sim ON') : (isKa ? 'სიმულაცია' : 'Simulate')}</span>
-                                    {draftFeatures.length > 0 && (
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[8px] font-mono font-bold ${
-                                            isSimulationMode ? 'bg-slate-950 text-amber-300' : 'bg-amber-100 text-amber-900'
-                                        }`}>
-                                            {draftFeatures.length}
-                                        </span>
-                                    )}
-                                </button>
-
-                                <button 
-                                    onClick={() => setIsLayersHidden(!isLayersHidden)}
-                                    className={`p-1 md:p-2 rounded-xl transition-all flex items-center gap-1 border shrink-0 cursor-pointer ${isLayersHidden ? 'bg-slate-900 border-slate-700 text-white shadow-md' : 'hover:bg-slate-50 text-slate-600 border-transparent'}`}
-                                    title={isLayersHidden ? (isKa ? "რუკის ფენების ჩვენება" : "Show Map Layers") : (isKa ? "რუკის ფენების დამალვა" : "Hide Map Layers")}
-                                >
-                                    <RectangleStackIcon size={13} className="md:w-[15px] md:h-[15px]" />
-                                    <span className="text-[9px] font-black uppercase hidden sm:inline">{isLayersHidden ? (isKa ? 'ფენები გამორთ' : 'Layers OFF') : (isKa ? 'ფენები' : 'Layers')}</span>
-                                </button>
+                                    ] as AdaptiveBarItem[]}
+                                />
                             </div>
 
-                            <div className="h-6 w-px bg-slate-200 mx-px md:mx-0.5 shrink-0" />
-
-                            {/* Always-Visible Highly-Illuminated Drawing Tools & Action Buttons */}
-                            <div className="flex items-center gap-1 shrink-0">
-                                {/* Place Marker Tool */}
-                                <button 
-                                    onClick={() => handleSetTool('note')} 
-                                    className={`relative p-1 md:p-2 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 active:ring-2 active:ring-blue-400 ${
-                                        activeDrawingTool.tool === 'note' 
-                                            ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/40 ring-2 ring-blue-400 ring-offset-2 scale-105' 
-                                            : 'hover:bg-slate-100 text-slate-600 hover:text-slate-900 hover:scale-105'
-                                    }`} 
-                                    title={activeDrawingTool.tool === 'note' ? (isKa ? "[აქტიური] მარკერის დასმა - გამორთვა" : "[ACTIVE] Place Marker - Click to deactivate") : (isKa ? "მარკერის დასმა რუკაზე" : "Place Marker on map")}
-                                >
-                                    {activeDrawingTool.tool === 'note' && (
-                                        <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-300 opacity-75"></span>
-                                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-400 border border-white"></span>
-                                        </span>
-                                    )}
-                                    <MapPinIcon size={13} className="md:w-[15px] md:h-[15px]"/>
-                                </button>
-
-                                {/* Draw Area Tool */}
-                                <button 
-                                    onClick={() => handleSetTool('area')} 
-                                    className={`relative p-1 md:p-2 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 active:ring-2 active:ring-blue-400 ${
-                                        activeDrawingTool.tool === 'area' 
-                                            ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/40 ring-2 ring-blue-400 ring-offset-2 scale-105' 
-                                            : 'hover:bg-slate-100 text-slate-600 hover:text-slate-900 hover:scale-105'
-                                    }`} 
-                                    title={activeDrawingTool.tool === 'area' ? (isKa ? "[აქტიური] ფართობის მოხაზვა - გამორთვა" : "[ACTIVE] Draw Area - Click to deactivate") : (isKa ? "ფართობის პოლიგონის მოხაზვა" : "Draw Area polygon")}
-                                >
-                                    {activeDrawingTool.tool === 'area' && (
-                                        <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-300 opacity-75"></span>
-                                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-400 border border-white"></span>
-                                        </span>
-                                    )}
-                                    <RectangleGroupIcon size={13} className="md:w-[15px] md:h-[15px]"/>
-                                </button>
-
-                                {/* Company Boundary Tool */}
-                                <button 
-                                    onClick={() => handleSetTool('boundary')} 
-                                    className={`relative p-1 md:p-2 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 active:ring-2 active:ring-emerald-400 ${
-                                        activeDrawingTool.tool === 'boundary' 
-                                            ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-500/40 ring-2 ring-emerald-400 ring-offset-2 scale-105' 
-                                            : 'hover:bg-slate-100 text-slate-600 hover:text-slate-900 hover:scale-105'
-                                    }`} 
-                                    title={activeDrawingTool.tool === 'boundary' ? (isKa ? "[აქტიური] საზღვარი - გამორთვა" : "[ACTIVE] Boundary - Click to deactivate") : (isKa ? "კომპანიის / ნაკვეთის საზღვარი" : "Draw Company Boundary")}
-                                >
-                                    {activeDrawingTool.tool === 'boundary' && (
-                                        <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75"></span>
-                                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 border border-white"></span>
-                                        </span>
-                                    )}
-                                    <ShieldCheckIcon size={13} className="md:w-[15px] md:h-[15px]"/>
-                                </button>
-
-                                {/* Draw Path / Line Tool */}
-                                <button 
-                                    onClick={() => handleSetTool('line')} 
-                                    className={`relative p-1 md:p-2 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 active:ring-2 active:ring-blue-400 ${
-                                        activeDrawingTool.tool === 'line' 
-                                            ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/40 ring-2 ring-blue-400 ring-offset-2 scale-105' 
-                                            : 'hover:bg-slate-100 text-slate-600 hover:text-slate-900 hover:scale-105'
-                                    }`} 
-                                    title={activeDrawingTool.tool === 'line' ? (isKa ? "[აქტიური] გზის/ხაზის გავლება - გამორთვა" : "[ACTIVE] Draw Path - Click to deactivate") : (isKa ? "გზის ან თხრილის ხაზის გავლება" : "Draw Path or Trench line")}
-                                >
-                                    {activeDrawingTool.tool === 'line' && (
-                                        <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-300 opacity-75"></span>
-                                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-400 border border-white"></span>
-                                        </span>
-                                    )}
-                                    <ArrowLongRightIcon size={13} className="md:w-[15px] md:h-[15px]"/>
-                                </button>
-
-                                {/* Measure Tool */}
-                                <button 
-                                    onClick={() => handleSetTool('measure')} 
-                                    className={`relative p-1 md:p-2 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 active:ring-2 active:ring-purple-400 ${
-                                        activeDrawingTool.tool === 'measure' 
-                                            ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-lg shadow-purple-500/40 ring-2 ring-purple-400 ring-offset-2 scale-105' 
-                                            : 'hover:bg-slate-100 text-slate-600 hover:text-slate-900 hover:scale-105'
-                                    }`} 
-                                    title={activeDrawingTool.tool === 'measure' ? (isKa ? "[აქტიური] მანძილის გაზომვა - გამორთვა" : "[ACTIVE] Measure Distance - Click to deactivate") : (isKa ? "მანძილის გაზომვა" : "Measure distance")}
-                                >
-                                    {activeDrawingTool.tool === 'measure' && (
-                                        <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-300 opacity-75"></span>
-                                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-purple-400 border border-white"></span>
-                                        </span>
-                                    )}
-                                    <RulerIcon size={13} className="md:w-[15px] md:h-[15px]"/>
-                                </button>
-
-                                {/* Freehand Pencil Tool */}
-                                <button 
-                                    onClick={() => handleSetTool('pencil' as any)} 
-                                    className={`relative p-1 md:p-2 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 active:ring-2 active:ring-amber-400 ${
-                                        activeDrawingTool.tool === 'pencil' 
-                                            ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 font-black shadow-lg shadow-amber-500/40 ring-2 ring-amber-400 ring-offset-2 scale-105' 
-                                            : 'hover:bg-slate-100 text-slate-600 hover:text-slate-900 hover:scale-105'
-                                    }`} 
-                                    title={activeDrawingTool.tool === 'pencil' ? (isKa ? "[აქტიური] ფანქარი - გამორთვა" : "[ACTIVE] Pencil Tool - Click to deactivate") : (isKa ? "ფანქარი (თავისუფალი ხაზვა • რუკაზე დაწკაპუნებით წაშლა, გადაადგილება ან გადაკეთება)" : "Pencil Tool (Freehand drawing • Click drawn sketch on map to Delete, Move, or Convert)")}
-                                >
-                                    {activeDrawingTool.tool === 'pencil' && (
-                                        <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75"></span>
-                                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400 border border-white"></span>
-                                        </span>
-                                    )}
-                                    <PenTool size={13} className="md:w-[15px] md:h-[15px] text-amber-600" />
-                                </button>
-
-                                {/* AI Spatial Analyzer Quick Trigger */}
-                                <button 
-                                    onClick={() => setIsSpatialAnalysisOpen(true)}
-                                    className="relative p-1 md:p-2 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 hover:scale-105 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 shadow-sm flex items-center gap-1"
-                                    title={isKa ? "AI სივრცითი და აგრონომიული ანალიზატორი (მონიშნული ან ყველა არეალი)" : "AI Spatial & Agronomic Analyzer (selected or all areas)"}
-                                >
-                                    <SparklesIcon size={13} className="md:w-[15px] md:h-[15px] text-emerald-600" />
-                                    <span className="hidden xl:inline text-[10px] font-black uppercase tracking-wider text-emerald-800">
-                                        {isKa ? 'AI ანალიზი' : 'AI Analyze'}
+                            {/* Active Tool Live Status Chip & One-Click Cancel */}
+                            {activeDrawingTool.tool && (
+                                <div className="flex items-center gap-1.5 px-2 py-1 bg-blue-50 border border-blue-200 rounded-xl text-blue-800 shrink-0">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider whitespace-nowrap">
+                                        {activeDrawingTool.tool}
                                     </span>
-                                </button>
+                                    <button 
+                                        type="button"
+                                        onClick={() => onSetActiveDrawingTool({ tool: null })}
+                                        className="px-1.5 py-0.5 bg-red-100 hover:bg-red-500 text-red-700 hover:text-white rounded text-[9px] font-bold transition-colors cursor-pointer"
+                                        title={isKa ? "აქტიური ხელსაწყოს გაუქმება (Esc)" : "Cancel active tool (Esc)"}
+                                    >
+                                        <XIcon size={11} />
+                                    </button>
+                                </div>
+                            )}
 
-                                <div className="h-6 w-px bg-slate-200 mx-px md:mx-0.5 shrink-0" />
-
-                                {/* Permanent, Instant-Delete Button (Lights up brightly when items are selected) */}
-                                <button 
-                                    onClick={() => handleUnifiedDelete()} 
-                                    className={`relative p-1 md:p-2 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 flex items-center gap-1 ${
-                                        (selectedFeatureIds.length > 0 || editingGeometryId)
-                                            ? 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-500/50 ring-2 ring-red-400 ring-offset-1 animate-pulse scale-105' 
-                                            : activeDrawingTool.tool
-                                                ? 'bg-red-50 hover:bg-red-100 text-red-600 hover:scale-105'
-                                                : 'hover:bg-red-50 text-slate-400 hover:text-red-600 hover:scale-105'
-                                    }`} 
-                                    title={
-                                        (selectedFeatureIds.length > 0 || editingGeometryId)
-                                            ? (isKa ? `წაშალე ${selectedFeatureIds.length || 1} მონიშნული ობიექტი` : `Delete ${selectedFeatureIds.length || 1} selected item(s) immediately`)
-                                            : activeDrawingTool.tool
-                                                ? (isKa ? `გააუქმე აქტიური ${activeDrawingTool.tool} ხაზვა` : `Cancel / Discard active ${activeDrawingTool.tool} drawing`)
-                                                : (isKa ? "მონიშნული ობიექტის წაშლა (ჯერ დააწკაპუნეთ ასარჩევად)" : "Delete selected map feature (click feature first to select)")
-                                    }
-                                >
-                                    <TrashIcon size={13} className="md:w-[15px] md:h-[15px]"/>
-                                    {(selectedFeatureIds.length > 0 || editingGeometryId) && (
-                                        <span className="px-1.5 py-0.2 bg-white text-red-700 rounded-full text-[9px] font-black leading-none">
-                                            {selectedFeatureIds.length || 1}
-                                        </span>
-                                    )}
-                                </button>
-
-                                {/* Clear All Map Features Button */}
-                                <button 
-                                    onClick={props.onClearMap} 
-                                    className="p-1 md:p-2 hover:bg-red-50 text-slate-400 hover:text-red-600 rounded-xl transition-all shrink-0 cursor-pointer select-none active:scale-90 active:brightness-150 hover:scale-105" 
-                                    title={isKa ? "რუკის ყველა ობიექტის გასუფთავება" : "Clear All Map Features"}
-                                >
-                                    <RefreshCwIcon size={13} className="md:w-[15px] md:h-[15px]"/>
-                                </button>
-
-                                {/* Active Tool Live Status Chip & One-Click Cancel */}
-                                {activeDrawingTool.tool && (
-                                    <div className="flex items-center gap-1.5 px-2 py-1 bg-blue-50/90 border border-blue-200/80 rounded-xl text-blue-800 animate-in fade-in slide-in-from-left-2 shrink-0 shadow-sm">
-                                        <span className="relative flex h-2 w-2">
-                                            <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${isSimulationMode ? 'bg-amber-400' : 'bg-blue-400'} opacity-75`}></span>
-                                            <span className={`relative inline-flex rounded-full h-2 w-2 ${isSimulationMode ? 'bg-amber-500' : 'bg-blue-600'}`}></span>
-                                        </span>
-                                        <span className="text-[10px] font-black uppercase tracking-wider whitespace-nowrap">
-                                            {isSimulationMode ? (isKa ? 'დრაფტი: ' : 'Draft: ') : ''}{activeDrawingTool.tool}
-                                        </span>
-                                        <button 
-                                            onClick={() => onSetActiveDrawingTool({ tool: null })}
-                                            className="ml-1 px-1.5 py-0.5 bg-red-100 hover:bg-red-500 text-red-700 hover:text-white rounded text-[9px] font-black uppercase tracking-wider transition-colors cursor-pointer"
-                                            title={isKa ? "აქტიური ხელსაწყოს გაუქმება (Esc)" : "Cancel active tool (Esc)"}
-                                        >
-                                            {isKa ? 'გაუქმება' : 'Cancel'}
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="h-6 w-px bg-slate-200 mx-px md:mx-0.5 shrink-0" />
-
-                            {/* Scale / Resize Control */}
-                            <button 
-                                onClick={handleToggleToolbarScale}
-                                className="p-1 md:p-1.5 px-1.5 hover:bg-slate-100 text-slate-600 rounded-xl transition-all flex items-center gap-0.5 text-[9px] font-black shrink-0 cursor-pointer"
-                                title={isKa ? "პანელის მასშტაბის შეცვლა (100% / 85% / 72%)" : "Resize toolbar scale (100% / 85% / 72%)"}
-                            >
-                                <ArrowsPointingInIcon size={12} />
-                                <span>{Math.round(toolbarScale * 100)}%</span>
-                            </button>
+                            <div className="h-6 w-px bg-slate-200 mx-px shrink-0" />
 
                             {/* Window Transparency % Control */}
                             <TransparencyPopover 
@@ -3528,8 +3446,9 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                             {/* Reset Position Button (Shown when moved) */}
                             {toolbarPos && (
                                 <button 
+                                    type="button"
                                     onClick={handleResetToolbarPosition}
-                                    className="p-1 md:p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-700 rounded-xl transition-colors shrink-0 cursor-pointer"
+                                    className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-700 rounded-xl transition-colors shrink-0 cursor-pointer"
                                     title={isKa ? "პოზიციის დაბრუნება ზედა ცენტრში" : "Reset position to top center"}
                                 >
                                     <RotateCwIcon size={12} />
@@ -3538,11 +3457,12 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
 
                             {/* Minimize / Collapse Button */}
                             <button 
+                                type="button"
                                 onClick={() => {
                                     setIsToolbarMinimized(true);
                                     safeStorage.setItem('agrimap_design_toolbar_minimized', 'true');
                                 }}
-                                className="p-1 md:p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-700 rounded-xl transition-colors shrink-0 cursor-pointer"
+                                className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-700 rounded-xl transition-colors shrink-0 cursor-pointer"
                                 title={isKa ? "პანელის ჩაკეცვა მინიატურულ ზოლად" : "Collapse toolbar to compact floating pill"}
                             >
                                 <MinusIcon size={13} />
@@ -3633,23 +3553,15 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
 
 
                 {isHubOpen && (
-                    <div className="fixed sm:absolute top-16 sm:top-20 left-2 sm:left-6 bottom-16 sm:bottom-20 w-[calc(100vw-16px)] sm:w-[360px] max-w-[calc(100vw-16px)] z-[2150] animate-slide-right flex flex-col">
+                    <div className="fixed sm:absolute top-14 sm:top-16 left-2 sm:left-4 bottom-16 sm:bottom-16 w-[calc(100vw-16px)] max-w-[360px] sm:w-[300px] md:w-[320px] xl:w-[348px] z-[2150] animate-slide-right flex flex-col">
                         <button 
+                            type="button"
                             onClick={() => setIsHubOpen(false)}
                             className="hidden sm:flex absolute top-1/2 -right-4 -translate-y-1/2 w-8 h-16 bg-white border border-slate-200 rounded-r-full items-center justify-center hover:bg-slate-50 transition-all shadow-xl z-50 group cursor-pointer"
                             title={isKa ? "კომპონენტების პანელის დამალვა" : "Hide Components Panel"}
                         >
                             <ChevronRightIcon size={16} className="text-slate-400 group-hover:text-blue-600 transition-colors rotate-180" />
                         </button>
-                        <div className="sm:hidden absolute top-4 right-4 z-[2210]">
-                            <button 
-                                onClick={() => setIsHubOpen(false)} 
-                                className="p-3 bg-slate-900 text-white rounded-2xl shadow-2xl border border-white/20 active:scale-95 transition-all flex items-center gap-2 font-black uppercase text-[10px] tracking-widest cursor-pointer"
-                            >
-                                <XIcon size={18}/>
-                                <span>{isKa ? 'დახურვა' : 'Close'}</span>
-                            </button>
-                        </div>
                         <MapComponents 
                             {...props} 
                             plantationFeatures={allFeatures}
@@ -3660,6 +3572,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                             activeOrg={props.activeOrg}
                             organizations={props.organizations}
                             crops={props.crops}
+                            onClosePanel={() => setIsHubOpen(false)}
                             onOpenCropModal={(tab) => {
                                 setCropModalTab(tab);
                                 setIsCropModalOpen(true);
@@ -4098,61 +4011,65 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                                     </div>
                                 </div>
 
-                                {/* Main Action Buttons Row (Finish, Save, Delete, Discard) */}
-                                <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                                {/* Main Action Buttons Row (Symmetrical 2x2 on mobile, 4-col on tablet/desktop) */}
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-0.5">
                                     {/* Finish Button */}
                                     <button
+                                        type="button"
                                         onClick={handleFinishDrawing}
-                                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all border border-slate-700 active:scale-95 cursor-pointer"
-                                        title={isKa ? "ხაზვის დასრულება: თიშავს ხელსაწყოს და ინახავს მონახაზში" : "Finish drawing: turns off drawing tool and stays saved in draft (local storage)"}
+                                        className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-xl text-[11px] font-bold transition-colors border border-slate-700 cursor-pointer min-w-0"
+                                        title={isKa ? "ხაზვის დასრულება: თიშავს ხელსაწყოს და ინახავს მონახაზში" : "Finish drawing: turns off drawing tool and stays saved in draft"}
                                     >
-                                        <CheckIcon size={14} className="text-emerald-400" />
-                                        <span>{isKa ? 'დასრულება' : 'Finish'}</span>
+                                        <CheckIcon size={13} className="text-emerald-400 shrink-0" />
+                                        <span className="truncate">{isKa ? 'დასრულება' : 'Finish'}</span>
                                     </button>
 
                                     {/* Save Button (Commit draft to cloud) */}
                                     <button
+                                        type="button"
                                         onClick={handleSaveDraft}
                                         disabled={draftFeatures.length === 0}
-                                        className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all shadow-lg active:scale-95 cursor-pointer ${
+                                        className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-bold transition-colors cursor-pointer min-w-0 ${
                                             draftFeatures.length > 0
-                                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/40 border border-emerald-400/50'
+                                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50'
                                                 : 'bg-slate-800/60 text-slate-500 border border-slate-800 cursor-not-allowed'
                                         }`}
-                                        title={isKa ? "ყველა ელემენტის ღრუბელში გაგზავნა" : "Add to live components and send all draft features as one document to cloud"}
+                                        title={isKa ? "ყველა ელემენტის ღრუბელში გაგზავნა" : "Send all draft features to cloud"}
                                     >
-                                        <CloudUploadIcon size={14} />
-                                        <span>{isKa ? 'ღრუბელში შენახვა' : 'Save to Cloud'}</span>
+                                        <CloudUploadIcon size={13} className="shrink-0" />
+                                        <span className="truncate">{isKa ? 'შენახვა' : 'Save Cloud'}</span>
                                     </button>
 
                                     {/* Delete Selected Item Button */}
                                     <button
+                                        type="button"
                                         onClick={() => handleDeleteDraftItem()}
                                         disabled={selectedDraftItems.length === 0 && draftFeatures.length === 0}
-                                        className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all border active:scale-95 cursor-pointer ${
+                                        className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-bold transition-colors border cursor-pointer min-w-0 ${
                                             selectedDraftItems.length > 0
                                                 ? 'bg-amber-600/30 hover:bg-amber-600 text-amber-200 hover:text-white border-amber-500/50'
                                                 : 'bg-slate-800/40 text-slate-500 border-slate-800 cursor-not-allowed'
                                         }`}
                                         title={selectedDraftItems.length > 0 ? (isKa ? `არჩეული მონახაზის წაშლა (${selectedDraftItems[0].name})` : `Delete selected draft item (${selectedDraftItems[0].name})`) : (isKa ? "აირჩიეთ ელემენტი წასაშლელად" : "Select a draft item on map to delete it")}
                                     >
-                                        <TrashIcon size={14} className={selectedDraftItems.length > 0 ? 'text-amber-300' : 'text-slate-500'} />
-                                        <span>{isKa ? 'წაშლა' : 'Delete'}</span>
+                                        <TrashIcon size={13} className={`shrink-0 ${selectedDraftItems.length > 0 ? 'text-amber-300' : 'text-slate-500'}`} />
+                                        <span className="truncate">{isKa ? 'წაშლა' : 'Delete'}</span>
                                     </button>
 
                                     {/* Discard Whole Draft Button */}
                                     <button
+                                        type="button"
                                         onClick={handleDiscardDraft}
                                         disabled={draftFeatures.length === 0}
-                                        className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-wider transition-all border active:scale-95 cursor-pointer ${
+                                        className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-bold transition-colors border cursor-pointer min-w-0 ${
                                             draftFeatures.length > 0
                                                 ? 'bg-red-500/20 hover:bg-red-500 text-red-300 hover:text-white border-red-500/40'
                                                 : 'bg-slate-800/40 text-slate-500 border-slate-800 cursor-not-allowed'
                                         }`}
                                         title={isKa ? "მთლიანი მონახაზის გაუქმება/წაშლა" : "Remove all draft items (discard entire draft)"}
                                     >
-                                        <XCircleIcon size={14} />
-                                        <span>{isKa ? 'გაუქმება' : 'Discard'}</span>
+                                        <XCircleIcon size={13} className="shrink-0" />
+                                        <span className="truncate">{isKa ? 'გაუქმება' : 'Discard'}</span>
                                     </button>
                                 </div>
 
@@ -4195,9 +4112,10 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                         backgroundColor: `rgba(255, 255, 255, ${propertiesTransparency / 100})`,
                         backdropFilter: 'blur(20px)'
                     }}
-                    className="fixed sm:absolute top-16 sm:top-20 right-2 sm:right-6 bottom-16 sm:bottom-20 w-[calc(100vw-16px)] sm:w-96 max-w-[calc(100vw-16px)] sm:border sm:border-slate-200 rounded-3xl sm:rounded-[2.5rem] shadow-[0_32px_64px_rgba(0,0,0,0.15)] z-[2001] flex flex-col overflow-visible animate-slide-left transition-all duration-300"
+                    className="fixed sm:absolute top-14 sm:top-16 right-2 sm:right-4 bottom-16 sm:bottom-16 w-[calc(100vw-16px)] max-w-[380px] sm:w-[310px] md:w-[340px] xl:w-[376px] border border-slate-200 rounded-2xl sm:rounded-3xl shadow-[0_24px_48px_rgba(0,0,0,0.16)] z-[2001] flex flex-col overflow-visible animate-slide-left transition-all duration-300"
                 >
                     <button 
+                        type="button"
                         onClick={() => setIsPropertiesFolded(true)}
                         className="hidden sm:flex absolute top-1/2 -left-4 -translate-y-1/2 w-8 h-16 bg-white/95 border border-slate-200 rounded-l-full items-center justify-center hover:bg-slate-50 transition-all shadow-xl z-50 group cursor-pointer"
                         title={isKa ? "თვისებების პანელის ჩაკეცვა" : "Fold Properties Panel"}
@@ -4205,10 +4123,10 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                         <ChevronRightIcon size={16} className="text-slate-400 group-hover:text-blue-600 transition-colors" />
                     </button>
                     
-                    <div className="p-4 sm:p-6 border-b flex justify-between items-center bg-transparent relative">
-                        <div>
-                            <h3 className="font-black uppercase tracking-[0.2em] text-[10px] text-slate-400">{isKa ? 'თვისებები' : 'Properties'}</h3>
-                            <h4 className="font-black uppercase tracking-tight text-slate-800 text-base sm:text-lg">
+                    <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-200/80 flex justify-between items-center gap-2 bg-transparent relative">
+                        <div className="min-w-0">
+                            <h3 className="font-bold uppercase tracking-wider text-[10px] text-slate-400">{isKa ? 'თვისებები' : 'Properties'}</h3>
+                            <h4 className="font-bold text-slate-900 text-sm sm:text-base truncate">
                                 {isKa ? (
                                     <>ობიექტის <span className="text-blue-600">დეტალები</span></>
                                 ) : (
