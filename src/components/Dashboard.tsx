@@ -567,7 +567,7 @@ const DailyNewsWidget: React.FC = () => {
                 </h3>
                 <button onClick={fetchNews} disabled={loading} className={`p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-all cursor-pointer ${loading ? 'animate-spin' : ''}`} title={isKa ? 'AI ბრიფინგის განახლება' : 'Generate AI Briefing'}><ArrowPathIcon className="h-5 w-5" /></button>
             </div>
-            <div className="flex-grow overflow-y-auto max-h-[350px] pr-2 custom-scrollbar">
+            <div className="flex-1 min-h-0 overflow-y-auto pr-2 custom-scrollbar">
                 {loading && !news ? (
                     <div className="flex flex-col items-center justify-center h-full text-slate-300 space-y-4 py-12">
                         <SparklesIcon className="h-10 w-10 animate-pulse text-blue-400"/>
@@ -1054,6 +1054,14 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       e.preventDefault();
       e.stopPropagation();
 
+      const dragHandleEl = e.currentTarget as HTMLElement;
+      const pointerId = e.pointerId;
+      try {
+          dragHandleEl.setPointerCapture(pointerId);
+      } catch {
+          // Ignore pointer capture errors
+      }
+
       const startX = e.clientX;
       const startY = e.clientY;
       const title = getWidgetTitle(sourceWidget.type, sourceWidget.title, t);
@@ -1126,8 +1134,12 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
 
           if (foundCard && foundCard.dataset.dashboardWidgetId) {
               const rect = foundCard.getBoundingClientRect();
-              const isLowerHalf = moveEv.clientY > rect.top + rect.height * 0.55;
-              const nextPos: 'before' | 'after' = isLowerHalf ? 'after' : 'before';
+              const parentWidth = foundCard.parentElement?.getBoundingClientRect().width || window.innerWidth;
+              const isSideBySideCard = rect.width < parentWidth * 0.72;
+              const isAfter = isSideBySideCard
+                  ? moveEv.clientX > rect.left + rect.width * 0.5
+                  : moveEv.clientY > rect.top + rect.height * 0.52;
+              const nextPos: 'before' | 'after' = isAfter ? 'after' : 'before';
               latestTargetId = foundCard.dataset.dashboardWidgetId;
               latestPosition = nextPos;
               setDragOverWidgetId(latestTargetId);
@@ -1144,6 +1156,11 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           window.removeEventListener('pointerup', cleanup);
           window.removeEventListener('pointercancel', cleanup);
           window.removeEventListener('blur', cleanup);
+          try {
+              dragHandleEl.releasePointerCapture(pointerId);
+          } catch {
+              // Ignore pointer release errors
+          }
           if (scrollRafId !== null) window.cancelAnimationFrame(scrollRafId);
           document.body.style.userSelect = '';
           document.body.style.cursor = '';
@@ -1410,7 +1427,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                         {t('dash.crops.manage')}
                       </button>
                   </div>
-                  <div className="space-y-3 overflow-y-auto flex-grow max-h-[250px] custom-scrollbar pr-2">
+                  <div className="space-y-3 overflow-y-auto flex-1 min-h-0 custom-scrollbar pr-2">
                       {crops.map(c => (
                           <div key={c.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
                               <p className="text-sm font-black text-slate-800 uppercase mb-2">{c.name}</p>
@@ -1836,7 +1853,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                     </button>
                 </div>
             ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 grid-flow-row-dense gap-4 md:gap-5 items-stretch">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 grid-flow-row-dense gap-4 md:gap-5 items-start">
                     {sortedWidgets.map((widget, idx) => (
                         <DashboardWidgetCard
                             key={widget.id}
@@ -1906,7 +1923,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 initialWidth={920}
                 initialHeight={620}
             >
-                <div className="p-2 sm:p-4 h-full">
+                <div className="p-2 sm:p-4 min-h-full flex flex-col">
                     {renderWidget(expandedWidget)}
                 </div>
             </FloatingWidgetWindow>

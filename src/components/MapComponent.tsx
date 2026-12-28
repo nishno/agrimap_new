@@ -523,6 +523,30 @@ const ResizeHandler: React.FC = () => {
     const map = useMap();
     useEffect(() => {
         let active = true;
+        let rafId: number | null = null;
+        let settleTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const safeInvalidate = () => {
+            if (!active) return;
+            try {
+                if ((map as any)._loaded && (map as any)._container) {
+                    map.invalidateSize({ animate: false, pan: false });
+                }
+            } catch {
+                // Ignore resize errors during rapid module switching
+            }
+        };
+
+        const scheduleInvalidate = () => {
+            if (!active) return;
+            if (rafId !== null) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(() => {
+                safeInvalidate();
+            });
+            if (settleTimer) clearTimeout(settleTimer);
+            settleTimer = setTimeout(safeInvalidate, 180);
+        };
+
         const disarmZoom = () => {
             active = false;
             try {
@@ -534,24 +558,317 @@ const ResizeHandler: React.FC = () => {
                 // Ignore teardown errors
             }
         };
+
         map.on('unload', disarmZoom);
-        const timer = setTimeout(() => {
-            if (!active) return;
-            try {
-                if ((map as any)._loaded && (map as any)._container) {
-                    map.invalidateSize();
+
+        const initTimer = setTimeout(safeInvalidate, 100);
+
+        let ro: ResizeObserver | null = null;
+        try {
+            const container = map.getContainer();
+            if (container && typeof ResizeObserver !== 'undefined') {
+                ro = new ResizeObserver(() => {
+                    scheduleInvalidate();
+                });
+                ro.observe(container);
+                if (container.parentElement) {
+                    ro.observe(container.parentElement);
                 }
-            } catch {
-                // Ignore resize errors during rapid module switching
             }
-        }, 100);
+        } catch {
+            // Ignore ResizeObserver setup errors
+        }
+
+        window.addEventListener('resize', scheduleInvalidate);
+
         return () => {
-            clearTimeout(timer);
+            clearTimeout(initTimer);
+            if (settleTimer) clearTimeout(settleTimer);
+            if (rafId !== null) cancelAnimationFrame(rafId);
+            ro?.disconnect();
+            window.removeEventListener('resize', scheduleInvalidate);
             disarmZoom();
             map.off('unload', disarmZoom);
         };
     }, [map]);
     return null;
+};
+
+const escapeLabelHtml = (str: string) =>
+    str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+const extractSeedlingNumber = (name: string | undefined, fallbackIndex: number): string => {
+    if (!name) return String(fallbackIndex);
+    const hashMatch = name.match(/#\s*(\d+)/);
+    if (hashMatch) return hashMatch[1];
+    const trailingMatch = name.match(/(\d+)\s*\)?$/);
+    if (trailingMatch) return trailingMatch[1];
+    const anyNum = name.match(/(\d+)/);
+    return anyNum ? anyNum[1] : String(fallbackIndex);
+};
+
+interface ScreenRect {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+}
+
+const rectsOverlap = (a: ScreenRect, b: ScreenRect): boolean =>
+    !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+
+interface ZoomAwareLabelsLayerProps {
+    lineFeatures: PlantationFeature[];
+    seedlingFeatures: PlantationFeature[];
+    isKa: boolean;
+}
+
+/**
+ * Zoom-aware, collision-culled map labels:
+ * - Trenches (ბაზოები): at zoom >= 19, displays trench name & number aligned directly along the trench line.
+ * - Seedlings (ნერგები): at zoom >= 20, displays ONLY the seedling number, strictly culled so numbers never overlap each other or trenches.
+ */
+const ZoomAwareLabelsLayer: React.FC<ZoomAwareLabelsLayerProps> = ({
+    lineFeatures,
+    seedlingFeatures,
+    isKa
+}) => {
+    const map = useMap();
+    const [viewportTick, setViewportTick] = useState(0);
+
+    useEffect(() => {
+        const trigger = () => setViewportTick(t => t + 1);
+        map.on('zoomend', trigger);
+        map.on('moveend', trigger);
+        map.on('resize', trigger);
+        return () => {
+            map.off('zoomend', trigger);
+            map.off('moveend', trigger);
+            map.off('resize', trigger);
+        };
+    }, [map]);
+
+    const computedLabels = useMemo(() => {
+        const zoom = map.getZoom();
+        if (zoom < 19) {
+            return {
+                trenches: [] as Array<{ id: string; latlng: [number, number]; text: string; angleDeg: number }>,
+                seedlings: [] as Array<{ id: string; latlng: [number, number]; num: string }>
+            };
+        }
+
+        let bounds: L.LatLngBounds;
+        try {
+            bounds = map.getBounds().pad(0.08);
+        } catch {
+            return { trenches: [], seedlings: [] };
+        }
+
+        const occupiedRects: ScreenRect[] = [];
+        const trenchLabels: Array<{ id: string; latlng: [number, number]; text: string; angleDeg: number }> = [];
+        const seedlingLabels: Array<{ id: string; latlng: [number, number]; num: string }> = [];
+
+        // 1. Trenches (ბაზოები): Name + Number aligned directly along the trench line
+        let trenchCounter = 0;
+        for (let i = 0; i < lineFeatures.length; i++) {
+            if (trenchLabels.length >= 140) break;
+            const f = lineFeatures[i];
+            const isTrench =
+                f.type === 'trench' ||
+                (f.type === 'line' && ((f as any).lineType === 'row' || !(f as any).lineType));
+            if (!isTrench) continue;
+
+            const geom = parseGeometry(f.geometry);
+            if (!Array.isArray(geom) || geom.length < 2) continue;
+            const validPts = geom.filter(p => isLatLngValid(p)) as [number, number][];
+            if (validPts.length < 2) continue;
+
+            // Quick viewport rejection check
+            let anyInView = false;
+            for (let k = 0; k < validPts.length; k++) {
+                if (bounds.contains(validPts[k])) {
+                    anyInView = true;
+                    break;
+                }
+            }
+            if (!anyInView) {
+                const lineBounds = L.latLngBounds(validPts);
+                if (!bounds.intersects(lineBounds)) continue;
+            }
+
+            trenchCounter++;
+
+            // Project vertices to screen pixels to find true screen length, midpoint, and tangent angle
+            const screenPts = validPts.map(pt => map.latLngToContainerPoint(pt));
+            let totalScreenLen = 0;
+            const segLens: number[] = [];
+            for (let s = 0; s < screenPts.length - 1; s++) {
+                const len = Math.hypot(screenPts[s + 1].x - screenPts[s].x, screenPts[s + 1].y - screenPts[s].y);
+                segLens.push(len);
+                totalScreenLen += len;
+            }
+
+            // Skip trenches that are too short on screen to hold a readable label without spilling off the line
+            if (totalScreenLen < 34) continue;
+
+            // Find exact midpoint along polyline
+            let targetDist = totalScreenLen / 2;
+            let midLat = validPts[0][0];
+            let midLng = validPts[0][1];
+            let angleDeg = 0;
+            let midScreenX = screenPts[0].x;
+            let midScreenY = screenPts[0].y;
+
+            for (let s = 0; s < segLens.length; s++) {
+                const sl = segLens[s];
+                if (targetDist <= sl || s === segLens.length - 1) {
+                    const ratio = sl > 0 ? Math.max(0, Math.min(1, targetDist / sl)) : 0.5;
+                    midLat = validPts[s][0] + (validPts[s + 1][0] - validPts[s][0]) * ratio;
+                    midLng = validPts[s][1] + (validPts[s + 1][1] - validPts[s][1]) * ratio;
+                    midScreenX = screenPts[s].x + (screenPts[s + 1].x - screenPts[s].x) * ratio;
+                    midScreenY = screenPts[s].y + (screenPts[s + 1].y - screenPts[s].y) * ratio;
+                    const dx = screenPts[s + 1].x - screenPts[s].x;
+                    const dy = screenPts[s + 1].y - screenPts[s].y;
+                    angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                    break;
+                }
+                targetDist -= sl;
+            }
+
+            // Keep text upright (-90° to +90°)
+            if (angleDeg > 90) angleDeg -= 180;
+            if (angleDeg < -90) angleDeg += 180;
+
+            const rawName = (f.name || '').trim();
+            const labelText = rawName
+                ? rawName.length > 22
+                    ? `${rawName.slice(0, 21)}…`
+                    : rawName
+                : `${isKa ? 'ბაზო' : 'Row'} #${trenchCounter}`;
+
+            const labelW = Math.min(132, Math.max(36, labelText.length * 6.2 + 14));
+            const labelH = 16;
+
+            // Only show if label fits nicely along the trench length
+            if (labelW > totalScreenLen + 14) continue;
+
+            // Compute rotated bounding box footprint in screen space + 4px safety margin
+            const rad = (Math.abs(angleDeg) * Math.PI) / 180;
+            const cosA = Math.cos(rad);
+            const sinA = Math.sin(rad);
+            const halfW = (labelW * cosA + labelH * sinA) / 2 + 4;
+            const halfH = (labelW * sinA + labelH * cosA) / 2 + 4;
+
+            const rect: ScreenRect = {
+                x1: midScreenX - halfW,
+                y1: midScreenY - halfH,
+                x2: midScreenX + halfW,
+                y2: midScreenY + halfH
+            };
+
+            let collides = false;
+            for (let r = 0; r < occupiedRects.length; r++) {
+                if (rectsOverlap(rect, occupiedRects[r])) {
+                    collides = true;
+                    break;
+                }
+            }
+            if (collides) continue;
+
+            occupiedRects.push(rect);
+            trenchLabels.push({
+                id: f.id,
+                latlng: [midLat, midLng],
+                text: labelText,
+                angleDeg: Math.round(angleDeg * 10) / 10
+            });
+        }
+
+        // 2. Seedlings (ნერგები): ONLY the number at zoom >= 20, strictly non-overlapping
+        if (zoom >= 20) {
+            const minSeedlingGapPx = zoom >= 22 ? 17 : 21;
+            const halfSeedBox = minSeedlingGapPx / 2;
+
+            for (let i = 0; i < seedlingFeatures.length; i++) {
+                if (seedlingLabels.length >= 220) break;
+                const f = seedlingFeatures[i];
+                const pt = parseGeometry(f.geometry);
+                if (!isLatLngValid(pt)) continue;
+                const latlng: [number, number] = [Number(pt[0]), Number(pt[1])];
+                if (!bounds.contains(latlng)) continue;
+
+                const screenPt = map.latLngToContainerPoint(latlng);
+                const seedRect: ScreenRect = {
+                    x1: screenPt.x - halfSeedBox,
+                    y1: screenPt.y - halfSeedBox,
+                    x2: screenPt.x + halfSeedBox,
+                    y2: screenPt.y + halfSeedBox
+                };
+
+                let collides = false;
+                for (let r = 0; r < occupiedRects.length; r++) {
+                    if (rectsOverlap(seedRect, occupiedRects[r])) {
+                        collides = true;
+                        break;
+                    }
+                }
+                if (collides) continue;
+
+                occupiedRects.push(seedRect);
+                seedlingLabels.push({
+                    id: f.id,
+                    latlng,
+                    num: extractSeedlingNumber(f.name, i + 1)
+                });
+            }
+        }
+
+        return { trenches: trenchLabels, seedlings: seedlingLabels };
+    }, [map, lineFeatures, seedlingFeatures, isKa, viewportTick]);
+
+    if (computedLabels.trenches.length === 0 && computedLabels.seedlings.length === 0) {
+        return null;
+    }
+
+    return (
+        <>
+            {computedLabels.trenches.map(item => (
+                <Marker
+                    key={`trench-lbl-${item.id}`}
+                    position={item.latlng}
+                    interactive={false}
+                    keyboard={false}
+                    zIndexOffset={450}
+                    icon={L.divIcon({
+                        className: 'pointer-events-none bg-transparent border-0',
+                        html: `<div style="transform:translate(-50%,-50%) rotate(${item.angleDeg}deg);white-space:nowrap;pointer-events:none;display:inline-flex;align-items:center;justify-content:center;padding:1px 6px;border-radius:6px;background:rgba(15,23,42,0.86);color:#f8fafc;border:1px solid rgba(251,191,36,0.55);font-size:9.5px;font-weight:800;letter-spacing:0.02em;line-height:1.25;box-shadow:0 2px 6px rgba(0,0,0,0.35);font-variant-numeric:tabular-nums;">${escapeLabelHtml(item.text)}</div>`,
+                        iconSize: [0, 0],
+                        iconAnchor: [0, 0]
+                    })}
+                />
+            ))}
+            {computedLabels.seedlings.map(item => (
+                <Marker
+                    key={`seed-lbl-${item.id}`}
+                    position={item.latlng}
+                    interactive={false}
+                    keyboard={false}
+                    zIndexOffset={480}
+                    icon={L.divIcon({
+                        className: 'pointer-events-none bg-transparent border-0',
+                        html: `<div style="transform:translate(-50%,-135%);white-space:nowrap;pointer-events:none;display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 3px;border-radius:9999px;background:rgba(255,255,255,0.92);color:#0f172a;border:1px solid rgba(16,185,129,0.75);font-size:8.5px;font-weight:800;line-height:1;box-shadow:0 1px 3px rgba(0,0,0,0.28);font-variant-numeric:tabular-nums;">${escapeLabelHtml(item.num)}</div>`,
+                        iconSize: [0, 0],
+                        iconAnchor: [0, 0]
+                    })}
+                />
+            ))}
+        </>
+    );
 };
 
 const FlyToBoundsUpdater: React.FC<{
@@ -1324,8 +1641,11 @@ const MapEventsHandler: React.FC<{
     onContextMenu?: (screenPoint: { x: number; y: number }, coordinates?: { lat: number; lng: number }) => void;
     onMapContextMenu?: (screenPoint: { x: number; y: number }, coordinates?: { lat: number; lng: number }) => void;
 }> = ({ onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu }) => {
+    const map = useMap();
     const moveTimerRef = useRef<any>(null);
     const zoomTimerRef = useRef<any>(null);
+    const longPressTimerRef = useRef<any>(null);
+    const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
     const callbacksRef = useRef({ onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu });
     callbacksRef.current = { onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu };
 
@@ -1364,10 +1684,79 @@ const MapEventsHandler: React.FC<{
         }
     });
 
+    // Touch long-press (~520ms stationary single-finger hold) triggers the contextual map menu on mobile & tablet
+    useEffect(() => {
+        const container = map?.getContainer?.();
+        if (!container) return;
+
+        const clearLongPress = () => {
+            if (longPressTimerRef.current) {
+                clearTimeout(longPressTimerRef.current);
+                longPressTimerRef.current = null;
+            }
+            touchStartPosRef.current = null;
+        };
+
+        const handleTouchStart = (ev: TouchEvent) => {
+            if (ev.touches.length !== 1) {
+                clearLongPress();
+                return;
+            }
+            if (!callbacksRef.current.onContextMenu && !callbacksRef.current.onMapContextMenu) return;
+            const touch = ev.touches[0];
+            touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+            if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = setTimeout(() => {
+                if (!touchStartPosRef.current) return;
+                const { x, y } = touchStartPosRef.current;
+                let coords: { lat: number; lng: number } | undefined;
+                try {
+                    const rect = container.getBoundingClientRect();
+                    const ll = map.containerPointToLatLng(L.point(x - rect.left, y - rect.top));
+                    if (ll && Number.isFinite(ll.lat) && Number.isFinite(ll.lng)) {
+                        coords = { lat: ll.lat, lng: ll.lng };
+                    }
+                } catch (_) {
+                    coords = undefined;
+                }
+                callbacksRef.current.onContextMenu?.({ x, y }, coords);
+                callbacksRef.current.onMapContextMenu?.({ x, y }, coords);
+                touchStartPosRef.current = null;
+            }, 520);
+        };
+
+        const handleTouchMove = (ev: TouchEvent) => {
+            if (!touchStartPosRef.current || ev.touches.length !== 1) {
+                clearLongPress();
+                return;
+            }
+            const t = ev.touches[0];
+            const dx = Math.abs(t.clientX - touchStartPosRef.current.x);
+            const dy = Math.abs(t.clientY - touchStartPosRef.current.y);
+            if (dx > 10 || dy > 10) {
+                clearLongPress();
+            }
+        };
+
+        container.addEventListener('touchstart', handleTouchStart, { passive: true });
+        container.addEventListener('touchmove', handleTouchMove, { passive: true });
+        container.addEventListener('touchend', clearLongPress, { passive: true });
+        container.addEventListener('touchcancel', clearLongPress, { passive: true });
+
+        return () => {
+            clearLongPress();
+            container.removeEventListener('touchstart', handleTouchStart);
+            container.removeEventListener('touchmove', handleTouchMove);
+            container.removeEventListener('touchend', clearLongPress);
+            container.removeEventListener('touchcancel', clearLongPress);
+        };
+    }, [map]);
+
     useEffect(() => {
         return () => {
             if (moveTimerRef.current) clearTimeout(moveTimerRef.current);
             if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current);
+            if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
         };
     }, []);
 
@@ -1805,11 +2194,36 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
             if (validGeom.length < 3) return null;
 
             const isSector = feature.type === 'sector';
-            const isBoundary = feature.type === 'boundary';
-            const defaultColor = isBoundary ? '#2563eb' : isSector ? '#10b981' : '#3b82f6';
-            const effectiveColor = isSelected ? '#ef4444' : isHighlighted ? '#3b82f6' : (feature.color || defaultColor);
-            const fillColor = isSelected ? '#ef4444' : (feature.color || defaultColor);
-            const fillOpacity = isSelected ? 0.35 : isBoundary ? 0.08 : isSector ? 0.22 : 0.18;
+            const isBoundary = feature.type === 'boundary' || String(feature.id).startsWith('boundary-');
+            const featStatus = (feature as any).status as string | undefined;
+            const isCompleted = featStatus === 'completed';
+            const isTaskOrWorkArea =
+                !isBoundary &&
+                ((feature as any).source === 'planner' ||
+                    (feature as any).source === 'tasks' ||
+                    (feature as any).monitoringType === 'task' ||
+                    (feature as any).monitoringType === 'work' ||
+                    Boolean((feature as any).linkedTaskId) ||
+                    Boolean(featStatus) ||
+                    (feature.type === 'area' &&
+                        !isSector &&
+                        (!Array.isArray((feature as any).children) || (feature as any).children.length === 0) &&
+                        !(feature as any).cropType &&
+                        !(feature as any).cropId));
+
+            const defaultColor = isBoundary
+                ? '#2563eb'
+                : isTaskOrWorkArea
+                  ? isCompleted
+                      ? '#10b981'
+                      : '#3b82f6'
+                  : isSector
+                    ? '#10b981'
+                    : '#3b82f6';
+            const statusColor = isTaskOrWorkArea && isCompleted ? '#10b981' : (feature.color || defaultColor);
+            const effectiveColor = isSelected ? '#ef4444' : isHighlighted ? '#3b82f6' : statusColor;
+            const fillColor = isSelected ? '#ef4444' : statusColor;
+            const fillOpacity = isSelected ? 0.35 : isBoundary ? 0.08 : isTaskOrWorkArea ? (isCompleted ? 0.26 : 0.22) : isSector ? 0.22 : 0.18;
             const weight = isSelected ? 3.5 : isBoundary ? 3 : 2.5;
 
             const areaSqMeters = getSphericalPolygonArea(validGeom);
@@ -1824,7 +2238,7 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                         fillColor,
                         fillOpacity,
                         weight,
-                        dashArray: isBoundary ? '6, 6' : undefined,
+                        dashArray: isBoundary ? '6, 6' : isTaskOrWorkArea && isCompleted ? '4, 4' : undefined,
                         className: isSelected ? 'leaflet-feature-selected' : '',
                         id: feature.id
                     } as any}
@@ -1852,12 +2266,153 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                         <div className="flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full" style={{ backgroundColor: effectiveColor }} />
                             <span>{feature.name || (isSector ? 'Sector' : isBoundary ? 'Boundary' : 'Area')}</span>
+                            {isTaskOrWorkArea && (
+                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${isCompleted ? 'bg-emerald-500/25 text-emerald-300' : 'bg-blue-500/25 text-blue-200'}`}>
+                                    {isCompleted ? (isKa ? 'შესრულ.' : 'DONE') : (isKa ? 'მოსალოდნ.' : 'PENDING')}
+                                </span>
+                            )}
                         </div>
                         <div className="text-emerald-400 font-mono text-[9px] mt-0.5">
                             {areaHa >= 0.01 ? `${areaHa.toFixed(2)} Ha` : `${areaSqMeters.toFixed(0)} m²`}
                             {(feature as any).cropType ? ` • ${(feature as any).cropType}` : ''}
                         </div>
                     </Tooltip>
+
+                    {isTaskOrWorkArea && (
+                        <Popup className="harvest-log-popup" minWidth={230} maxWidth={290}>
+                            <div
+                                className="p-2 text-slate-900 space-y-2"
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                            >
+                                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
+                                    <div className="min-w-0">
+                                        <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                                            {(feature as any).source === 'tasks'
+                                                ? isKa ? 'სამუშაო ფართობი' : 'Work Area'
+                                                : isKa ? 'დავალების ფართობი' : 'Task Area'}
+                                        </span>
+                                        <h4 className="text-xs font-extrabold text-slate-900 leading-snug break-words">
+                                            {feature.name || (isKa ? 'მონიშნული ფართობი' : 'Marked Area')}
+                                        </h4>
+                                    </div>
+                                    <span
+                                        className={`px-2 py-0.5 rounded-md text-[9px] font-bold uppercase shrink-0 ${
+                                            isCompleted
+                                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                                : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                        }`}
+                                    >
+                                        {isCompleted ? (isKa ? 'შესრულებული' : 'Completed') : (isKa ? 'მოსალოდნელი' : 'Pending')}
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-1.5 bg-slate-50 rounded-xl p-2 border border-slate-100 text-[10px]">
+                                    <div>
+                                        <span className="text-[8.5px] font-bold uppercase text-slate-400 block">
+                                            {isKa ? 'ფართობი' : 'Area'}
+                                        </span>
+                                        <span className="font-mono font-bold text-slate-800 tabular-nums">
+                                            {areaHa >= 0.01 ? `${areaHa.toFixed(2)} Ha` : `${areaSqMeters.toFixed(0)} m²`}
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <span className="text-[8.5px] font-bold uppercase text-slate-400 block">
+                                            {isKa ? 'თარიღი' : 'Date'}
+                                        </span>
+                                        <span className="font-mono font-bold text-slate-800 tabular-nums">
+                                            {(feature as any).date ||
+                                                ((feature as any).createdAt
+                                                    ? new Date((feature as any).createdAt).toLocaleDateString()
+                                                    : new Date().toLocaleDateString())}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {((feature as any).notes || (feature as any).description) && (
+                                    <p className="text-[11px] text-slate-600 leading-snug bg-white border border-slate-100 rounded-lg p-2">
+                                        {(feature as any).notes || (feature as any).description}
+                                    </p>
+                                )}
+
+                                {/* Status Toggle Buttons: Completed / Pending */}
+                                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onUpdateFeature?.({
+                                                ...feature,
+                                                status: 'completed',
+                                                color: '#10b981'
+                                            } as any);
+                                            toast.success(isKa ? 'მონიშნულია შესრულებულად' : 'Marked as completed');
+                                        }}
+                                        className={`py-1.5 px-2 rounded-xl text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                                            isCompleted
+                                                ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-300'
+                                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                        }`}
+                                    >
+                                        {isKa ? 'შესრულებული' : 'Completed'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onUpdateFeature?.({
+                                                ...feature,
+                                                status: 'pending',
+                                                color: '#3b82f6'
+                                            } as any);
+                                            toast.info(isKa ? 'სტატუსი: მოსალოდნელი (Pending)' : 'Status set to Pending');
+                                        }}
+                                        className={`py-1.5 px-2 rounded-xl text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                                            !isCompleted
+                                                ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-300'
+                                                : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200'
+                                        }`}
+                                    >
+                                        {isKa ? 'მოსალოდნელი' : 'Pending'}
+                                    </button>
+                                </div>
+
+                                {/* Open in Module + Delete */}
+                                <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            const targetMode = (feature as any).source === 'tasks' ? 'tasks' : 'planner';
+                                            window.dispatchEvent(
+                                                new CustomEvent('agrimap_navigate_module', {
+                                                    detail: { mode: targetMode, featureId: feature.id }
+                                                })
+                                            );
+                                        }}
+                                        className="flex-1 py-1.5 px-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                        {isKa ? 'დავალებებში ნახვა' : 'Open in Tasks'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (props.onDeleteFeature) {
+                                                props.onDeleteFeature([feature.id]);
+                                                toast.success(isKa ? 'ფართობი წაიშალა რუკიდან' : 'Area deleted from map');
+                                            } else {
+                                                toast.error(isKa ? 'წაშლა მიუწვდომელია' : 'Deletion not supported here');
+                                            }
+                                        }}
+                                        className="py-1.5 px-3 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 rounded-xl text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                        {isKa ? 'წაშლა' : 'Delete'}
+                                    </button>
+                                </div>
+                            </div>
+                        </Popup>
+                    )}
                 </Polygon>
             );
         }
@@ -3018,6 +3573,11 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                   onUpdate={(f) => onUpdateFeature?.(f as any)} 
                 />
                 <ResizeHandler />
+                <ZoomAwareLabelsLayer
+                    lineFeatures={lineFeatures}
+                    seedlingFeatures={seedlingFeatures}
+                    isKa={isKa}
+                />
                 <TouchpadSmoothGuard />
                 {showZoomControls && <CustomZoomControls />}
                 <MapUpdater lat={safeLat} lng={safeLng} zoom={safeZoom} hasBounds={!!effectiveFlyToBounds} />
@@ -3026,7 +3586,6 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                     onMapClick={props.onMapClick} 
                     onSetCenter={props.onSetMapCenter} 
                     onSetZoom={props.onSetMapZoom} 
-                    onContextMenu={onMapContextMenu}
                     onMapContextMenu={onMapContextMenu}
                 />
                 {activeDrawingTool?.tool && (

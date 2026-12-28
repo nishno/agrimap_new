@@ -7,9 +7,11 @@ import {
   Crown, Leaf, Briefcase, TrendingUp, Layers, Eye, EyeOff, History, FileText, Stethoscope,
   Maximize2, Minimize2, Minus, X, ArrowLeftRight, ArrowUpDown, MoreHorizontal,
   Calendar, FileSpreadsheet, FolderOpen, Search, Server, BookOpen, Bot,
-  ArrowRight, Send, Loader2, Terminal, Copy, ThumbsUp, ThumbsDown, BookmarkPlus, BookmarkCheck, CornerUpLeft
+  ArrowRight, Send, Loader2, Terminal, Copy, ThumbsUp, ThumbsDown, BookmarkPlus, BookmarkCheck, CornerUpLeft,
+  Cloud, Cpu, BarChart3
 } from 'lucide-react';
 import { extractAiNavigationLinks, navigateWithAiLink } from '../utils/aiModuleLinks';
+import { getModuleSuggestedQuestions, type ModuleAiChatContext } from '../utils/moduleAiSuggestions';
 const AiAnalysisModal = React.lazy(() => import('./AiAnalysisModal'));
 const GlobalVoiceNotesModal = React.lazy(() => import('./GlobalVoiceNotesModal'));
 const GodAIIntelligenceHubModal = React.lazy(() => import('../new_engine/ui/GodAIIntelligenceHubModal').then(m => ({ default: m.GodAIIntelligenceHubModal })));
@@ -174,39 +176,42 @@ const Message: React.FC<{
         }
     };
 
+    const engineTagText = isLocal ? 'Local AI' : 'Cloud AI';
+    const localBadgeText = message.localAnalysisChecked ? 'Local AI ✓' : 'Local AI';
+
     return (
         <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
             <div
-                className={`max-w-[92%] px-3.5 py-2.5 rounded-xl text-[13px] leading-relaxed whitespace-pre-wrap ${
+                className={`max-w-[92%] px-3.5 py-2.5 rounded-xl whitespace-pre-wrap ${
                     isUser
-                        ? 'bg-slate-900 text-white'
+                        ? 'bg-[#145B42] dark:bg-emerald-700 text-white'
                         : isError
-                        ? 'bg-rose-50 border border-rose-200 text-rose-900'
+                        ? 'bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-900 dark:text-rose-100'
                         : isLocal
-                        ? 'bg-amber-50/75 border border-amber-200/90 text-slate-900'
-                        : 'bg-slate-50 border border-slate-200 text-slate-800'
+                        ? 'bg-amber-50/75 dark:bg-amber-950/30 border border-amber-200/90 dark:border-amber-700/50 text-slate-900 dark:text-amber-50'
+                        : 'bg-[#F4F7F5] dark:bg-[#193127] border border-[#DCE7E1] dark:border-[#264638] text-slate-800 dark:text-[#E5F2EC]'
                 }`}
             >
-                <div className="leading-relaxed font-sans">{parsed.cleanText}</div>
+                <div className="ai-msg-text font-sans">{parsed.cleanText}</div>
 
                 {/* Offline / Provider-unavailable explicit confirmation buttons */}
                 {message.awaitingLocalConfirmation && (
-                    <div className="mt-2.5 pt-2 border-t border-slate-200/80 flex flex-wrap items-center gap-1.5">
+                    <div className="mt-2 pt-2 border-t border-slate-200/80 dark:border-[#28483A] flex flex-wrap items-center gap-1.5">
                         {onRequestLocalCrossAnalysis && (
                             <button
                                 type="button"
                                 onClick={() => onRequestLocalCrossAnalysis(message.id)}
-                                className="ai-panel-btn rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                className="ai-panel-btn bg-orange-500 hover:bg-orange-600 text-white font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
                             >
-                                <span translate="no" className="notranslate">Local AI</span>
-                                <span>{isKa ? 'პასუხის მიღება' : 'Get Local Answer'}</span>
+                                <Cpu className="w-3 h-3 shrink-0" />
+                                <span>{isKa ? 'Local AI პასუხი' : 'Get Local Answer'}</span>
                             </button>
                         )}
                         {onRetryCloud && (message.pendingCommand || message.userPrompt) && (
                             <button
                                 type="button"
                                 onClick={() => onRetryCloud(message.pendingCommand || message.userPrompt || '')}
-                                className="ai-panel-btn rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium transition-colors cursor-pointer"
+                                className="ai-panel-btn bg-white dark:bg-[#14271F] hover:bg-slate-100 dark:hover:bg-[#203D31] text-slate-700 dark:text-[#C8E4D6] border border-slate-300 dark:border-[#2B4B3C] font-medium transition-colors cursor-pointer"
                             >
                                 {isKa ? 'ხელახლა ცდა' : 'Retry Cloud'}
                             </button>
@@ -214,35 +219,40 @@ const Message: React.FC<{
                     </div>
                 )}
 
-                {/* Compact Footer with Engine Label, Orange LOCAL AI Cross-Check Trigger & Copy */}
+                {/* Compact Footer with Engine Label, Mini Icon LOCAL AI Trigger & Copy */}
                 {!isUser && !isError && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-2 border-t border-slate-200/80 text-[10.5px] text-slate-500 font-mono tabular-nums">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <span className="truncate">
-                                {message.timestamp
-                                    ? new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                                    : ''}
-                                <span translate="no" className="notranslate">
-                                    {isLocal ? ' · Local AI' : ' · Cloud AI'}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-2 border-t border-slate-200/75 dark:border-[#28483A] text-[10px] text-slate-500 dark:text-[#8CA89A] font-mono tabular-nums">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="truncate inline-flex items-center gap-1">
+                                <span>
+                                    {message.timestamp
+                                        ? new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                        : ''}
+                                </span>
+                                <span>·</span>
+                                {isLocal ? <Cpu className="w-2.5 h-2.5 text-orange-500 shrink-0" /> : <Cloud className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                                <span translate="no" className="notranslate font-sans font-medium">
+                                    {engineTagText}
                                 </span>
                             </span>
 
-                            {/* Subtle Orange LOCAL AI indicator with Hover / Touch prompt */}
+                            {/* Compact Icon Badge for Local AI Cross-Check */}
                             {showOrangeLocalBadge && (
                                 <div className="relative group/local inline-flex items-center">
                                     <button
                                         type="button"
                                         onClick={handleLocalBadgeClick}
                                         onBlur={() => setTimeout(() => setShowTouchLocalPrompt(false), 180)}
-                                        className="notranslate inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 hover:bg-orange-100 border border-orange-200/90 text-[9.5px] font-semibold tracking-tight text-orange-600 hover:text-orange-700 transition-colors cursor-pointer whitespace-nowrap"
+                                        className="ai-local-mini-badge notranslate inline-flex items-center gap-1 bg-orange-50 dark:bg-orange-500/15 hover:bg-orange-100 dark:hover:bg-orange-500/25 border border-orange-200/90 dark:border-orange-500/40 font-sans font-semibold text-orange-700 dark:text-orange-300 transition-colors cursor-pointer"
                                         translate="no"
-                                        aria-label={isKa ? 'გსურთ მიიღოთ ლოკალური AI პასუხიც?' : 'Would you like a Local AI answer too?'}
+                                        title={isKa ? 'გსურთ მიიღოთ ლოკალური AI პასუხიც? (0 ტოკენი)' : 'Get Local AI answer too? (0 tokens)'}
+                                        aria-label={isKa ? 'ლოკალური AI გადამოწმება' : 'Local AI cross-check'}
                                     >
-                                        <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" />
-                                        <span>LOCAL AI{message.localAnalysisChecked ? ' ✓' : ''}</span>
+                                        <Cpu className="w-2.5 h-2.5 text-orange-500 shrink-0" />
+                                        <span>{localBadgeText}</span>
                                     </button>
                                     <div
-                                        className={`absolute bottom-full left-0 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-sans font-medium whitespace-nowrap shadow-lg z-30 transition-opacity duration-150 ${
+                                        className={`absolute bottom-full left-0 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 dark:bg-[#0D1B15] border border-slate-700/60 dark:border-[#2B4B3C] text-white text-[10px] font-sans font-medium whitespace-nowrap shadow-lg z-30 transition-opacity duration-150 ${
                                             showTouchLocalPrompt
                                                 ? 'opacity-100 pointer-events-auto'
                                                 : 'opacity-0 group-hover/local:opacity-100 pointer-events-none'
@@ -257,7 +267,7 @@ const Message: React.FC<{
                                                     setShowTouchLocalPrompt(false);
                                                     onRequestLocalCrossAnalysis?.(message.id);
                                                 }}
-                                                className="ml-1.5 px-1.5 py-0.5 rounded bg-orange-500 text-white text-[9.5px] font-semibold cursor-pointer"
+                                                className="ai-micro-btn ml-1.5 bg-orange-500 text-white font-semibold cursor-pointer"
                                             >
                                                 {isKa ? 'დიახ' : 'Yes'}
                                             </button>
@@ -270,10 +280,10 @@ const Message: React.FC<{
                         <button
                             type="button"
                             onClick={handleCopy}
-                            className="hover:text-slate-900 transition-colors inline-flex items-center gap-1 cursor-pointer font-sans shrink-0"
+                            className="ai-micro-btn hover:text-slate-900 dark:hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer font-sans shrink-0 text-slate-500 dark:text-[#8CA89A]"
                             title={isKa ? 'კოპირება' : 'Copy'}
                         >
-                            <Copy className="w-3 h-3" />
+                            <Copy className="w-2.5 h-2.5" />
                             <span>{isKa ? 'კოპირება' : 'Copy'}</span>
                         </button>
                     </div>
@@ -281,18 +291,18 @@ const Message: React.FC<{
 
                 {/* Post-Answer Accuracy & Save to Local AI Knowledge Base Bar */}
                 {showFeedbackBar && (onRateMessage || onSaveMessageToKnowledgeBase) && (
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 mt-1.5 border-t border-slate-200/60 text-[10px] font-sans">
-                        <div className="flex items-center gap-1 text-slate-500">
-                            <span>{isKa ? 'სწორია პასუხი?' : 'Accurate?'}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 mt-1.5 border-t border-slate-200/60 dark:border-[#28483A] text-[10px] font-sans">
+                        <div className="flex items-center gap-1 text-slate-500 dark:text-[#8CA89A]">
+                            <span>{isKa ? 'სწორია?' : 'Accurate?'}</span>
                             {onRateMessage && (
                                 <>
                                     <button
                                         type="button"
                                         onClick={() => onRateMessage(message.id, 'helpful')}
-                                        className={`px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 transition-colors cursor-pointer ${
+                                        className={`ai-micro-btn inline-flex items-center gap-0.5 transition-colors cursor-pointer ${
                                             message.userSatisfaction === 'helpful'
-                                                ? 'bg-emerald-100 text-emerald-800 font-semibold'
-                                                : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                                                ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-semibold'
+                                                : 'text-slate-500 dark:text-[#8CA89A] hover:bg-slate-200/70 dark:hover:bg-[#224235] hover:text-slate-800 dark:hover:text-white'
                                         }`}
                                         title={isKa ? 'სწორია / კმაყოფილი ვარ' : 'Accurate / Helpful'}
                                     >
@@ -302,10 +312,10 @@ const Message: React.FC<{
                                     <button
                                         type="button"
                                         onClick={() => onRateMessage(message.id, 'needs_fix')}
-                                        className={`px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 transition-colors cursor-pointer ${
+                                        className={`ai-micro-btn inline-flex items-center gap-0.5 transition-colors cursor-pointer ${
                                             message.userSatisfaction === 'needs_fix'
-                                                ? 'bg-rose-100 text-rose-800 font-semibold'
-                                                : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                                                ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300 font-semibold'
+                                                : 'text-slate-500 dark:text-[#8CA89A] hover:bg-slate-200/70 dark:hover:bg-[#224235] hover:text-slate-800 dark:hover:text-white'
                                         }`}
                                         title={isKa ? 'დასაზუსტებელია' : 'Needs improvement'}
                                     >
@@ -321,22 +331,22 @@ const Message: React.FC<{
                                 type="button"
                                 onClick={handleSaveToKb}
                                 disabled={Boolean(message.savedToKnowledgeBase)}
-                                className={`px-2 py-0.5 rounded inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                                className={`ai-micro-btn inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                                     message.savedToKnowledgeBase
-                                        ? 'bg-emerald-50 text-emerald-700 font-semibold cursor-default'
-                                        : 'bg-white hover:bg-orange-50 text-slate-600 hover:text-orange-700 border border-slate-200 hover:border-orange-200 font-medium'
+                                        ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold cursor-default'
+                                        : 'bg-white dark:bg-[#14271F] hover:bg-orange-50 dark:hover:bg-orange-500/15 text-slate-600 dark:text-[#B4D1C2] hover:text-orange-700 dark:hover:text-orange-300 border border-slate-200 dark:border-[#2B4B3C] hover:border-orange-200 font-medium'
                                 }`}
                                 title={isKa ? 'შეინახეთ ცოდნის ბაზაში მომავალი Local AI ანალიზებისთვის' : 'Save to Local AI Knowledge Base'}
                             >
                                 {message.savedToKnowledgeBase ? (
                                     <>
                                         <BookmarkCheck className="w-2.5 h-2.5" />
-                                        <span>{isKa ? 'შენახულია ბაზაში' : 'Saved to KB'}</span>
+                                        <span>{isKa ? 'შენახულია' : 'Saved'}</span>
                                     </>
                                 ) : (
                                     <>
                                         <BookmarkPlus className="w-2.5 h-2.5" />
-                                        <span>{isKa ? 'შენახვა ბაზაში' : 'Save to KB'}</span>
+                                        <span>{isKa ? 'ბაზაში შენახვა' : 'Save to KB'}</span>
                                     </>
                                 )}
                             </button>
@@ -348,17 +358,17 @@ const Message: React.FC<{
                     <button
                         type="button"
                         onClick={onOpenSettings}
-                        className="mt-2 ai-panel-btn font-semibold text-slate-900 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="mt-2 ai-panel-btn font-semibold text-slate-900 dark:text-white bg-white dark:bg-[#14271F] hover:bg-slate-50 dark:hover:bg-[#203D31] border border-slate-300 dark:border-[#2B4B3C] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
-                        <Settings className="w-3 h-3 text-slate-600" />
-                        {isKa ? 'Gemini API პარამეტრები' : 'Configure Gemini API Key'}
+                        <Settings className="w-3 h-3 text-slate-600 dark:text-emerald-300" />
+                        <span>{isKa ? 'Gemini API პარამეტრები' : 'Configure Gemini API Key'}</span>
                     </button>
                 )}
             </div>
 
-            {/* Ultra-compact container-scaled module links so chat space remains dominant */}
+            {/* Sleek Oval Module Action Chips — smaller than message text, scaling synchronously with window */}
             {!isUser && !isError && parsed.links.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 mt-1.5 max-w-[92%]">
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5 max-w-[92%]">
                     {parsed.links.map((link, idx) => (
                         <button
                             key={`${link.mode}-${link.subTab || ''}-${idx}`}
@@ -367,10 +377,10 @@ const Message: React.FC<{
                                 navigateWithAiLink(link, onNavigateMode);
                                 onAfterNavigate?.();
                             }}
-                            className="ai-panel-nav-chip rounded-md bg-slate-50 hover:bg-slate-900 text-slate-700 hover:text-white border border-slate-200 hover:border-slate-900 font-medium transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="ai-panel-nav-chip bg-white dark:bg-[#193127] hover:bg-[#145B42] dark:hover:bg-emerald-600 text-[#1F3A2E] dark:text-[#CFE6DA] hover:text-white border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#145B42] dark:hover:border-emerald-500 font-medium transition-colors inline-flex items-center gap-1 cursor-pointer"
                         >
                             <span>{link.label}</span>
-                            <ArrowRight className="w-2.5 h-2.5 shrink-0" />
+                            <ArrowRight className="w-2.5 h-2.5 shrink-0 opacity-75" />
                         </button>
                     ))}
                 </div>
@@ -540,7 +550,20 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   const [testStatus, setTestStatus] = useState<(GeminiTestResult & { model?: string }) | null>(null);
   const [saveStatus, setSaveStatus] = useState<{ type: 'success' | 'info'; message: string } | null>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const chatViewportRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const [focusedModuleContext, setFocusedModuleContext] = useState<ModuleAiChatContext | null>(null);
+  const [isModuleSuggestionsExpanded, setIsModuleSuggestionsExpanded] = useState(true);
+
+  const moduleSuggestedQuestions = useMemo(() => {
+    if (!focusedModuleContext) return [];
+    return getModuleSuggestedQuestions(
+      focusedModuleContext.moduleId,
+      focusedModuleContext.moduleTitle,
+      isKa
+    );
+  }, [focusedModuleContext, isKa]);
 
   // Floating Tools Dock Minimized & Enabled State
   const [isDockMinimized, setIsDockMinimized] = useState<boolean>(() => {
@@ -734,8 +757,18 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
 
   useEffect(() => {
     const handleOpenNotes = () => setIsVoiceNotesOpen(true);
-    const handleOpenAssistant = () => {
+    const handleOpenAssistant = (ev?: Event) => {
       setIsCollapsed(false);
+      const detail = (ev as CustomEvent | undefined)?.detail as Partial<ModuleAiChatContext> | undefined;
+      if (detail && detail.moduleId && detail.moduleTitle) {
+        setFocusedModuleContext({
+          moduleId: detail.moduleId,
+          moduleTitle: detail.moduleTitle,
+          moduleDesc: detail.moduleDesc,
+        });
+        setIsModuleSuggestionsExpanded(true);
+      }
+      window.setTimeout(() => chatInputRef.current?.focus(), 80);
     };
     const handleOpenGodAi = () => {
       if (isSuperRootAdmin) {
@@ -990,10 +1023,17 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   }, [isMenuOpen]);
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const vp = chatViewportRef.current;
+    if (vp) {
+      vp.scrollTo({ top: vp.scrollHeight, behavior: 'smooth' });
+    }
   };
 
-  useEffect(scrollToBottom, [messages]);
+  useEffect(() => {
+    if (!isCollapsed && messages.length > 1) {
+      scrollToBottom();
+    }
+  }, [messages, isCollapsed]);
   
   const handleVoiceCommand = () => {
     if (isListening) {
@@ -1046,9 +1086,17 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
-    if (inputValue.trim() && !isLoading) {
-      onSendCommand(inputValue.trim(), { engineMode });
+    const trimmed = inputValue.trim();
+    if (trimmed && !isLoading) {
+      const contextualPrompt =
+        focusedModuleContext && !trimmed.toLowerCase().includes(focusedModuleContext.moduleTitle.toLowerCase())
+          ? `[${focusedModuleContext.moduleTitle}] ${trimmed}`
+          : trimmed;
+      onSendCommand(contextualPrompt, { engineMode });
       setInputValue('');
+      if (focusedModuleContext) {
+        setIsModuleSuggestionsExpanded(false);
+      }
     }
   };
 
@@ -1589,6 +1637,8 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
   const clampedTop = !isCompactScreen && commsPos
     ? Math.max(8, Math.min(Math.max(8, viewport.height - effectiveHeight - 8), commsPos.y))
     : undefined;
+  const activeEngineName = currentAiMode === 'god_ai' ? 'Root AI' : engineMode === 'local' ? 'Local AI' : 'Cloud AI';
+  const assistantHeaderTitle = isKa ? 'AI ასისტენტი' : 'AI Assistant';
 
   return (
     <>
@@ -1614,46 +1664,49 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
           maxHeight: 'calc(100dvh - 16px)',
           zIndex: 8500
         }}
-        className="ai-assistant-window bg-white flex flex-col rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200 origin-bottom-right relative pointer-events-auto transition-[box-shadow,border-color] duration-150"
+        className="ai-assistant-window bg-white dark:bg-[#14271F] text-slate-900 dark:text-[#ECF4F0] flex flex-col rounded-2xl shadow-2xl border border-[#DCE7E1] dark:border-[#244033] hover:border-[#10B981] dark:hover:border-[#34D399] overflow-hidden relative pointer-events-auto transition-[box-shadow,border-color] duration-150"
       >
-        {/* Compact Single-Row Header (~40px) — clean, symmetrical & notranslate-safe */}
-        <div className="px-3 py-2 border-b border-slate-200 bg-white flex items-center justify-between select-none shrink-0 gap-1.5">
+        {/* Compact Single-Row Header — concise "AI ასისტენტი" + symmetrical icon controls */}
+        <div className="px-3 py-1.5 border-b border-[#DCE7E1] dark:border-[#244033] bg-white dark:bg-[#11231B] flex items-center justify-between select-none shrink-0 gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
               {!isCompactScreen && (
                 <div 
                   onPointerDown={handleCommsPointerDown}
                   onPointerMove={handleCommsPointerMove}
                   onPointerUp={handleCommsPointerUp}
-                  className="cursor-move p-0.5 text-slate-400 hover:text-slate-700 rounded transition-colors shrink-0"
+                  className="cursor-move p-0.5 text-slate-400 dark:text-[#7FA090] hover:text-slate-700 dark:hover:text-white rounded transition-colors shrink-0"
                   title={isKa ? "გადაადგილება" : "Drag window"}
                 >
                   <GripHorizontal size={13} />
                 </div>
               )}
-              <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <div className="flex items-center gap-1 min-w-0 flex-1">
-                <h3 className="text-[13px] font-bold text-slate-900 truncate">
-                  <span translate="no" className="notranslate">AI</span> {isKa ? 'ასისტენტი' : 'Assistant'}
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <h3
+                  translate="no"
+                  className="notranslate font-bold text-slate-900 dark:text-[#EFF7F3] truncate text-[clamp(12px,2.6cqi,13.5px)]"
+                >
+                  {assistantHeaderTitle}
                 </h3>
                 {activeOrgName && (
-                  <span className="hidden sm:inline text-[11px] text-slate-400 truncate max-w-[110px]">
+                  <span className="hidden sm:inline text-[10.5px] text-slate-400 dark:text-[#8CA89A] truncate max-w-[100px]">
                     · {activeOrgName}
                   </span>
                 )}
               </div>
           </div>
 
-          {/* Symmetrical Compact Controls — Guide separated, Diagnostics removed, God AI strictly Super Root only */}
+          {/* Symmetrical Compact Header Controls */}
           <div className="flex items-center gap-0.5 shrink-0">
               {onAddNote && (
                 <button
                     type="button"
                     onClick={() => setIsVoiceNotesOpen(true)}
-                    className="h-7 px-1.5 rounded-lg text-slate-500 hover:text-purple-700 hover:bg-purple-50 transition-colors cursor-pointer inline-flex items-center gap-1 text-[11px] font-medium"
-                    title={isKa ? "ჩანაწერები" : "Notes"}
+                    className="ai-header-icon-btn w-auto! px-1.5! text-slate-500 dark:text-[#94B2A3] hover:text-purple-700 dark:hover:text-purple-300 hover:bg-purple-50 dark:hover:bg-[#1E3A2F] transition-colors cursor-pointer inline-flex items-center justify-center gap-0.5 font-medium"
+                    title={isKa ? "ხმოვანი ჩანაწერები" : "Voice Notes"}
                 >
-                    <Mic className="w-3.5 h-3.5" />
-                    {notes.length > 0 && <span className="font-mono text-[10px] tabular-nums">{notes.length}</span>}
+                    <Mic className="w-3.5 h-3.5 shrink-0" />
+                    {notes.length > 0 && <span className="font-mono text-[9.5px] tabular-nums">{notes.length}</span>}
                 </button>
               )}
               <button
@@ -1663,8 +1716,8 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                     else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'guide' }));
                     setIsCollapsed(true);
                   }}
-                  className="h-7 w-7 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center justify-center"
-                  title={isKa ? "გზამკვლევი (ცალკე მოდული)" : "Open Guide Module"}
+                  className="ai-header-icon-btn text-slate-500 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1E3A2F] transition-colors cursor-pointer inline-flex items-center justify-center"
+                  title={isKa ? "გზამკვლევი და SOP ინსტრუქცია" : "Open Guide Module"}
                   aria-label={isKa ? "გზამკვლევი" : "Guide"}
               >
                   <BookOpen className="w-3.5 h-3.5" />
@@ -1673,9 +1726,9 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 <button
                     type="button"
                     onClick={() => setIsGodAIHubOpen(true)}
-                    className="h-7 w-7 rounded-lg text-amber-600 hover:text-amber-800 hover:bg-amber-50 transition-colors cursor-pointer inline-flex items-center justify-center"
-                    title="God AI (Super Root)"
-                    aria-label="God AI"
+                    className="ai-header-icon-btn text-amber-600 dark:text-amber-400 hover:text-amber-800 hover:bg-amber-50 dark:hover:bg-amber-500/15 transition-colors cursor-pointer inline-flex items-center justify-center"
+                    title={isKa ? "Root AI კონსოლი (სუპერ ადმინი)" : "Root AI Hub (Super Root)"}
+                    aria-label="Root AI Hub"
                 >
                     <Crown className="w-3.5 h-3.5" />
                 </button>
@@ -1684,8 +1737,8 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                 <button
                     type="button"
                     onClick={toggleEnlarged}
-                    className="h-7 w-7 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center justify-center"
-                    title={isEnlarged ? (isKa ? "სტანდარტული" : "Standard size") : (isKa ? "გაფართოება" : "Enlarge")}
+                    className="ai-header-icon-btn text-slate-500 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1E3A2F] transition-colors cursor-pointer inline-flex items-center justify-center"
+                    title={isEnlarged ? (isKa ? "სტანდარტული ზომა" : "Standard size") : (isKa ? "ფანჯრის გაფართოება" : "Enlarge")}
                     aria-label="Resize AI Assistant"
                 >
                     {isEnlarged ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
@@ -1694,7 +1747,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
               <button 
                   type="button"
                   onClick={() => setIsCollapsed(true)}
-                  className="h-7 w-7 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center justify-center"
+                  className="ai-header-icon-btn text-slate-500 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#1E3A2F] transition-colors cursor-pointer inline-flex items-center justify-center"
                   title={isKa ? "დახურვა" : "Close"}
                   aria-label="Close AI Assistant"
               >
@@ -1703,65 +1756,188 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
           </div>
         </div>
 
-        {/* Ultra-Slim Container-Synchronized Engine & Quick-Stats Strip (~30px) */}
-        <div className="px-3 py-1 bg-slate-50/90 border-b border-slate-200/80 flex items-center justify-between gap-1.5 select-none shrink-0 overflow-x-auto">
-          <div className="inline-flex items-center bg-slate-200/70 p-0.5 rounded-md shrink-0">
-            <button
-              type="button"
-              onClick={() => handleEngineSwitch('cloud')}
-              className={`ai-panel-btn rounded font-semibold transition-colors cursor-pointer ${
-                engineMode === 'cloud'
-                  ? 'bg-white text-emerald-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title={isKa ? 'Cloud AI პროვაიდერი (კომპანიის რეალური მონაცემებით)' : 'Cloud AI Provider (with live company data)'}
+        {/* Sleek Icon-Only AI Engine & Mode Toolbar with Hover Descriptions */}
+        <div className="px-3 py-1.5 bg-[#F4F7F5] dark:bg-[#0F1F18] border-b border-[#DCE7E1] dark:border-[#244033] flex items-center justify-between gap-2 select-none shrink-0 overflow-visible relative z-20">
+          <div className="flex items-center gap-1">
+            {/* Subtle AI prefix badge */}
+            <span
+              translate="no"
+              className="notranslate inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-[#193127] border border-[#CFE1D7] dark:border-[#2B4B3C] text-[10px] font-bold text-[#145B42] dark:text-[#6EE7B7] mr-1"
             >
-              <span translate="no" className="notranslate">Cloud AI</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleEngineSwitch('local')}
-              className={`ai-panel-btn rounded font-semibold transition-colors cursor-pointer ${
-                engineMode === 'local'
-                  ? 'bg-white text-orange-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title={isKa ? 'ლოკალური ცოდნის ბაზა (0 ტოკენი)' : 'Local Knowledge Core (0 tokens)'}
-            >
-              <span translate="no" className="notranslate">Local AI</span>
-            </button>
-          </div>
+              <Bot className="w-3 h-3" />
+              <span>AI</span>
+            </span>
 
-          <div className="flex items-center gap-1 shrink-0">
-            {isSuperRootAdmin && onSetAiMode && (
+            {/* Cloud AI Icon Button */}
+            <div className="relative group/tip">
               <button
                 type="button"
-                onClick={() => onSetAiMode(currentAiMode === 'god_ai' ? 'standard' : 'god_ai')}
-                className={`ai-panel-btn rounded-md font-semibold transition-colors cursor-pointer ${
-                  currentAiMode === 'god_ai'
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-white text-amber-700 border border-amber-200 hover:bg-amber-50'
+                onClick={() => handleEngineSwitch('cloud')}
+                className={`ai-mode-icon-btn inline-flex items-center justify-center border transition-colors cursor-pointer ${
+                  engineMode === 'cloud'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-white dark:bg-[#193127] text-slate-600 dark:text-[#94B2A3] border-[#DCE7E1] dark:border-[#2B4B3C] hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300'
                 }`}
-                title="Root God AI Scope"
+                title={isKa ? 'Cloud AI — ღრუბლოვანი AI კომპანიის რეალური მონაცემებით' : 'Cloud AI — Live company data & Gemini cloud'}
+                aria-label="Cloud AI"
               >
-                <span translate="no" className="notranslate">God AI</span>
+                <Cloud className="w-3.5 h-3.5" />
               </button>
+              <div className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute left-0 top-full mt-1.5 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-[#0B1712] border border-slate-700/60 dark:border-[#2B4B3C] text-white text-[10.5px] font-medium whitespace-nowrap shadow-lg z-40">
+                {isKa ? 'Cloud AI — ღრუბლოვანი AI კომპანიის მონაცემებით' : 'Cloud AI — Live cloud provider'}
+              </div>
+            </div>
+
+            {/* Local AI Icon Button */}
+            <div className="relative group/tip">
+              <button
+                type="button"
+                onClick={() => handleEngineSwitch('local')}
+                className={`ai-mode-icon-btn inline-flex items-center justify-center border transition-colors cursor-pointer ${
+                  engineMode === 'local'
+                    ? 'bg-orange-500 text-white border-orange-500 shadow-xs'
+                    : 'bg-white dark:bg-[#193127] text-slate-600 dark:text-[#94B2A3] border-[#DCE7E1] dark:border-[#2B4B3C] hover:border-orange-400 hover:text-orange-600 dark:hover:text-orange-300'
+                }`}
+                title={isKa ? 'Local AI — ლოკალური ცოდნის ბაზა (0 ტოკენი)' : 'Local AI — Local Knowledge Core (0 tokens)'}
+                aria-label="Local AI"
+              >
+                <Cpu className="w-3.5 h-3.5" />
+              </button>
+              <div className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute left-0 top-full mt-1.5 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-[#0B1712] border border-slate-700/60 dark:border-[#2B4B3C] text-white text-[10.5px] font-medium whitespace-nowrap shadow-lg z-40">
+                {isKa ? 'Local AI — ლოკალური ცოდნის ბაზა (0 ტოკენი)' : 'Local AI — Offline knowledge core'}
+              </div>
+            </div>
+
+            {/* Root / God AI Icon Button (Super Root Only) */}
+            {isSuperRootAdmin && onSetAiMode && (
+              <div className="relative group/tip">
+                <button
+                  type="button"
+                  onClick={() => onSetAiMode(currentAiMode === 'god_ai' ? 'standard' : 'god_ai')}
+                  className={`ai-mode-icon-btn inline-flex items-center justify-center border transition-colors cursor-pointer ${
+                    currentAiMode === 'god_ai'
+                      ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                      : 'bg-white dark:bg-[#193127] text-amber-600 dark:text-amber-400 border-[#DCE7E1] dark:border-[#2B4B3C] hover:border-amber-500 hover:bg-amber-50 dark:hover:bg-amber-500/15'
+                  }`}
+                  title={isKa ? 'Root AI — მულტი-კომპანიის სუპერ-ადმინის რეჟიმი' : 'Root AI — Multi-company super admin scope'}
+                  aria-label="Root AI Mode"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                </button>
+                <div className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-[#0B1712] border border-slate-700/60 dark:border-[#2B4B3C] text-white text-[10.5px] font-medium whitespace-nowrap shadow-lg z-40">
+                  {isKa ? 'Root AI — სუპერ-ადმინის სრული წვდომა' : 'Root AI — Super admin scope'}
+                </div>
+              </div>
             )}
-            <button
-              type="button"
-              onClick={() => onSendCommand(
-                isKa
-                  ? `მომეცი კომპანიის (${activeOrgName || 'მიმდინარე'}) მოკლე სტატისტიკა: ნაკვეთები, მოსავალი, დავალებები და მარაგები.`
-                  : `Give me a concise statistics summary for ${activeOrgName || 'our company'}: parcels, harvest, tasks, and stock.`,
-                { engineMode }
-              )}
-              disabled={isLoading}
-              className="ai-panel-btn rounded-md font-semibold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {isKa ? 'სტატისტიკა →' : 'Stats →'}
-            </button>
+
+            {/* Company Statistics Quick Action Icon */}
+            <div className="relative group/tip">
+              <button
+                type="button"
+                onClick={() => onSendCommand(
+                  isKa
+                    ? `მომეცი კომპანიის (${activeOrgName || 'მიმდინარე'}) მოკლე სტატისტიკა: ნაკვეთები, მოსავალი, დავალებები და მარაგები.`
+                    : `Give me a concise statistics summary for ${activeOrgName || 'our company'}: parcels, harvest, tasks, and stock.`,
+                  { engineMode }
+                )}
+                disabled={isLoading}
+                className="ai-mode-icon-btn inline-flex items-center justify-center bg-white dark:bg-[#193127] text-emerald-700 dark:text-emerald-300 border border-[#DCE7E1] dark:border-[#2B4B3C] hover:border-emerald-500 hover:bg-emerald-50 dark:hover:bg-[#203D31] transition-colors cursor-pointer disabled:opacity-50"
+                title={isKa ? 'სტატისტიკა — ნაკვეთები, მოსავალი, დავალებები და მარაგები' : 'Company Stats — Parcels, harvest, tasks & stock'}
+                aria-label={isKa ? 'კომპანიის სტატისტიკა' : 'Company Statistics'}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+              </button>
+              <div className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-[#0B1712] border border-slate-700/60 dark:border-[#2B4B3C] text-white text-[10.5px] font-medium whitespace-nowrap shadow-lg z-40">
+                {isKa ? 'სტატისტიკა — ნაკვეთები, მოსავალი და მარაგები' : 'Quick stats — Parcels, harvest & stock'}
+              </div>
+            </div>
+          </div>
+
+          {/* Compact Active Mode Indicator */}
+          <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-500 dark:text-[#8CA89A] shrink-0">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                currentAiMode === 'god_ai'
+                  ? 'bg-amber-500'
+                  : engineMode === 'local'
+                  ? 'bg-orange-500'
+                  : 'bg-emerald-500'
+              }`}
+            />
+            <span translate="no" className="notranslate">
+              {activeEngineName}
+            </span>
           </div>
         </div>
+
+        {/* Module-Scoped Contextual Question Suggestions Drawer */}
+        {focusedModuleContext && (
+          <div className="px-3 py-2 bg-indigo-50/75 border-b border-indigo-200/80 shrink-0 space-y-2">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-indigo-600 text-white shrink-0">
+                  <Sparkles className="w-3 h-3" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-indigo-950 truncate leading-tight">
+                    {focusedModuleContext.moduleTitle}
+                  </p>
+                  {focusedModuleContext.moduleDesc && (
+                    <p className="text-[10px] text-indigo-700/80 truncate leading-tight">
+                      {focusedModuleContext.moduleDesc}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsModuleSuggestionsExpanded((prev) => !prev)}
+                  className="h-6 px-2 rounded-md bg-white/90 hover:bg-white text-indigo-700 border border-indigo-200/80 text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <span>{isKa ? 'კითხვები' : 'Prompts'}</span>
+                  <ChevronDown className={`w-3 h-3 transition-transform ${isModuleSuggestionsExpanded ? 'rotate-180' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFocusedModuleContext(null)}
+                  className="h-6 w-6 rounded-md text-indigo-500 hover:text-indigo-900 hover:bg-indigo-100/80 inline-flex items-center justify-center transition-colors cursor-pointer"
+                  title={isKa ? 'მოდულის კონტექსტის დახურვა' : 'Clear module context'}
+                  aria-label={isKa ? 'დახურვა' : 'Clear'}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            {isModuleSuggestionsExpanded && moduleSuggestedQuestions.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-[10px] font-semibold text-indigo-700/85">
+                  {isKa
+                    ? 'აირჩიეთ კითხვა ამ მოდულის ფუნქციებიდან ან დაწერეთ ქვემოთ:'
+                    : 'Choose a question tailored to this module or type below:'}
+                </p>
+                <div className="grid grid-cols-1 gap-1">
+                  {moduleSuggestedQuestions.map((question, qIdx) => (
+                    <button
+                      key={qIdx}
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => {
+                        onSendCommand(`[${focusedModuleContext.moduleTitle}] ${question}`, { engineMode });
+                        setIsModuleSuggestionsExpanded(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white hover:bg-indigo-600 text-slate-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 text-[11px] font-medium leading-snug flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50 group/q"
+                    >
+                      <span className="min-w-0 flex-1">{question}</span>
+                      <ArrowRight className="w-3 h-3 shrink-0 text-indigo-400 group-hover/q:text-white group-hover/q:translate-x-0.5 transition-all" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         
         {isSettingsOpen && (
             <div className="absolute inset-0 bg-white z-20 p-5 flex flex-col overflow-y-auto">
@@ -1963,7 +2139,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
         )}
 
         {/* Spacious Dedicated AI Chat Viewport (~84% of window height) */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-2.5 bg-white">
+        <div ref={chatViewportRef} className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-2.5 bg-white dark:bg-[#14271F]">
           {messages.map((msg) => (
               <Message 
                   key={msg.id} 
@@ -1981,8 +2157,8 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
               />
           ))}
           {isLoading && (
-              <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-[#8CA89A] py-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
                   <span>
                     {engineMode === 'local'
                       ? (isKa ? 'ლოკალური გათვლა...' : 'Computing locally...')
@@ -1993,7 +2169,7 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
           <div ref={messagesEndRef} />
         </div>
 
-        {/* End-of-Conversation Satisfaction & Save to Local AI Knowledge Base Prompt */}
+        {/* Compact End-of-Conversation Save to Local AI Knowledge Base Prompt */}
         {(() => {
           const substantiveBotMsgs = messages.filter(m => m.type === 'bot' && m.id !== '1' && !m.awaitingLocalConfirmation);
           const latestBot = substantiveBotMsgs[substantiveBotMsgs.length - 1];
@@ -2001,9 +2177,9 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
             return null;
           }
           return (
-            <div className="px-3 py-1 bg-orange-50/75 border-t border-orange-200/70 flex items-center justify-between gap-2 shrink-0 text-[10.5px]">
-              <span className="text-slate-700 truncate">
-                {isKa ? 'კმაყოფილი ხართ პასუხებით? შევინახო ცოდნის ბაზაში?' : 'Satisfied with these answers? Save to Local AI KB?'}
+            <div className="px-3 py-1.5 bg-orange-50/75 dark:bg-orange-950/30 border-t border-orange-200/70 dark:border-orange-800/40 flex items-center justify-between gap-2 shrink-0 text-[10.5px]">
+              <span className="text-slate-700 dark:text-orange-100 truncate">
+                {isKa ? 'კმაყოფილი ხართ პასუხით? შევინახო ბაზაში?' : 'Satisfied with this answer? Save to KB?'}
               </span>
               <div className="flex items-center gap-1 shrink-0">
                 <button
@@ -2013,14 +2189,15 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
                     const ok = onSaveMessageToKnowledgeBase(latestBot.id);
                     if (ok) toast.success(isKa ? 'შენახულია Local AI ბაზაში' : 'Saved to Local AI Knowledge Base');
                   }}
-                  className="ai-panel-nav-chip rounded bg-orange-500 hover:bg-orange-600 text-white font-semibold cursor-pointer"
+                  className="ai-panel-btn bg-orange-500 hover:bg-orange-600 text-white font-semibold cursor-pointer inline-flex items-center gap-1"
                 >
-                  {isKa ? 'დიახ · შენახვა' : 'Yes · Save'}
+                  <BookmarkPlus className="w-2.5 h-2.5 shrink-0" />
+                  <span>{isKa ? 'დიახ · შენახვა' : 'Yes · Save'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setDismissedSessionSaveId(latestBot.id)}
-                  className="p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="ai-micro-btn text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
                   aria-label={isKa ? 'დახურვა' : 'Dismiss'}
                 >
                   <X className="w-3 h-3" />
@@ -2030,33 +2207,38 @@ const GlobalAssistantPanel: React.FC<GlobalAssistantPanelProps> = ({
           );
         })()}
         
-        {/* Clean Symmetrical Bottom Composer — guaranteed never clipped on any screen */}
-        <form onSubmit={handleSend} className="px-3 py-2 border-t border-slate-200 bg-slate-50/80 flex items-center gap-1.5 shrink-0">
+        {/* Clean Symmetrical Bottom Composer — container-synchronized scale */}
+        <form onSubmit={handleSend} className="px-3 py-2 border-t border-[#DCE7E1] dark:border-[#244033] bg-[#F4F7F5] dark:bg-[#0F1F18] flex items-center gap-1.5 shrink-0">
           <input
+            ref={chatInputRef}
             type="text"
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
-            placeholder={isKa ? "დაწერეთ კითხვა..." : "Ask a question..."}
-            className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-white border border-slate-300 text-[13px] text-slate-900 placeholder-slate-400 focus:border-emerald-600 focus:outline-none"
+            placeholder={
+              focusedModuleContext
+                ? (isKa ? `ჰკითხე AI-ს (${focusedModuleContext.moduleTitle})...` : `Ask AI about ${focusedModuleContext.moduleTitle}...`)
+                : (isKa ? "დაწერეთ კითხვა..." : "Ask a question...")
+            }
+            className="ai-composer-input flex-1 min-w-0 px-3 bg-white dark:bg-[#193127] border border-[#CFE1D7] dark:border-[#2B4B3C] text-slate-900 dark:text-[#ECF4F0] placeholder-slate-400 dark:placeholder-[#7B9A8A] focus:border-emerald-600 dark:focus:border-emerald-400 focus:outline-none"
             disabled={isListening}
           />
           <button
             type="button"
             onClick={handleVoiceCommand}
             disabled={isListening}
-            className={`h-9 w-9 rounded-xl border transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 ${
+            className={`ai-composer-icon-btn border transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 ${
               isListening
-                ? 'bg-rose-50 border-rose-300 text-rose-600'
-                : 'bg-white border-slate-300 text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 text-rose-600 dark:text-rose-300'
+                : 'bg-white dark:bg-[#193127] border-[#CFE1D7] dark:border-[#2B4B3C] text-slate-500 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#203D31]'
             }`}
-            title={isKa ? "ხმოვანი" : "Voice"}
+            title={isKa ? "ხმოვანი შეყვანა" : "Voice"}
           >
-            <MicrophoneIcon className="h-4 w-4" />
+            <MicrophoneIcon className="h-3.5 w-3.5" />
           </button>
           <button
             type="submit"
             disabled={!inputValue.trim() || isListening || isLoading}
-            className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white ai-panel-btn font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="ai-composer-send-btn bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             title={isKa ? "გაგზავნა" : "Send"}
           >
             {isLoading ? (

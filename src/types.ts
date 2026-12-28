@@ -2289,7 +2289,19 @@ export const isValidCoordinate = (p: any): p is [number, number] => {
 // Operational Anomaly & AI Analysis Suite
 // ==========================================
 
-export type AnalysisModuleScope = 'stock' | 'agronomy' | 'tasks' | 'harvest' | 'accounting' | 'machinery' | 'plantation';
+export type AnalysisModuleScope =
+    | 'stock'
+    | 'agronomy'
+    | 'tasks'
+    | 'harvest'
+    | 'weigh_station'
+    | 'accounting'
+    | 'machinery'
+    | 'plantation'
+    | 'hr'
+    | 'irrigation_weather'
+    | 'marketplace'
+    | 'diagnostics';
 export type AnalysisTriggerMode = 'scheduled' | 'interval' | 'on_demand';
 export type AnalysisIntervalCadence = 'weekly' | 'monthly' | 'annual' | 'custom';
 export type AiAnomalySeverity = 'low' | 'medium' | 'high' | 'critical';
@@ -2314,6 +2326,7 @@ export interface AiAnalysisScheduleConfig {
     isEnabled: boolean;
     cadence: AnalysisIntervalCadence; // weekly | monthly | annual | custom
     selectedModules: AnalysisModuleScope[];
+    moduleCadences?: Partial<Record<AnalysisModuleScope, AnalysisIntervalCadence>>;
     specificItems?: string[]; // e.g. ['Nails', 'Monopotassium phosphate', 'Pruning vs Planting']
     lastRunAt?: string;
     nextRunAt?: string;
@@ -2329,6 +2342,7 @@ export interface AiAnalysisReport {
     createdAt: string;
     triggerMode: AnalysisTriggerMode;
     cadence?: AnalysisIntervalCadence;
+    moduleCadences?: Partial<Record<AnalysisModuleScope, AnalysisIntervalCadence>>;
     dateRange?: { startDate: string; endDate: string };
     selectedModules: AnalysisModuleScope[];
     targetFilter?: string;

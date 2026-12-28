@@ -30,10 +30,11 @@ import {
     MapIcon,
     BuildingStorefrontIcon
 } from './Icons';
-import { Megaphone, MessageSquare, Check, X, Compass, Crosshair, UserPlus, Send } from 'lucide-react';
+import { Megaphone, MessageSquare, Check, X, Compass, Crosshair, UserPlus, Send, Copy, Search, Sparkles, Radio, MapPin } from 'lucide-react';
 import MapComponent, { type MapComponentProps } from './MapComponent';
 import ResizableDivider from './common/ResizableDivider';
 import AdaptiveOverflowBar, { type AdaptiveBarItem } from './common/AdaptiveOverflowBar';
+import MapContextMenu, { type MapContextMenuState } from './common/MapContextMenu';
 import { safeStorage } from '../services/storageService';
 import { USE_FIREBASE } from '../config';
 import { auth, db, doc, setDoc } from '../firebase';
@@ -353,6 +354,8 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
     const [focusedCheckpointId, setFocusedCheckpointId] = useState<string | null>(null);
     const [isPickingLocation, setIsPickingLocation] = useState(false);
     const [pickedLocation, setPickedLocation] = useState<[number, number] | null>(null);
+    const [composerLaunchSignal, setComposerLaunchSignal] = useState(0);
+    const [commMapContextMenu, setCommMapContextMenu] = useState<MapContextMenuState | null>(null);
 
     const [communicatorPanelWidth, setCommunicatorPanelWidth] = useState<number>(() => {
         const saved = safeStorage.getItem('communicator_panel_width');
@@ -824,6 +827,7 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                                 pickedLocation={pickedLocation}
                                 onTogglePickLocation={setIsPickingLocation}
                                 onClearPickedLocation={() => setPickedLocation(null)}
+                                openComposerSignal={composerLaunchSignal}
                                 isKa={isKa}
                             />
                         )}
@@ -1791,6 +1795,28 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                         </button>
                     </div>
 
+                    {/* Quick Map Action: Pin New Announcement Directly on Map */}
+                    {!isPickingLocation && (
+                        <div className="absolute top-4 right-16 z-[1005]">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setIsPickingLocation(true);
+                                    toast.info(
+                                        isKa
+                                            ? 'დააწკაპეთ რუკაზე — მონიშნულ ლოკაციაზე გაიხსნება განცხადების ფორმა'
+                                            : 'Click anywhere on the map to open the announcement form pinned there'
+                                    );
+                                }}
+                                className="px-3 py-2 bg-white/95 hover:bg-emerald-50 text-slate-800 hover:text-emerald-800 rounded-xl shadow-md border border-slate-200/90 hover:border-emerald-300 flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
+                                title={isKa ? 'განცხადების დამატება რუკის ლოკაციით' : 'Pin new announcement on map'}
+                            >
+                                <MapPin size={14} className="text-emerald-600 shrink-0" />
+                                <span>{isKa ? 'განცხადება რუკიდან' : 'Pin Listing'}</span>
+                            </button>
+                        </div>
+                    )}
+
                     {/* Pick Location Helper Banner */}
                     {isPickingLocation && (
                         <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[1010] bg-amber-600 text-white px-4 py-2 rounded-xl shadow-xl flex items-center gap-2.5 text-xs font-semibold">
@@ -1825,16 +1851,22 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                             if (isPickingLocation) {
                                 setPickedLocation([ll.lat, ll.lng]);
                                 setIsPickingLocation(false);
+                                setMainTab('ANNOUNCEMENTS');
+                                setViewMode('panel');
+                                setComposerLaunchSignal(n => n + 1);
                                 toast.success(
                                     isKa
-                                        ? `კოორდინატები არჩეულია: ${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`
-                                        : `Checkpoint location pinned: ${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`
+                                        ? `ლოკაცია მიება განცხადებას: ${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`
+                                        : `Location attached to announcement: ${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`
                                 );
                                 return;
                             }
                             if (mainTab === 'PARTNERS') {
                                 setSearchQuery(`${ll.lat.toFixed(2)}, ${ll.lng.toFixed(2)}`);
                             }
+                        }}
+                        onMapContextMenu={(pt, coords) => {
+                            setCommMapContextMenu({ x: pt.x, y: pt.y, coordinates: coords });
                         }}
                     >
                         {/* Interactive Plantation & Announcement Checkpoints with Hover Cards */}
@@ -1853,6 +1885,83 @@ const CommunicationHubPanel: React.FC<CommunicationHubPanelProps> = (props) => {
                             <Marker position={pickedLocation} icon={pickedLocationIcon} zIndexOffset={1500} />
                         )}
                     </MapComponent>
+
+                    {/* Communicator Right-Click / Touch Long-Press Map Menu */}
+                    <MapContextMenu
+                        state={commMapContextMenu}
+                        title={isKa ? 'კომუნიკატორის მენიუ' : 'Communicator Menu'}
+                        onClose={() => setCommMapContextMenu(null)}
+                        items={[
+                            {
+                                id: 'add_announcement_here',
+                                label: isKa ? 'განცხადების დამატება ამ ლოკაციაზე' : 'Add Announcement Here',
+                                description: isKa ? 'მიაბამს ამ GPS წერტილს განცხადებას' : 'Attach this GPS pin to a new listing',
+                                icon: <Megaphone className="w-4 h-4 text-emerald-600" />,
+                                onClick: () => {
+                                    const coords = commMapContextMenu?.coordinates;
+                                    if (coords) setPickedLocation([coords.lat, coords.lng]);
+                                    setIsPickingLocation(false);
+                                    setMainTab('ANNOUNCEMENTS');
+                                    setViewMode('panel');
+                                    setComposerLaunchSignal(n => n + 1);
+                                    toast.success(
+                                        isKa
+                                            ? 'ლოკაცია მიება — შეავსეთ განცხადების ფორმა'
+                                            : 'Location pinned — complete your announcement form'
+                                    );
+                                }
+                            },
+                            {
+                                id: 'find_partner_dir',
+                                label: isKa ? 'პარტნიორის ძებნა (დირექტორია)' : 'Find Partners (Directory)',
+                                icon: <Search className="w-4 h-4 text-slate-700" />,
+                                onClick: () => {
+                                    setMainTab('PARTNERS');
+                                    setPartnersSubMode('directory');
+                                    setViewMode('panel');
+                                }
+                            },
+                            {
+                                id: 'find_partner_ai',
+                                label: isKa ? 'AI პარტნიორის ძებნა' : 'AI Partner Finder',
+                                icon: <Sparkles className="w-4 h-4 text-emerald-600" />,
+                                onClick: () => {
+                                    setMainTab('PARTNERS');
+                                    setPartnersSubMode('ai');
+                                    setViewMode('panel');
+                                }
+                            },
+                            {
+                                id: 'open_forum',
+                                label: isKa ? 'ფორუმი & შეტყობინებები' : 'Forum & Messages',
+                                icon: <MessageSquare className="w-4 h-4 text-sky-600" />,
+                                onClick: () => {
+                                    setMainTab('COMMUNICATOR');
+                                    setViewMode('panel');
+                                }
+                            },
+                            {
+                                id: 'open_channels',
+                                label: isKa ? 'WhatsApp / Telegram არხები' : 'WhatsApp & Telegram Channels',
+                                icon: <Radio className="w-4 h-4 text-indigo-600" />,
+                                onClick: () => {
+                                    setMainTab('CHANNELS');
+                                    setViewMode('panel');
+                                }
+                            },
+                            {
+                                id: 'copy_gps',
+                                label: isKa ? 'GPS კოორდინატის კოპირება' : 'Copy GPS Coordinates',
+                                icon: <Copy className="w-4 h-4 text-slate-500" />,
+                                onClick: () => {
+                                    const coords = commMapContextMenu?.coordinates;
+                                    if (!coords) return;
+                                    navigator.clipboard?.writeText(`${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`);
+                                    toast.success(isKa ? 'კოორდინატი დაკოპირდა' : 'Coordinates copied');
+                                }
+                            }
+                        ]}
+                    />
 
                     {/* Top-Left Functional Checkpoint Summary & Fit View Control */}
                     <div className="hidden lg:flex absolute top-4 left-4 z-[1000] items-center gap-2 bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl px-3.5 py-2 shadow-lg text-xs">

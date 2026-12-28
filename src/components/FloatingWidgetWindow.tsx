@@ -142,22 +142,31 @@ export const FloatingWidgetWindow: React.FC<FloatingWidgetWindowProps> = ({
         const deltaY = e.clientY - resizeStartRef.current.y;
         const dir = isResizingRef.current;
 
+        const minW = Math.min(360, window.innerWidth - 24);
+        const minH = Math.min(260, window.innerHeight - 24);
+
         if (dir === 'e' || dir === 'se') {
-            const nextW = Math.max(380, Math.min(window.innerWidth - 40, resizeStartRef.current.w + deltaX));
+            const maxRightW = Math.max(minW, window.innerWidth - resizeStartRef.current.posX - 12);
+            const nextW = Math.max(minW, Math.min(maxRightW, resizeStartRef.current.w + deltaX));
             setSize(prev => ({ ...prev, width: nextW }));
         } else if (dir === 'w') {
-            const nextW = Math.max(380, Math.min(window.innerWidth - 40, resizeStartRef.current.w - deltaX));
-            const nextPosX = Math.max(10, resizeStartRef.current.posX + deltaX);
+            const rightEdge = resizeStartRef.current.posX + resizeStartRef.current.w;
+            const maxLeftW = Math.max(minW, rightEdge - 10);
+            const nextW = Math.max(minW, Math.min(maxLeftW, resizeStartRef.current.w - deltaX));
+            const nextPosX = Math.max(10, rightEdge - nextW);
             setSize(prev => ({ ...prev, width: nextW }));
             setPos(prev => prev ? { ...prev, x: nextPosX } : { x: nextPosX, y: 40 });
         }
 
         if (dir === 's' || dir === 'se') {
-            const nextH = Math.max(280, Math.min(window.innerHeight - 40, resizeStartRef.current.h + deltaY));
+            const maxBottomH = Math.max(minH, window.innerHeight - resizeStartRef.current.posY - 12);
+            const nextH = Math.max(minH, Math.min(maxBottomH, resizeStartRef.current.h + deltaY));
             setSize(prev => ({ ...prev, height: nextH }));
         } else if (dir === 'n') {
-            const nextH = Math.max(280, Math.min(window.innerHeight - 40, resizeStartRef.current.h - deltaY));
-            const nextPosY = Math.max(10, resizeStartRef.current.posY + deltaY);
+            const bottomEdge = resizeStartRef.current.posY + resizeStartRef.current.h;
+            const maxTopH = Math.max(minH, bottomEdge - 10);
+            const nextH = Math.max(minH, Math.min(maxTopH, resizeStartRef.current.h - deltaY));
+            const nextPosY = Math.max(10, bottomEdge - nextH);
             setSize(prev => ({ ...prev, height: nextH }));
             setPos(prev => prev ? { ...prev, y: nextPosY } : { x: 40, y: nextPosY });
         }
@@ -258,7 +267,8 @@ export const FloatingWidgetWindow: React.FC<FloatingWidgetWindowProps> = ({
                         onPointerDown={handleDragPointerDown}
                         onPointerMove={handleDragPointerMove}
                         onPointerUp={handleDragPointerUp}
-                        className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 rounded-xl transition-all cursor-move shrink-0 flex items-center gap-1 group"
+                        onPointerCancel={handleDragPointerUp}
+                        className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 rounded-xl transition-all cursor-move shrink-0 flex items-center gap-1 group touch-none"
                         title={t('dash.window.drag_move')}
                     >
                         <GripHorizontal size={16} className="group-hover:scale-110 transition-transform" />
@@ -331,7 +341,7 @@ export const FloatingWidgetWindow: React.FC<FloatingWidgetWindowProps> = ({
             </div>
 
             {/* Window Content Body */}
-            <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 bg-slate-50/50 custom-scrollbar">
+            <div className="dash-widget-container flex-1 flex flex-col min-h-0 overflow-y-auto overflow-x-hidden p-4 sm:p-6 bg-slate-50/50 custom-scrollbar">
                 {children}
             </div>
 
@@ -343,7 +353,8 @@ export const FloatingWidgetWindow: React.FC<FloatingWidgetWindowProps> = ({
                         onPointerDown={(e) => handleResizePointerDown('se', e)}
                         onPointerMove={handleResizePointerMove}
                         onPointerUp={handleResizePointerUp}
-                        className="group/corner absolute bottom-0 right-0 w-6 h-6 cursor-se-resize z-50 flex items-end justify-end p-1 select-none"
+                        onPointerCancel={handleResizePointerUp}
+                        className="group/corner absolute bottom-0 right-0 w-6 h-6 cursor-se-resize z-50 flex items-end justify-end p-1 select-none touch-none"
                         title={t('dash.window.drag_corner')}
                     >
                         <div className="w-3 h-3 border-r-2 border-b-2 border-slate-400 group-hover/corner:border-indigo-600 transition-colors" />
@@ -354,7 +365,8 @@ export const FloatingWidgetWindow: React.FC<FloatingWidgetWindowProps> = ({
                         onPointerDown={(e) => handleResizePointerDown('e', e)}
                         onPointerMove={handleResizePointerMove}
                         onPointerUp={handleResizePointerUp}
-                        className="group/edge-r absolute top-14 bottom-6 -right-2 w-4 cursor-ew-resize z-40 flex items-center justify-center select-none"
+                        onPointerCancel={handleResizePointerUp}
+                        className="group/edge-r absolute top-14 bottom-6 -right-2 w-4 cursor-ew-resize z-40 flex items-center justify-center select-none touch-none"
                         title={t('dash.card.resize_width')}
                     >
                         <div className="w-5 h-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center opacity-0 group-hover/edge-r:opacity-100 hover:scale-110 transition-all -mr-1">
@@ -367,7 +379,8 @@ export const FloatingWidgetWindow: React.FC<FloatingWidgetWindowProps> = ({
                         onPointerDown={(e) => handleResizePointerDown('w', e)}
                         onPointerMove={handleResizePointerMove}
                         onPointerUp={handleResizePointerUp}
-                        className="group/edge-l absolute top-14 bottom-6 -left-2 w-4 cursor-ew-resize z-40 flex items-center justify-center select-none"
+                        onPointerCancel={handleResizePointerUp}
+                        className="group/edge-l absolute top-14 bottom-6 -left-2 w-4 cursor-ew-resize z-40 flex items-center justify-center select-none touch-none"
                         title={t('dash.card.resize_width')}
                     >
                         <div className="w-5 h-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center opacity-0 group-hover/edge-l:opacity-100 hover:scale-110 transition-all -ml-1">
@@ -380,7 +393,8 @@ export const FloatingWidgetWindow: React.FC<FloatingWidgetWindowProps> = ({
                         onPointerDown={(e) => handleResizePointerDown('s', e)}
                         onPointerMove={handleResizePointerMove}
                         onPointerUp={handleResizePointerUp}
-                        className="group/edge-b absolute -bottom-2 left-8 right-8 h-4 cursor-ns-resize z-40 flex items-center justify-center select-none"
+                        onPointerCancel={handleResizePointerUp}
+                        className="group/edge-b absolute -bottom-2 left-8 right-8 h-4 cursor-ns-resize z-40 flex items-center justify-center select-none touch-none"
                         title={t('dash.card.resize_height')}
                     >
                         <div className="h-5 w-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center opacity-0 group-hover/edge-b:opacity-100 hover:scale-110 transition-all -mb-1">
@@ -393,7 +407,8 @@ export const FloatingWidgetWindow: React.FC<FloatingWidgetWindowProps> = ({
                         onPointerDown={(e) => handleResizePointerDown('n', e)}
                         onPointerMove={handleResizePointerMove}
                         onPointerUp={handleResizePointerUp}
-                        className="group/edge-t absolute -top-2 left-8 right-8 h-4 cursor-ns-resize z-40 flex items-center justify-center select-none"
+                        onPointerCancel={handleResizePointerUp}
+                        className="group/edge-t absolute -top-2 left-8 right-8 h-4 cursor-ns-resize z-40 flex items-center justify-center select-none touch-none"
                         title={t('dash.card.resize_height')}
                     >
                         <div className="h-5 w-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center opacity-0 group-hover/edge-t:opacity-100 hover:scale-110 transition-all -mt-1">

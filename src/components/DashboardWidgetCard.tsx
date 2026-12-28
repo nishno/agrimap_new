@@ -71,16 +71,18 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
     });
     const [isResizing, setIsResizing] = useState(false);
     const [activeHandle, setActiveHandle] = useState<'left' | 'right' | 'bottom' | 'top' | 'corner' | null>(null);
+    const [liveDragHeight, setLiveDragHeight] = useState<number | null>(null);
     const [liveSizePreview, setLiveSizePreview] = useState<{ span: 1 | 2 | 3; height?: number } | null>(null);
 
     // Current persisted dimensions
     const colSpan = widget.colSpan || 1;
-    const heightPx = widget.heightPx;
+    const heightPx = widget.heightPx && widget.heightPx > 0 ? widget.heightPx : undefined;
+    const effectiveHeight = liveDragHeight ?? heightPx ?? null;
 
     const { placement: railPlacement, style: railStyle, recalculate: recalculateRail } = useSmartAnchorPosition(
         railRef,
         cardRef,
-        [colSpan, heightPx, isMenuOpen],
+        [colSpan, effectiveHeight, isMenuOpen],
         RAIL_SLOT_PRIORITY
     );
 
@@ -107,10 +109,22 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
         setIsResizing(true);
         setActiveHandle(edge);
 
+        const handleEl = e.currentTarget as HTMLElement;
+        const pointerId = e.pointerId;
+        try {
+            handleEl.setPointerCapture(pointerId);
+        } catch {
+            // Ignore pointer capture errors on unsupported targets
+        }
+
         const startX = e.clientX;
         const startY = e.clientY;
         const startColSpan = colSpan;
-        const startHeight = cardRef.current ? cardRef.current.offsetHeight : (heightPx || 340);
+        const startHeight = cardRef.current ? Math.round(cardRef.current.getBoundingClientRect().height) : (heightPx || 340);
+        const parentGridWidth = cardRef.current?.parentElement?.getBoundingClientRect().width || 960;
+        const colUnit = Math.max(180, parentGridWidth / 3);
+        const step1 = Math.max(55, Math.round(colUnit * 0.35));
+        const step2 = Math.max(150, Math.round(colUnit * 1.15));
 
         let latestColSpan: 1 | 2 | 3 = startColSpan;
         let latestHeight: number | undefined = heightPx;
@@ -128,52 +142,46 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
 
             if (edge === 'right' || edge === 'corner') {
                 let nextSpan = startColSpan;
-                if (deltaX > 150) {
+                if (deltaX > step2) {
                     nextSpan = Math.min(3, startColSpan + 2) as 1 | 2 | 3;
-                } else if (deltaX > 55) {
+                } else if (deltaX > step1) {
                     nextSpan = Math.min(3, startColSpan + 1) as 1 | 2 | 3;
-                } else if (deltaX < -150) {
+                } else if (deltaX < -step2) {
                     nextSpan = Math.max(1, startColSpan - 2) as 1 | 2 | 3;
-                } else if (deltaX < -55) {
+                } else if (deltaX < -step1) {
                     nextSpan = Math.max(1, startColSpan - 1) as 1 | 2 | 3;
                 }
                 if (nextSpan !== latestColSpan) {
                     latestColSpan = nextSpan;
-                    onUpdateDimensions(widget.id, latestColSpan, latestHeight);
+                    onUpdateDimensions(widget.id, latestColSpan, hasVerticalChange ? latestHeight : heightPx);
                 }
             } else if (edge === 'left') {
                 let nextSpan = startColSpan;
-                if (deltaX < -150) {
+                if (deltaX < -step2) {
                     nextSpan = Math.min(3, startColSpan + 2) as 1 | 2 | 3;
-                } else if (deltaX < -55) {
+                } else if (deltaX < -step1) {
                     nextSpan = Math.min(3, startColSpan + 1) as 1 | 2 | 3;
-                } else if (deltaX > 150) {
+                } else if (deltaX > step2) {
                     nextSpan = Math.max(1, startColSpan - 2) as 1 | 2 | 3;
-                } else if (deltaX > 55) {
+                } else if (deltaX > step1) {
                     nextSpan = Math.max(1, startColSpan - 1) as 1 | 2 | 3;
                 }
                 if (nextSpan !== latestColSpan) {
                     latestColSpan = nextSpan;
-                    onUpdateDimensions(widget.id, latestColSpan, latestHeight);
+                    onUpdateDimensions(widget.id, latestColSpan, heightPx);
                 }
             }
 
-            if (edge === 'bottom' || edge === 'corner') {
+            if ((edge === 'bottom' || edge === 'corner') && Math.abs(deltaY) > 3) {
                 hasVerticalChange = true;
                 const newH = Math.max(200, Math.min(960, Math.round(startHeight + deltaY)));
                 latestHeight = newH;
-                if (cardRef.current) {
-                    cardRef.current.style.height = `${newH}px`;
-                    cardRef.current.style.minHeight = `${newH}px`;
-                }
-            } else if (edge === 'top') {
+                setLiveDragHeight(newH);
+            } else if (edge === 'top' && Math.abs(deltaY) > 3) {
                 hasVerticalChange = true;
                 const newH = Math.max(200, Math.min(960, Math.round(startHeight - deltaY)));
                 latestHeight = newH;
-                if (cardRef.current) {
-                    cardRef.current.style.height = `${newH}px`;
-                    cardRef.current.style.minHeight = `${newH}px`;
-                }
+                setLiveDragHeight(newH);
             }
 
             setLiveSizePreview({
@@ -187,9 +195,15 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
             window.removeEventListener('pointerup', cleanup);
             window.removeEventListener('pointercancel', cleanup);
             window.removeEventListener('blur', cleanup);
+            try {
+                handleEl.releasePointerCapture(pointerId);
+            } catch {
+                // Ignore pointer release errors
+            }
             setIsResizing(false);
             setActiveHandle(null);
             setLiveSizePreview(null);
+            setLiveDragHeight(null);
             if (didResizeDragRef.current) {
                 onUpdateDimensions(widget.id, latestColSpan, hasVerticalChange ? latestHeight : heightPx);
             }
@@ -254,11 +268,13 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
             onMouseEnter={recalculateRail}
             onFocusCapture={recalculateRail}
             style={
-                heightPx
-                    ? { height: `${heightPx}px`, minHeight: `${heightPx}px` }
+                effectiveHeight
+                    ? { height: `${effectiveHeight}px` }
                     : undefined
             }
-            className={`relative group/card transition-all duration-200 flex flex-col ${colSpanClass} ${
+            className={`relative group/card flex flex-col min-w-0 ${
+                isResizing ? 'transition-none' : 'transition-[box-shadow,transform,opacity] duration-200'
+            } ${colSpanClass} ${
                 isMenuOpen ? 'z-40' : isResizing ? 'z-30' : 'hover:z-20'
             } ${
                 isDragged ? 'opacity-40 scale-[0.98] ring-2 ring-dashed ring-emerald-500 rounded-[2.2rem]' : ''
@@ -523,9 +539,13 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
             </div>
 
             <div
-                title={isKa ? 'გაჭიმეთ სიმაღლის შესაცვლელად' : t('dash.card.resize_height')}
+                title={isKa ? 'გაჭიმეთ სიმაღლის შესაცვლელად (ორმაგი კლიკი: ავტო-სიმაღლე)' : t('dash.card.resize_height')}
                 onPointerDown={(e) => handlePointerDown(e, 'bottom')}
                 onClick={handleVerticalClick}
+                onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateDimensions(widget.id, colSpan, null);
+                }}
                 className="group/edge-b absolute -bottom-2 left-6 right-6 h-4 cursor-ns-resize z-20 flex items-center justify-center select-none touch-none"
             >
                 <div className={`h-5 w-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -mb-1 ${
@@ -536,9 +556,13 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
             </div>
 
             <div
-                title={isKa ? 'გაჭიმეთ სიმაღლის შესაცვლელად' : t('dash.card.resize_height')}
+                title={isKa ? 'გაჭიმეთ სიმაღლის შესაცვლელად (ორმაგი კლიკი: ავტო-სიმაღლე)' : t('dash.card.resize_height')}
                 onPointerDown={(e) => handlePointerDown(e, 'top')}
                 onClick={handleVerticalClick}
+                onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateDimensions(widget.id, colSpan, null);
+                }}
                 className="group/edge-t absolute -top-2 left-6 right-14 h-3.5 cursor-ns-resize z-20 flex items-center justify-center select-none touch-none"
             >
                 <div className={`h-5 w-8 bg-indigo-600 text-white rounded-full shadow-md flex items-center justify-center transition-all duration-150 -mt-1 ${
@@ -560,8 +584,30 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
                 }`} />
             </div>
 
-            {/* WIDGET BODY */}
-            <div className={`flex-1 flex flex-col min-h-0 h-full ${heightPx ? 'overflow-y-auto custom-scrollbar rounded-[2.2rem]' : ''}`}>
+            {/* WIDGET BODY — Click/tap anywhere outside inner controls to open module */}
+            <div
+                onClick={(e) => {
+                    if (!onOpenModule || isDragged || isResizing || isMenuOpen) return;
+                    if (didResizeDragRef.current) {
+                        didResizeDragRef.current = false;
+                        return;
+                    }
+                    const selection = window.getSelection?.()?.toString().trim();
+                    if (selection) return;
+                    const target = e.target as HTMLElement | null;
+                    if (
+                        target?.closest(
+                            'button, a, input, select, textarea, label, [role="button"], [role="option"], [role="menuitem"], [contenteditable="true"], [data-no-card-nav="true"]'
+                        )
+                    ) {
+                        return;
+                    }
+                    onOpenModule(widget);
+                }}
+                className={`dash-widget-container w-full min-w-0 flex-1 flex flex-col min-h-0 overflow-x-hidden transition-shadow ${
+                    onOpenModule ? 'cursor-pointer rounded-[2.2rem] hover:ring-2 hover:ring-emerald-500/25 active:scale-[0.995]' : ''
+                } ${effectiveHeight ? 'h-full overflow-y-auto custom-scrollbar rounded-[2.2rem]' : ''}`}
+            >
                 {children}
             </div>
         </div>

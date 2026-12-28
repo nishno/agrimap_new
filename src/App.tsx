@@ -49,7 +49,8 @@ import { safeStorage } from './services/storageService';
 import { initGlobalHardwareScannerListener } from './utils/hardwareScannerBus';
 import { resolveCompanyTicketOrJoin } from './utils/companyTicketActions';
 import { getPathForAppMode, parsePathToAppMode, getAppModeLabel, isReservedStandalonePath } from './utils/appRoutes';
-import { ArrowLeft, Sun, Moon } from 'lucide-react';
+import { ArrowLeft, Sun, Moon, Radar, CloudRain, Leaf, Camera, Compass, Cpu, Brain, PlugZap, Map as MapLucide } from 'lucide-react';
+import { ThematicWidgetHub, ThematicWorkspaceBar, type ThematicTone } from './components/common/ThematicWidgetHub';
 import { checkModuleAccess, canUseManagementTools, canUseDraftPlanner, JoinRequest, User, Organization, Membership, AppMode, SystemLog, InventoryItem, InventoryTransaction, HarvestEvent, HarvestEntry, Pallet, HarvestLog, Account, Transaction, Role, Employee, DailyLogEntry, WorkAssignment, Machinery, EmployeeGroup, ForumPost, Listing, Bid, Review, Alert, Project, ProjectData, PlantationFeature, Layer, AreaPlantationFeature, NutritionPlan, PlanExecution, DashboardWidget, ActiveDrawingTool, FeatureType, LinePlantationFeature, SeedlingPlantationFeature, VarietyRule, AiReport, SoilAnalysisResult, UploadedDocument, PlantDiseaseAnalysis, SoilData, AnalysisResult, GroundingSource, AssistantMessage, NotePlantationFeature, Permission, ALL_PERMISSIONS, Supplier, PurchaseOrder, OperationalLog, Note, UserRole, OrganizationTicket, WorkExperience, Crop, isValidCoordinate, LocalServerConfig, MaterialUsed, AssignedVehicle, StockTransaction, HarvestedProduce } from './types';
 const MyWorkView = lazyWithRetry(() => import('./components/MyWorkView'));
 const DraftPlanner = lazyWithRetry(() => import('./worker/DraftPlanner'));
@@ -301,7 +302,7 @@ const App: React.FC = () => {
     const [foundersInitialTab, setFoundersInitialTab] = useState<VaultTab | null>(null);
     const [toolsInitialTab, setToolsInitialTab] = useState<ToolsTab | null>(null);
     const { isDark: isAppDark, toggleDarkLight } = useAppTheme();
-    const [labTab, setLabTab] = useState<'hardware' | 'devices_map' | 'weather_station' | 'analytics'>('hardware');
+    const [labTab, setLabTab] = useState<'hub' | 'hardware' | 'devices_map' | 'weather_station' | 'analytics'>('hub');
     const [hardwareSubTab, setHardwareSubTab] = useState<string>(() => {
         return safeStorage.getItem('agrimap_hardware_subtab') || 'bluetooth';
     });
@@ -1290,7 +1291,7 @@ const App: React.FC = () => {
     }, [language]);
     const [showPostRegChoice, setShowPostRegChoice] = useState(false);
     const [autoOpenHRModal, setAutoOpenHRModal] = useState(false);
-    const [aiTab, setAiTab] = useState<'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics' | 'phenology_weather' | 'credits' | 'god_mode' | 'feedback_agent'>('agro');
+    const [aiTab, setAiTab] = useState<'hub' | 'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics' | 'phenology_weather' | 'phenology' | 'weather' | 'credits' | 'god_mode' | 'feedback_agent'>('hub');
     const [forwardedPartnerData, setForwardedPartnerData] = useState<any>(null);
     const [lastRegisteredOrgName, setLastRegisteredOrgName] = useState('');
     const [isRegisteringOnMap, setIsRegisteringOnMap] = useState<boolean>(() => {
@@ -2774,10 +2775,22 @@ const App: React.FC = () => {
 
         // Sync linked work assignments if priority/color/status changed
         setWorkAssignments(prev => (prev || []).map(w => {
-            if (w.id === feature.id || w.linkedFeatureId === feature.id || (feature as any).linkedFeatureId === w.id) {
+            const isLinked =
+                w.id === feature.id ||
+                w.linkedFeatureId === feature.id ||
+                (feature as any).linkedFeatureId === w.id ||
+                (Array.isArray(w.sectorIds) && w.sectorIds.includes(feature.id));
+            if (isLinked) {
+                const featStatus = (feature as any).status;
+                const mappedStatus =
+                    featStatus === 'completed'
+                        ? 'completed'
+                        : featStatus === 'pending'
+                          ? 'planned'
+                          : featStatus || w.status;
                 return {
                     ...w,
-                    status: (feature as any).status === 'completed' ? 'completed' : ((feature as any).status || w.status),
+                    status: mappedStatus,
                     priority: (feature as any).priority || w.priority,
                     color: (feature as any).color || (feature as any).customColor || w.color
                 };
@@ -7376,47 +7389,165 @@ const App: React.FC = () => {
                         onNavigateCommunicator={() => setAppMode('community')}
                     />
                 );
-            case 'labs':
-                if (labTab === 'devices_map') {
-                    return (
-                        <main className="flex-1 relative w-full h-full overflow-y-auto flex flex-col p-6 md:p-10" style={{ backgroundColor: 'var(--bg-canvas, #FAFBF8)', color: 'var(--text-main, #163022)' }}>
-                            {rolePopupCaps.canSeeLabsSwitcher && (
-                                <FloatingLabsSwitcher 
-                                    labTab={labTab} 
-                                    onSelectLabTab={(tab: string) => setLabTab(tab as any)} 
-                                />
-                            )}
-                            <div className="max-w-4xl mx-auto w-full mt-12 rounded-2xl border border-[#D8E3D4] bg-white p-6 md:p-8 shadow-sm space-y-6">
-                                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#E5ECE2] pb-5">
-                                    <div>
-                                        <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-700">Decoupled Hardware Bridge</span>
-                                        <h2 className="text-2xl font-black tracking-tight text-[#163022] mt-1">External Field &amp; Fleet Telemetry Apps</h2>
-                                        <p className="text-sm text-[#4A6753] mt-1">
-                                            Heavy GPS tracking, NVR video codecs, and 3D Drone mission engines run autonomously outside Core for zero-lag tablet operation.
-                                        </p>
-                                    </div>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                        <button
-                                            type="button"
-                                            onClick={() => openExternalBridgeSettings()}
-                                            className="px-3.5 py-2 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:bg-slate-100 text-xs font-bold text-[#244130] cursor-pointer"
-                                        >
-                                            Configure Endpoints
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setLabTab('hardware')}
-                                            className="px-3.5 py-2 rounded-xl bg-[#163022] hover:bg-[#244130] text-xs font-bold text-white cursor-pointer"
-                                        >
-                                            Back to Core Hardware
-                                        </button>
-                                    </div>
-                                </div>
+            case 'labs': {
+                const isKaLabs = language === 'ka';
+                const themeSwitchControl = (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            toggleDarkLight();
+                            toast.success(
+                                isAppDark
+                                    ? (isKaLabs ? 'გადაირთო ნათელ რეჟიმზე (Light Mode)' : 'Switched to Light Mode')
+                                    : (isKaLabs ? 'გადაირთო მუქ რეჟიმზე (Dark Mode)' : 'Switched to Dark Mode')
+                            );
+                        }}
+                        aria-label={isKaLabs ? 'ნათელი და მუქი რეჟიმის გადართვა' : 'Toggle Dark and Light Mode'}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer border whitespace-nowrap ${
+                            isAppDark
+                                ? 'bg-slate-900 text-amber-300 border-slate-700 hover:bg-slate-800'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                    >
+                        {isAppDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                        <span>
+                            {isAppDark
+                                ? (isKaLabs ? 'მუქი რეჟიმი' : 'Dark Mode')
+                                : (isKaLabs ? 'ნათელი რეჟიმი' : 'Light Mode')}
+                        </span>
+                        <span className={`inline-flex items-center w-8 h-4 rounded-full p-0.5 transition-colors ${isAppDark ? 'bg-amber-400 justify-end' : 'bg-slate-300 justify-start'}`}>
+                            <span className="w-3 h-3 rounded-full bg-white shadow-xs" />
+                        </span>
+                    </button>
+                );
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                    <button
-                                        type="button"
-                                        onClick={() => launchExternalModule({
+                const openHardwareSub = (subTab: string) => {
+                    setHardwareSubTab(subTab);
+                    setLabTab('hardware');
+                    window.setTimeout(() => {
+                        window.dispatchEvent(new CustomEvent('agrimap_open_hardware_tab', { detail: subTab }));
+                    }, 40);
+                };
+
+                if (labTab === 'hub') {
+                    return (
+                        <main className="flex-1 overflow-y-auto transition-colors bg-slate-50/70" style={{ backgroundColor: 'var(--bg-canvas, #F8FAFC)', color: 'var(--text-main, #0F172A)' }}>
+                            <ThematicWidgetHub
+                                title={isKaLabs ? 'ექსპერიმენტული ლაბორატორია' : 'Experimental Labs Hub'}
+                                subtitle={
+                                    isKaLabs
+                                        ? 'აირჩიეთ სასურველი ლაბორატორიული მოდული — სენსორები, კამერები, ამინდი, AI ანალიზი და გარე დრაივერები.'
+                                        : 'Select any laboratory module below — sensors, cameras, microclimate, AI diagnostics, and hardware bridges.'
+                                }
+                                headerRight={themeSwitchControl}
+                                widgets={[
+                                    {
+                                        id: 'network_scanner',
+                                        title: isKaLabs ? 'ქსელის სკანერი & მოწყობილობები' : 'Network Scanner & Devices',
+                                        subtitle: isKaLabs
+                                            ? 'ქსელში ჩართული NVR, კამერების, დრონებისა და სენსორების აღმოჩენა'
+                                            : 'Discover online LAN NVRs, IP cameras, drones & IoT sensors',
+                                        metric: mergedDeviceRegistry.length,
+                                        metricSub: isKaLabs ? 'მოწყობილობა' : 'Registered',
+                                        icon: <Radar className="w-5 h-5" />,
+                                        tone: 'sky',
+                                        onClick: () => openHardwareSub('network_scanner')
+                                    },
+                                    {
+                                        id: 'weather_station',
+                                        title: isKaLabs ? 'ამინდის სადგური & მიკროკლიმატი' : 'Weather Station & Microclimate',
+                                        subtitle: isKaLabs
+                                            ? 'ლაივ მეტეო, ყინვის რისკები, LoRaWAN სენსორები და AI კლიმატი'
+                                            : 'Live weather telemetry, frost alerts & LoRaWAN stations',
+                                        metric: '24h',
+                                        icon: <CloudRain className="w-5 h-5" />,
+                                        tone: 'teal',
+                                        onClick: () => {
+                                            setHardwareSubTab('weather');
+                                            setLabTab('weather_station');
+                                            try {
+                                                safeStorage.setItem('agrimap_hardware_subtab', 'weather');
+                                            } catch (_) {}
+                                        }
+                                    },
+                                    {
+                                        id: 'tissue_analysis',
+                                        title: isKaLabs ? 'AI ფოთლის ქსოვილის ანალიზი' : 'AI Plant Tissue Analysis',
+                                        subtitle: isKaLabs
+                                            ? 'მულტი-კამერა ფოთლის დიაგნოსტიკა და ნიადაგთან/კვებასთან შედარება'
+                                            : 'Multi-camera leaf diagnostics correlated with soil & nutrition',
+                                        metric: 'AI',
+                                        icon: <Leaf className="w-5 h-5" />,
+                                        tone: 'emerald',
+                                        onClick: () => openHardwareSub('tissue_analysis')
+                                    },
+                                    {
+                                        id: 'vision_planner',
+                                        title: isKaLabs ? 'კამერები, NVR & Vision დამგეგმავი' : 'Cameras, NVR & Vision Planner',
+                                        subtitle: isKaLabs
+                                            ? 'PTZ კამერების დაგეგმვა, ხედვის ზონები და RTSP ნაკადები'
+                                            : 'PTZ camera placement, coverage cones & RTSP streams',
+                                        metric: 'NVR',
+                                        icon: <Camera className="w-5 h-5" />,
+                                        tone: 'indigo',
+                                        onClick: () => openHardwareSub('vision_planner')
+                                    },
+                                    {
+                                        id: 'terrain_sculptor',
+                                        title: isKaLabs ? '3D რელიეფი, დრონი & GPS' : '3D Terrain, Drone & GPS',
+                                        subtitle: isKaLabs
+                                            ? 'რელიეფის 3D მოდელირება, დრონის მისიები და GPS ტელემეტრია'
+                                            : '3D terrain sculpting, drone waypoints & GPS rovers',
+                                        metric: '3D',
+                                        icon: <Compass className="w-5 h-5" />,
+                                        tone: 'amber',
+                                        onClick: () => openHardwareSub('terrain_sculptor')
+                                    },
+                                    {
+                                        id: 'hardware_drivers',
+                                        title: isKaLabs ? 'პერიფერიული დრაივერები' : 'Peripheral Drivers & Hardware',
+                                        subtitle: isKaLabs
+                                            ? 'სასწორები, QR სკანერი, პრინტერი, NFC, Bluetooth და ნიადაგის ზონდები'
+                                            : 'Scales, QR scanners, printers, NFC, Bluetooth & soil probes',
+                                        metric: 'IO',
+                                        icon: <Cpu className="w-5 h-5" />,
+                                        tone: 'slate',
+                                        onClick: () => openHardwareSub('scale')
+                                    },
+                                    {
+                                        id: 'analytics',
+                                        title: isKaLabs ? 'AI ინტელექტი & ანალიტიკა' : 'AI Intelligence & Analytics',
+                                        subtitle: isKaLabs
+                                            ? 'ღრმა ანალიტიკური პანელი, ჩანაწერები და კვლევითი მოდელები'
+                                            : 'Advanced analytics workbench, notes & intelligence models',
+                                        metric: 'Lab',
+                                        icon: <Brain className="w-5 h-5" />,
+                                        tone: 'violet',
+                                        onClick: () => setLabTab('analytics')
+                                    },
+                                    {
+                                        id: 'devices_map',
+                                        title: isKaLabs ? 'გარე მოწყობილობების ხიდი' : 'External Hardware Bridges',
+                                        subtitle: isKaLabs
+                                            ? 'GPS ფლოტის, NVR კამერებისა და დრონის გარე აპლიკაციების გაშვება'
+                                            : 'Autonomous GPS Fleet, Vision NVR & Drone 3D companion apps',
+                                        metric: 'Bridge',
+                                        icon: <PlugZap className="w-5 h-5" />,
+                                        tone: 'rose',
+                                        onClick: () => setLabTab('devices_map')
+                                    }
+                                ]}
+                                quickActionsTitle={isKaLabs ? 'გარე სისტემების სწრაფი გაშვება' : 'External Telemetry Quick Launch'}
+                                quickActions={[
+                                    {
+                                        id: 'launch_gps_iot',
+                                        title: isKaLabs ? 'GPS & IoT ფლოტის ლაივ ჰაბი' : 'GPS & IoT Live Fleet Hub',
+                                        subtitle: isKaLabs
+                                            ? 'თანამშრომლების GPS, ტექნიკის ტელემეტრია და ნიადაგის pH/EC სენსორები'
+                                            : 'Autonomous worker GPS, machinery telemetry & soil pH/EC hub',
+                                        icon: <MapLucide className="w-4 h-4" />,
+                                        tone: 'amber',
+                                        onClick: () => launchExternalModule({
                                             moduleId: 'gps_iot',
                                             orgId: activeOrgId || 'personal',
                                             userId: currentUser?.id || 'operator',
@@ -7426,17 +7557,17 @@ const App: React.FC = () => {
                                             employees: employees || [],
                                             machinery: machinery || [],
                                             devices: mergedDeviceRegistry,
-                                        })}
-                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-amber-500 transition-colors cursor-pointer space-y-2"
-                                    >
-                                        <div className="text-xs font-mono uppercase tracking-wider text-amber-700">GPS &amp; IoT Hub</div>
-                                        <div className="text-base font-bold text-[#163022]">Live Fleet, Soil &amp; Weather</div>
-                                        <p className="text-xs text-[#4A6753]">Open autonomous worker GPS, machinery telemetry, and soil pH/EC hub.</p>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => launchExternalModule({
+                                        })
+                                    },
+                                    {
+                                        id: 'launch_vision',
+                                        title: isKaLabs ? 'Vision & NVR კამერების კედელი' : 'Vision & NVR Camera Wall',
+                                        subtitle: isKaLabs
+                                            ? 'მრავალარხიანი RTSP კამერები, PTZ მართვა და სექტორის განგაშები'
+                                            : 'Multi-channel RTSP camera wall, PTZ controls & motion alerts',
+                                        icon: <Camera className="w-4 h-4" />,
+                                        tone: 'indigo',
+                                        onClick: () => launchExternalModule({
                                             moduleId: 'vision',
                                             orgId: activeOrgId || 'personal',
                                             userId: currentUser?.id || 'operator',
@@ -7444,17 +7575,17 @@ const App: React.FC = () => {
                                             center: mapProps.center || [41.9023, 44.5],
                                             plantationFeatures: currentOrgFeatures,
                                             devices: mergedDeviceRegistry,
-                                        })}
-                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-sky-500 transition-colors cursor-pointer space-y-2"
-                                    >
-                                        <div className="text-xs font-mono uppercase tracking-wider text-sky-700">Vision &amp; NVR</div>
-                                        <div className="text-base font-bold text-[#163022]">Cameras &amp; RTSP Streams</div>
-                                        <p className="text-xs text-[#4A6753]">Open multi-channel camera wall, PTZ controls, and sector motion alerts.</p>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => launchExternalModule({
+                                        })
+                                    },
+                                    {
+                                        id: 'launch_drone',
+                                        title: isKaLabs ? 'დრონის 3D ფრენა და ნერგების სკანირება' : 'Drone 3D Flight & Seedling Scan',
+                                        subtitle: isKaLabs
+                                            ? '3D მისიების დამგეგმავი, მარშრუტები და ნერგების დიაგნოსტიკა'
+                                            : '3D mission planner, waypoint execution & seedling scan',
+                                        icon: <Compass className="w-4 h-4" />,
+                                        tone: 'emerald',
+                                        onClick: () => launchExternalModule({
                                             moduleId: 'drone',
                                             orgId: activeOrgId || 'personal',
                                             userId: currentUser?.id || 'operator',
@@ -7462,195 +7593,148 @@ const App: React.FC = () => {
                                             center: mapProps.center || [41.9023, 44.5],
                                             plantationFeatures: currentOrgFeatures,
                                             devices: mergedDeviceRegistry,
-                                        })}
-                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-emerald-500 transition-colors cursor-pointer space-y-2"
-                                    >
-                                        <div className="text-xs font-mono uppercase tracking-wider text-emerald-700">Drone 3D App</div>
-                                        <div className="text-base font-bold text-[#163022]">3D Flight &amp; Seedling Scan</div>
-                                        <p className="text-xs text-[#4A6753]">Open 3D mission planner, waypoint execution, and dried-seedling diagnosis.</p>
-                                    </button>
+                                        })
+                                    }
+                                ]}
+                            />
+                        </main>
+                    );
+                }
 
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setHardwareSubTab('tissue_analysis');
-                                            setLabTab('hardware');
-                                        }}
-                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-emerald-600 transition-colors cursor-pointer space-y-2"
-                                    >
-                                        <div className="text-xs font-mono uppercase tracking-wider text-emerald-700">AI Tissue Vision</div>
-                                        <div className="text-base font-bold text-[#163022]">{language === 'ka' ? 'AI ფოთლის ქსოვილის ანალიზი' : 'AI Plant Tissue Analysis'}</div>
-                                        <p className="text-xs text-[#4A6753]">
-                                            {language === 'ka'
-                                                ? 'მულტი-კამერა ფოთლის დიაგნოსტიკა, ნიადაგთან/კვებასთან შედარება, მოსავლის პროგნოზი და სურათების ავტო-წაშლა.'
-                                                : 'Daily multi-camera leaf diagnostics correlated with soil, nutrition & treatments, orchard yield forecast, zero image storage.'}
-                                        </p>
-                                    </button>
+                if (labTab === 'devices_map') {
+                    return (
+                        <main className="flex-1 relative w-full h-full overflow-y-auto flex flex-col p-4 md:p-8" style={{ backgroundColor: 'var(--bg-canvas, #FAFBF8)', color: 'var(--text-main, #163022)' }}>
+                            {rolePopupCaps.canSeeLabsSwitcher && (
+                                <FloatingLabsSwitcher 
+                                    labTab={labTab} 
+                                    onSelectLabTab={(tab: string) => setLabTab(tab as any)} 
+                                />
+                            )}
+                            <div className="max-w-5xl mx-auto w-full space-y-5">
+                                <ThematicWorkspaceBar
+                                    backLabel={isKaLabs ? 'ლაბორატორიის ჰაბი' : 'Labs Hub'}
+                                    onBack={() => setLabTab('hub')}
+                                    title={isKaLabs ? 'გარე მოწყობილობების ხიდი' : 'External Field & Fleet Telemetry Apps'}
+                                    subtitle={isKaLabs ? 'GPS, NVR კამერები და 3D დრონის გარე აპლიკაციები' : 'Decoupled Hardware Bridge'}
+                                    icon={<PlugZap className="w-4 h-4" />}
+                                    tone="rose"
+                                    className="rounded-2xl border"
+                                    rightActions={
+                                        <button
+                                            type="button"
+                                            onClick={() => openExternalBridgeSettings()}
+                                            className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
+                                        >
+                                            {isKaLabs ? 'მისამართების კონფიგურაცია' : 'Configure Endpoints'}
+                                        </button>
+                                    }
+                                />
 
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setHardwareSubTab('network_scanner');
-                                            setLabTab('hardware');
-                                        }}
-                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-cyan-600 transition-colors cursor-pointer space-y-2"
-                                    >
-                                        <div className="text-xs font-mono uppercase tracking-wider text-cyan-700">Network Scanner</div>
-                                        <div className="text-base font-bold text-[#163022]">{language === 'ka' ? 'ონლაინ მოწყობილობების სკანერი' : 'Online Device Finder & Integrator'}</div>
-                                        <p className="text-xs text-[#4A6753]">
-                                            {language === 'ka'
-                                                ? 'ქსელში ჩართული NVR, კამერების, დრონების, GPS და სენსორების აღმოჩენა და სისტემაში ინტეგრაცია.'
-                                                : 'Discover online LAN NVRs, IP cameras, drones, GPS rovers, soil probes, and weather stations and integrate them into the system.'}
-                                        </p>
-                                    </button>
+                                <div className="rounded-2xl border border-slate-200/85 bg-white p-6 md:p-8 shadow-xs space-y-6">
+                                    <p className="text-sm text-slate-600">
+                                        {isKaLabs
+                                            ? 'მძიმე GPS ტრეკინგი, NVR ვიდეო კოდეკები და 3D დრონის მისიები მუშაობს დამოუკიდებლად, ტაბლეტის შეუფერხებელი მუშაობისთვის.'
+                                            : 'Heavy GPS tracking, NVR video codecs, and 3D Drone mission engines run autonomously outside Core for zero-lag tablet operation.'}
+                                    </p>
 
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setHardwareSubTab('weather');
-                                            setLabTab('weather_station');
-                                        }}
-                                        className="text-left p-5 rounded-xl border border-[#CFDCCB] bg-[#FAFBF8] hover:border-sky-600 transition-colors cursor-pointer space-y-2"
-                                    >
-                                        <div className="text-xs font-mono uppercase tracking-wider text-sky-700">Weather Station</div>
-                                        <div className="text-base font-bold text-[#163022]">{language === 'ka' ? 'ამინდის სადგური და მიკროკლიმატი' : 'Weather Station & Microclimate Lab'}</div>
-                                        <p className="text-xs text-[#4A6753]">
-                                            {language === 'ka'
-                                                ? 'ლაივ ამინდი, ყინვის რისკები, LoRaWAN სენსორები, ისტორიული ლოგები და AI აგრო-კლიმატის ანალიზი.'
-                                                : 'Live weather telemetry, frost risk alerts, LoRaWAN stations, historical logs, and AI microclimate diagnostics.'}
-                                        </p>
-                                    </button>
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        <button
+                                            type="button"
+                                            onClick={() => launchExternalModule({
+                                                moduleId: 'gps_iot',
+                                                orgId: activeOrgId || 'personal',
+                                                userId: currentUser?.id || 'operator',
+                                                userName: currentUser?.name,
+                                                center: mapProps.center || [41.9023, 44.5],
+                                                plantationFeatures: currentOrgFeatures,
+                                                employees: employees || [],
+                                                machinery: machinery || [],
+                                                devices: mergedDeviceRegistry,
+                                            })}
+                                            className="text-left p-5 rounded-2xl border border-amber-200/80 bg-gradient-to-br from-amber-50/70 via-white to-amber-50/25 hover:border-amber-400 transition-all cursor-pointer space-y-2"
+                                        >
+                                            <div className="text-xs font-semibold text-amber-700">GPS &amp; IoT Hub</div>
+                                            <div className="text-base font-bold text-slate-900">Live Fleet, Soil &amp; Weather</div>
+                                            <p className="text-xs text-slate-500">Open autonomous worker GPS, machinery telemetry, and soil pH/EC hub.</p>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => launchExternalModule({
+                                                moduleId: 'vision',
+                                                orgId: activeOrgId || 'personal',
+                                                userId: currentUser?.id || 'operator',
+                                                userName: currentUser?.name,
+                                                center: mapProps.center || [41.9023, 44.5],
+                                                plantationFeatures: currentOrgFeatures,
+                                                devices: mergedDeviceRegistry,
+                                            })}
+                                            className="text-left p-5 rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 via-white to-indigo-50/25 hover:border-indigo-400 transition-all cursor-pointer space-y-2"
+                                        >
+                                            <div className="text-xs font-semibold text-indigo-700">Vision &amp; NVR</div>
+                                            <div className="text-base font-bold text-slate-900">Cameras &amp; RTSP Streams</div>
+                                            <p className="text-xs text-slate-500">Open multi-channel camera wall, PTZ controls, and sector motion alerts.</p>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => launchExternalModule({
+                                                moduleId: 'drone',
+                                                orgId: activeOrgId || 'personal',
+                                                userId: currentUser?.id || 'operator',
+                                                userName: currentUser?.name,
+                                                center: mapProps.center || [41.9023, 44.5],
+                                                plantationFeatures: currentOrgFeatures,
+                                                devices: mergedDeviceRegistry,
+                                            })}
+                                            className="text-left p-5 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/25 hover:border-emerald-400 transition-all cursor-pointer space-y-2"
+                                        >
+                                            <div className="text-xs font-semibold text-emerald-700">Drone 3D App</div>
+                                            <div className="text-base font-bold text-slate-900">3D Flight &amp; Seedling Scan</div>
+                                            <p className="text-xs text-slate-500">Open 3D mission planner, waypoint execution, and dried-seedling diagnosis.</p>
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </main>
                     );
                 }
-                return (
-                    <main className="flex-1 overflow-y-auto p-4 md:p-8 transition-colors bg-[#FAFBF8] text-[#163022]" style={{ backgroundColor: 'var(--bg-canvas, #FAFBF8)', color: 'var(--text-main, #163022)' }}>
-                        <div className="max-w-7xl mx-auto space-y-8">
-                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#D8E3D4]">
-                                <div>
-                                    <div className="flex items-center gap-3">
-                                        <h1 className="text-3xl sm:text-4xl font-black uppercase tracking-tighter text-[#163022]">Experimental Labs</h1>
-                                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-2xs">
-                                            v2.4 Labs
-                                        </span>
-                                    </div>
-                                    <p className="text-[#4A6753] font-bold uppercase tracking-widest text-[10px] mt-1">
-                                        Custom design themes, hardware peripheral device lists, low-level drivers, and external hardware bridges.
-                                    </p>
-                                </div>
 
-                                {/* Labs Tab Switcher */}
-                                <div className="flex flex-wrap items-center p-1.5 rounded-2xl bg-[#FAFBF8] border border-[#D8E3D4] shadow-sm gap-1.5">
-                                    <button
-                                        onClick={() => launchExternalModule({
-                                            moduleId: 'gps_iot',
-                                            orgId: activeOrgId || 'personal',
-                                            userId: currentUser?.id || 'operator',
-                                            userName: currentUser?.name,
-                                            center: mapProps.center || [41.9023, 44.5],
-                                            plantationFeatures: currentOrgFeatures,
-                                            employees: employees || [],
-                                            machinery: machinery || [],
-                                            devices: mergedDeviceRegistry,
-                                        })}
-                                        data-active="false"
-                                        className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer bg-white text-[#244130] border border-[#CFDCCB] hover:bg-blue-600 hover:text-white hover:border-blue-700 shadow-2xs"
-                                    >
-                                        🗺️ GPS &amp; IoT Fleet
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setHardwareSubTab('network_scanner');
-                                            setLabTab('hardware');
-                                            window.dispatchEvent(new CustomEvent('agrimap_open_hardware_tab', { detail: 'network_scanner' }));
-                                        }}
-                                        className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer bg-white text-[#244130] border border-[#CFDCCB] hover:bg-cyan-600 hover:text-white hover:border-cyan-700 shadow-2xs"
-                                    >
-                                        📡 {language === 'ka' ? 'ქსელის სკანერი' : 'Network Scanner'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setHardwareSubTab('weather');
-                                            setLabTab('weather_station');
-                                            try {
-                                                safeStorage.setItem('agrimap_hardware_subtab', 'weather');
-                                            } catch (_) {}
-                                        }}
-                                        data-active={labTab === 'weather_station' ? "true" : "false"}
-                                        className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${
-                                            labTab === 'weather_station'
-                                                ? 'bg-sky-600 text-white border-sky-700 shadow-xs'
-                                                : 'bg-white text-[#244130] border-[#CFDCCB] hover:bg-sky-600 hover:text-white hover:border-sky-700 shadow-2xs'
-                                        }`}
-                                    >
-                                        🌦️ {language === 'ka' ? 'ამინდის სადგური' : 'Weather Station'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setHardwareSubTab('tissue_analysis');
-                                            setLabTab('hardware');
-                                            window.dispatchEvent(new CustomEvent('agrimap_open_hardware_tab', { detail: 'tissue_analysis' }));
-                                        }}
-                                        className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer bg-white text-[#244130] border border-[#CFDCCB] hover:bg-emerald-600 hover:text-white hover:border-emerald-700 shadow-2xs"
-                                    >
-                                        🌿 {language === 'ka' ? 'AI ქსოვილის ანალიზი' : 'AI Tissue Analysis'}
-                                    </button>
-                                    <button
-                                        onClick={() => setLabTab('hardware')}
-                                        data-active={labTab === 'hardware' ? "true" : "false"}
-                                        className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${
-                                            labTab === 'hardware'
-                                                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
-                                                : 'bg-white text-[#244130] border-[#CFDCCB] hover:bg-blue-600 hover:text-white shadow-2xs'
-                                        }`}
-                                    >
-                                        🔌 Hardware & Devices
-                                    </button>
-                                    <button
-                                        onClick={() => setLabTab('analytics')}
-                                        data-active={labTab === 'analytics' ? "true" : "false"}
-                                        className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer border ${
-                                            labTab === 'analytics'
-                                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
-                                                : 'bg-white text-[#244130] border-[#CFDCCB] hover:bg-indigo-600 hover:text-white shadow-2xs'
-                                        }`}
-                                    >
-                                        🧠 {language === 'ka' ? 'ინტელექტი' : 'Intelligence'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            toggleDarkLight();
-                                            toast.success(
-                                                isAppDark
-                                                    ? (language === 'ka' ? 'გადაირთო ნათელ რეჟიმზე (Light Mode)' : 'Switched to Light Mode')
-                                                    : (language === 'ka' ? 'გადაირთო მუქ რეჟიმზე (Dark Mode)' : 'Switched to Dark Mode')
-                                            );
-                                        }}
-                                        aria-label={language === 'ka' ? 'ნათელი და მუქი რეჟიმის გადართვა' : 'Toggle Dark and Light Mode'}
-                                        className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer border shadow-2xs ${
-                                            isAppDark
-                                                ? 'bg-slate-900 text-amber-300 border-slate-700 hover:bg-slate-800'
-                                                : 'bg-white text-slate-800 border-[#CFDCCB] hover:bg-slate-900 hover:text-white hover:border-slate-900'
-                                        }`}
-                                    >
-                                        {isAppDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                                        <span>
-                                            {isAppDark
-                                                ? (language === 'ka' ? 'მუქი რეჟიმი · ჩართულია' : 'Dark Mode · On')
-                                                : (language === 'ka' ? 'ნათელი რეჟიმი · ჩართულია' : 'Light Mode · On')}
-                                        </span>
-                                        <span className={`inline-flex items-center w-9 h-5 rounded-full p-0.5 transition-colors ${isAppDark ? 'bg-amber-400 justify-end' : 'bg-slate-300 justify-start'}`}>
-                                            <span className="w-4 h-4 rounded-full bg-white shadow-sm" />
-                                        </span>
-                                    </button>
-                                </div>
-                            </div>
+                const activeLabWorkspaceMeta: { title: string; subtitle: string; icon: React.ReactNode; tone: ThematicTone } =
+                    labTab === 'weather_station'
+                        ? {
+                              title: isKaLabs ? 'ამინდის სადგური და მიკროკლიმატი' : 'Weather Station & Microclimate Lab',
+                              subtitle: isKaLabs ? 'ლაივ მეტეო, ყინვის რისკი და LoRaWAN სენსორები' : 'Live weather telemetry & microclimate alerts',
+                              icon: <CloudRain className="w-4 h-4" />,
+                              tone: 'teal'
+                          }
+                        : labTab === 'analytics'
+                          ? {
+                                title: isKaLabs ? 'AI ინტელექტი და ანალიტიკა' : 'AI Intelligence & Analytics',
+                                subtitle: isKaLabs ? 'ღრმა ანალიტიკური მოდელები და კვლევა' : 'Advanced analytics workbench & models',
+                                icon: <Brain className="w-4 h-4" />,
+                                tone: 'violet'
+                            }
+                          : {
+                                title: isKaLabs ? 'აპარატურა, სენსორები და დრაივერები' : 'Hardware, Sensors & Drivers',
+                                subtitle: isKaLabs ? 'ქსელის სკანერი, კამერები, AI ქსოვილი და პერიფერია' : 'Network scanner, cameras, AI tissue & peripherals',
+                                icon: <Cpu className="w-4 h-4" />,
+                                tone: 'sky'
+                            };
+
+                return (
+                    <main className="flex-1 overflow-y-auto p-4 md:p-6 transition-colors bg-slate-50/70" style={{ backgroundColor: 'var(--bg-canvas, #F8FAFC)', color: 'var(--text-main, #0F172A)' }}>
+                        <div className="max-w-7xl mx-auto space-y-5">
+                            <ThematicWorkspaceBar
+                                backLabel={isKaLabs ? 'ლაბორატორიის ჰაბი' : 'Labs Hub'}
+                                onBack={() => setLabTab('hub')}
+                                title={activeLabWorkspaceMeta.title}
+                                subtitle={activeLabWorkspaceMeta.subtitle}
+                                icon={activeLabWorkspaceMeta.icon}
+                                tone={activeLabWorkspaceMeta.tone}
+                                rightActions={themeSwitchControl}
+                                className="rounded-2xl border"
+                            />
                             
                             {labTab === 'hardware' && (
                                 <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">Loading Hardware &amp; Sandbox Labs...</div>}>
@@ -7688,7 +7772,7 @@ const App: React.FC = () => {
                             )}
 
                             {labTab === 'weather_station' && (
-                                <div className="pt-2">
+                                <div className="pt-1">
                                     <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">Loading Weather Station Lab...</div>}>
                                         <WeatherStationLab
                                             mapCenter={mapProps.center || [41.9023, 44.5]}
@@ -7699,7 +7783,7 @@ const App: React.FC = () => {
                             )}
 
                             {labTab === 'analytics' && (
-                                <div className="pt-2">
+                                <div className="pt-1">
                                     <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">Loading AI Intelligence Analytics...</div>}>
                                     <AdvancedAnalytics 
                                         currentUser={currentUser}
@@ -7714,6 +7798,7 @@ const App: React.FC = () => {
                         </div>
                     </main>
                 );
+            }
             default: return (
                 <Dashboard 
                     {...mapProps}

@@ -150,32 +150,41 @@ textarea::placeholder {
   color: var(--text-secondary) !important;
 }
 
-/* Automatic module theming */
+/* Automatic module theming — Botanical Forest Dark Emerald Palette */
 .dark body,
 .dark main {
-  background-color: var(--bg-canvas, #FAFBF8) !important;
-  color: var(--text-primary, #163022) !important;
+  background-color: var(--bg-canvas, #0D1B15) !important;
+  color: var(--text-primary, #ECF4F0) !important;
 }
 
 .dark .bg-slate-50,
 .dark .bg-gray-50,
 .dark .bg-zinc-50,
 .dark .bg-neutral-50 {
-  background-color: var(--bg-canvas, #FAFBF8) !important;
-  color: var(--text-primary, #163022) !important;
+  background-color: var(--bg-canvas, #0D1B15) !important;
+  color: var(--text-primary, #ECF4F0) !important;
 }
 
 .dark .bg-white {
-  background-color: var(--bg-surface, #ffffff) !important;
-  color: var(--text-primary, #163022) !important;
-  border-color: var(--border-color, #1e293b) !important;
+  background-color: var(--bg-surface, #14271F) !important;
+  color: var(--text-primary, #ECF4F0) !important;
+  border-color: var(--border-color, #244033) !important;
+}
+
+.dark .bg-slate-950 {
+  background-color: var(--bg-canvas, #0D1B15) !important;
+}
+
+.dark .bg-slate-900 {
+  background-color: var(--bg-surface, #14271F) !important;
 }
 
 .dark .border-slate-100,
 .dark .border-slate-200,
+.dark .border-slate-800,
 .dark .border-gray-100,
 .dark .border-gray-200 {
-  border-color: var(--border-color, #1e293b) !important;
+  border-color: var(--border-color, #244033) !important;
 }
 
 .dark .text-slate-900,
@@ -184,7 +193,7 @@ textarea::placeholder {
 .dark .text-gray-900,
 .dark .text-gray-800,
 .dark .text-gray-700 {
-  color: var(--text-primary, #f8fafc) !important;
+  color: var(--text-primary, #ECF4F0) !important;
 }
 
 .dark .text-slate-600,
@@ -193,7 +202,7 @@ textarea::placeholder {
 .dark .text-gray-600,
 .dark .text-gray-500,
 .dark .text-gray-400 {
-  color: var(--text-secondary, #94a3b8) !important;
+  color: var(--text-secondary, #94B2A3) !important;
 }
 
 .dark .bg-slate-100,
@@ -203,9 +212,9 @@ textarea::placeholder {
 .dark .bg-indigo-50,
 .dark .bg-emerald-50,
 .dark .bg-blue-50 {
-  background-color: var(--bg-subsurface, #070c18) !important;
-  border-color: var(--border-color, #1e293b) !important;
-  color: var(--text-primary, #f8fafc) !important;
+  background-color: var(--bg-subsurface, #193127) !important;
+  border-color: var(--border-color, #244033) !important;
+  color: var(--text-primary, #ECF4F0) !important;
 }
 
 html, body {
@@ -450,28 +459,115 @@ body,
   container-name: ai-panel;
 }
 
-.ai-panel-btn {
-  font-size: clamp(10px, 2.35cqi, 11.5px);
-  padding: clamp(3px, 0.7cqi, 5px) clamp(6px, 1.8cqi, 10px);
-  line-height: 1.2;
+/* Override global 44px modern-shell button bloat inside the compact AI Assistant window */
+.agrimap-modern .agrimap-app-content .ai-assistant-window button,
+.agrimap-modern .agrimap-app-content .ai-assistant-window input,
+.ai-assistant-window button,
+.ai-assistant-window input {
+  min-height: 0 !important;
+}
+
+.ai-assistant-window .ai-msg-text {
+  font-size: clamp(12.5px, 2.7cqi, 14.5px) !important;
+  line-height: 1.55 !important;
+}
+
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-header-icon-btn,
+.ai-assistant-window .ai-header-icon-btn {
+  width: clamp(26px, 5.6cqi, 30px) !important;
+  height: clamp(26px, 5.6cqi, 30px) !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  font-size: clamp(10px, 2.1cqi, 11.5px) !important;
+  border-radius: 8px !important;
+}
+
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-mode-icon-btn,
+.ai-assistant-window .ai-mode-icon-btn {
+  width: clamp(28px, 6cqi, 32px) !important;
+  height: clamp(26px, 5.6cqi, 30px) !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  font-size: clamp(10px, 2cqi, 11px) !important;
+  border-radius: 8px !important;
+}
+
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-panel-btn,
+.ai-assistant-window .ai-panel-btn {
+  font-size: clamp(10px, 2.1cqi, 11.5px) !important;
+  padding: clamp(3px, 0.7cqi, 5px) clamp(8px, 1.9cqi, 11px) !important;
+  height: auto !important;
+  min-height: 0 !important;
+  line-height: 1.25 !important;
+  border-radius: 9999px !important;
   white-space: nowrap;
 }
 
-.ai-panel-nav-chip {
-  font-size: clamp(9.5px, 2.15cqi, 11px);
-  padding: clamp(2px, 0.55cqi, 4px) clamp(6px, 1.5cqi, 9px);
-  line-height: 1.2;
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-panel-nav-chip,
+.ai-assistant-window .ai-panel-nav-chip {
+  font-size: clamp(10px, 2cqi, 11px) !important;
+  padding: clamp(3px, 0.65cqi, 4.5px) clamp(8px, 1.8cqi, 11px) !important;
+  height: auto !important;
+  min-height: 0 !important;
+  line-height: 1.2 !important;
+  border-radius: 9999px !important;
   white-space: nowrap;
+}
+
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-local-mini-badge,
+.ai-assistant-window .ai-local-mini-badge {
+  font-size: clamp(9.5px, 1.85cqi, 10.5px) !important;
+  padding: 2px 7px !important;
+  height: auto !important;
+  min-height: 0 !important;
+  line-height: 1.2 !important;
+  border-radius: 9999px !important;
+  white-space: nowrap;
+}
+
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-micro-btn,
+.ai-assistant-window .ai-micro-btn {
+  font-size: clamp(9.5px, 1.9cqi, 10.5px) !important;
+  padding: 2px 6px !important;
+  height: auto !important;
+  min-height: 0 !important;
+  line-height: 1.2 !important;
+  border-radius: 9999px !important;
+}
+
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-composer-input,
+.ai-assistant-window .ai-composer-input {
+  height: clamp(32px, 6.8cqi, 38px) !important;
+  min-height: 0 !important;
+  font-size: clamp(12px, 2.5cqi, 13.5px) !important;
+  border-radius: 10px !important;
+}
+
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-composer-icon-btn,
+.ai-assistant-window .ai-composer-icon-btn {
+  width: clamp(32px, 6.8cqi, 38px) !important;
+  height: clamp(32px, 6.8cqi, 38px) !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border-radius: 10px !important;
+}
+
+.agrimap-modern .agrimap-app-content .ai-assistant-window .ai-composer-send-btn,
+.ai-assistant-window .ai-composer-send-btn {
+  height: clamp(32px, 6.8cqi, 38px) !important;
+  min-height: 0 !important;
+  padding: 0 clamp(10px, 2.3cqi, 14px) !important;
+  font-size: clamp(11px, 2.2cqi, 12.5px) !important;
+  border-radius: 10px !important;
 }
 
 @container ai-panel (max-width: 390px) {
-  .ai-panel-btn {
-    font-size: 10px;
-    padding: 3px 6px;
+  .ai-assistant-window .ai-msg-text {
+    font-size: 12.5px !important;
   }
-  .ai-panel-nav-chip {
-    font-size: 9.5px;
-    padding: 2px 6px;
+  .ai-assistant-window .ai-panel-nav-chip {
+    font-size: 10px !important;
+    padding: 2.5px 8px !important;
   }
 }
 
@@ -481,4 +577,87 @@ body,
     font-size: clamp(11px, 1.4vw, 13px);
   }
 }
+
+/* ==========================================================================
+   DASHBOARD WIDGET CONTAINER-SYNCHRONIZED RESIZING & SCALING
+   Ensures every dashboard widget and floating widget window fills 100% of
+   its frame cleanly and scales typography, buttons, and internal grids
+   synchronously as the user resizes width (1x/2x/3x) or height.
+   ========================================================================== */
+.dash-widget-container {
+  container-type: inline-size;
+  container-name: dash-widget;
+}
+
+.dash-widget-container > * {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Crisp hover border intensification on dashboard widget cards */
+.dash-widget-container > div {
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+.dash-widget-container:hover > div {
+  border-color: rgba(16, 185, 129, 0.65) !important;
+}
+.dark .dash-widget-container:hover > div {
+  border-color: rgba(52, 211, 153, 0.72) !important;
+}
+
+/* Compact 1x / narrow widget container adaptations */
+@container dash-widget (max-width: 420px) {
+  .dash-widget-container h2,
+  .dash-widget-container h3 {
+    font-size: clamp(12px, 4cqi, 15px);
+    line-height: 1.25;
+  }
+
+  .dash-widget-container h4 {
+    font-size: clamp(11.5px, 3.6cqi, 13.5px);
+    line-height: 1.3;
+  }
+
+  .dash-widget-container button {
+    font-size: clamp(10.5px, 3.1cqi, 12px);
+    max-width: 100%;
+  }
+
+  .dash-widget-container .grid[class*="md:grid-cols-3"],
+  .dash-widget-container .grid[class*="lg:grid-cols-4"],
+  .dash-widget-container .grid[class*="xl:grid-cols-5"],
+  .dash-widget-container .grid[class*="sm:grid-cols-4"] {
+    grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
+  }
+
+  .dash-widget-container .grid[class*="grid-cols-3"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dash-widget-container > div {
+    padding: 0.95rem !important;
+  }
+}
+
+/* Medium 2x widget container adaptations */
+@container dash-widget (min-width: 421px) and (max-width: 720px) {
+  .dash-widget-container h2,
+  .dash-widget-container h3 {
+    font-size: clamp(14px, 2.8cqi, 17px);
+  }
+
+  .dash-widget-container button {
+    font-size: clamp(11px, 2cqi, 12.5px);
+  }
+
+  .dash-widget-container .grid[class*="xl:grid-cols-5"],
+  .dash-widget-container .grid[class*="lg:grid-cols-4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
 

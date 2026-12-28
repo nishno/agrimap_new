@@ -33,7 +33,7 @@ import ScannedIdCardModal from './ScannedIdCardModal';
 import { findMatchingEmployee } from '../utils/employeeMatching';
 import type { MapComponentProps } from './MapComponent';
 import { GoogleSheetsModal, GoogleSheetsModuleType } from './GoogleSheetsModal';
-import { FileSpreadsheet, ChevronLeft, ChevronRight, Bot, CloudRain } from 'lucide-react';
+import { FileSpreadsheet, ChevronLeft, ChevronRight, Bot, CloudRain, Sparkles, HardDrive, FileText, ShieldCheck, Crown } from 'lucide-react';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
 import { finalFirebaseConfig as firebaseConfig } from '../firebase'; 
@@ -43,12 +43,18 @@ import { AiPlantTissueAnalysisPanel } from './AiPlantTissueAnalysisPanel';
 import { FeedbackAiAgentHub } from './FeedbackAiAgentHub';
 import { loadFeedbackTickets } from '../services/aiGovernanceService';
 import { canAccessFeedbackAgentHub } from '../utils/feedbackAccess';
+import {
+    ThematicWidgetHub,
+    ThematicWorkspaceBar,
+    type ThematicWidgetItem,
+    type ThematicTone
+} from './common/ThematicWidgetHub';
 
 const WeatherStationLab = React.lazy(() =>
     import('./SystemManagement/HardwareLabs/WeatherStationLab').then((m) => ({ default: m.WeatherStationLab }))
 );
 
-export type ToolsTab = 'ai_tools' | 'weather_station' | 'system' | 'logs' | 'super_admin' | 'feedback_agent' | 'root';
+export type ToolsTab = 'hub' | 'ai_tools' | 'weather_station' | 'system' | 'logs' | 'super_admin' | 'feedback_agent' | 'root';
 
 export interface ToolsViewProps {
     roles: Role[];
@@ -175,11 +181,11 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
     }, [canSeeFeedbackAgentHub]);
 
     const resolveSafeTab = useCallback((tab?: ToolsTab | null): ToolsTab => {
-        if (!tab) return 'ai_tools';
-        if (tab === 'super_admin' && !canSeeSuperAdmin) return 'ai_tools';
-        if (tab === 'feedback_agent' && !canSeeFeedbackAgentHub) return 'ai_tools';
-        if (tab === 'root' && !props.isRoot) return 'ai_tools';
-        if (tab === 'logs' && !renderLogsView) return 'ai_tools';
+        if (!tab) return 'hub';
+        if (tab === 'super_admin' && !canSeeSuperAdmin) return 'hub';
+        if (tab === 'feedback_agent' && !canSeeFeedbackAgentHub) return 'hub';
+        if (tab === 'root' && !props.isRoot) return 'hub';
+        if (tab === 'logs' && !renderLogsView) return 'hub';
         return tab;
     }, [canSeeSuperAdmin, canSeeFeedbackAgentHub, props.isRoot, renderLogsView]);
 
@@ -203,198 +209,169 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
         return () => window.removeEventListener('agrimap_open_tools_tab', handleOpenToolsTab);
     }, [resolveSafeTab]);
 
-    // Horizontal tab scroll arrows
-    const toolsTabsRef = useRef<HTMLDivElement>(null);
-    const [canScrollLeft, setCanScrollLeft] = useState(false);
-    const [canScrollRight, setCanScrollRight] = useState(false);
+    const toolsWidgets: ThematicWidgetItem[] = useMemo(() => {
+        const list: ThematicWidgetItem[] = [
+            {
+                id: 'ai_tools',
+                title: isKa ? 'AI ანალიზის ხელსაწყოები' : 'AI Analysis Tools',
+                subtitle: isKa
+                    ? 'ფოთლისა და ქსოვილის ხედვა, აგრო-ინსტრუმენტები და სკანერები'
+                    : 'Plant tissue vision, agro diagnostics & smart scanners',
+                metric: 'AI',
+                icon: <Sparkles className="w-5 h-5" />,
+                tone: 'emerald',
+                onClick: () => setActiveTab('ai_tools')
+            },
+            {
+                id: 'weather_station',
+                title: isKa ? 'ამინდის სადგური' : 'Weather Station',
+                subtitle: isKa
+                    ? 'ლაივ მეტეო, ყინვის რისკები, LoRaWAN სენსორები და პროგნოზი'
+                    : 'Live weather telemetry, frost risk & LoRaWAN sensors',
+                metric: '24h',
+                icon: <CloudRain className="w-5 h-5" />,
+                tone: 'sky',
+                onClick: () => setActiveTab('weather_station')
+            },
+            {
+                id: 'system',
+                title: isKa ? 'სისტემა და რეზერვი' : 'System & Backup',
+                subtitle: isKa
+                    ? 'მონაცემთა ექსპორტი/იმპორტი, რეზერვი და რუკის მართვა'
+                    : 'Backup export/import, recovery & map data management',
+                metric: isKa ? 'სარეზერვო' : 'Sync',
+                icon: <HardDrive className="w-5 h-5" />,
+                tone: 'indigo',
+                onClick: () => setActiveTab('system')
+            }
+        ];
 
-    const updateTabScrollState = useCallback(() => {
-        const el = toolsTabsRef.current;
-        if (!el) return;
-        setCanScrollLeft(el.scrollLeft > 2);
-        setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
-    }, []);
+        if (renderLogsView) {
+            list.push({
+                id: 'logs',
+                title: isKa ? 'სისტემური ჟურნალი' : 'System Logs',
+                subtitle: isKa
+                    ? 'ოპერაციების ისტორია, აუდიტის კვალი და ტექნიკური დიაგნოსტიკა'
+                    : 'Activity history, audit trail & runtime diagnostics',
+                metric: isKa ? 'ლოგი' : 'Audit',
+                icon: <FileText className="w-5 h-5" />,
+                tone: 'slate',
+                onClick: () => setActiveTab('logs')
+            });
+        }
 
-    useEffect(() => {
-        const el = toolsTabsRef.current;
-        if (!el) return;
-        updateTabScrollState();
-        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTabScrollState) : null;
-        ro?.observe(el);
-        window.addEventListener('resize', updateTabScrollState);
-        return () => {
-            ro?.disconnect();
-            window.removeEventListener('resize', updateTabScrollState);
-        };
-    }, [updateTabScrollState, language, canSeeSuperAdmin, props.isRoot]);
+        if (canSeeSuperAdmin) {
+            list.push({
+                id: 'super_admin',
+                title: isKa ? 'სუპერ ადმინი' : 'Super Admin',
+                subtitle: isKa
+                    ? 'ორგანიზაციების, მომხმარებლებისა და როლების გლობალური მართვა'
+                    : 'Global organization, user & permission administration',
+                metric: props.users?.length || 0,
+                metricSub: isKa ? 'მომხმარებელი' : 'Users',
+                icon: <ShieldCheck className="w-5 h-5" />,
+                tone: 'rose',
+                onClick: () => setActiveTab('super_admin')
+            });
+        }
 
-    const scrollTabs = useCallback((delta: number) => {
-        const el = toolsTabsRef.current;
-        if (!el) return;
-        el.scrollBy({ left: delta, behavior: 'smooth' });
-        window.setTimeout(updateTabScrollState, 220);
-    }, [updateTabScrollState]);
+        if (canSeeFeedbackAgentHub) {
+            list.push({
+                id: 'feedback_agent',
+                title: isKa ? 'Feedback AI აგენტი' : 'Feedback AI Agent',
+                subtitle: isKa
+                    ? 'მომხმარებელთა შეტყობინებები და ავტომატური AI დახარისხება'
+                    : 'Customer feedback tickets & automated AI triage',
+                metric: openFeedbackCount > 0 ? openFeedbackCount : 'AI',
+                metricSub: openFeedbackCount > 0 ? (isKa ? 'ღია ბილეთი' : 'Open tickets') : undefined,
+                icon: <Bot className="w-5 h-5" />,
+                tone: 'teal',
+                onClick: () => setActiveTab('feedback_agent')
+            });
+        }
+
+        if (props.isRoot) {
+            list.push({
+                id: 'root',
+                title: isKa ? 'Root ავტორიტეტი' : 'Root Authority',
+                subtitle: isKa
+                    ? 'გამოწერები, კომპანიების მფლობელობა და სისტემის ბირთვი'
+                    : 'Subscriptions, organization ownership & root controls',
+                metric: props.organizations?.length || 0,
+                metricSub: isKa ? 'ორგანიზაცია' : 'Orgs',
+                icon: <Crown className="w-5 h-5" />,
+                tone: 'amber',
+                onClick: () => setActiveTab('root')
+            });
+        }
+
+        return list;
+    }, [isKa, renderLogsView, canSeeSuperAdmin, canSeeFeedbackAgentHub, openFeedbackCount, props.isRoot, props.users?.length, props.organizations?.length]);
+
+    const activeToolMeta = useMemo(() => {
+        return toolsWidgets.find(w => w.id === activeTab) || toolsWidgets[0];
+    }, [toolsWidgets, activeTab]);
 
     const isWideTab = activeTab === 'logs' || activeTab === 'super_admin' || activeTab === 'weather_station';
 
     return (
-        <main className="flex-1 bg-slate-50 overflow-y-auto p-4 md:p-8 safe-area-bottom">
-            <div className={`${isWideTab ? 'max-w-7xl' : 'max-w-6xl'} mx-auto space-y-6 pb-20 transition-all`}>
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                    <div>
-                        <h1 className="text-3xl md:text-4xl font-black text-slate-900 tracking-tighter uppercase">
-                            {isKa ? (
-                                <>ინდივიდუალური <span className="text-blue-600">ხელსაწყოები</span></>
-                            ) : (
-                                <>Individual <span className="text-blue-600">Tools</span></>
-                            )}
-                        </h1>
-                        <p className="text-sm font-bold text-slate-400 mt-1">
-                            {isKa
-                                ? 'AI ანალიზის ხელსაწყოები, სისტემის რეზერვი, სისტემური ჟურნალი და სუპერ ადმინის მართვა.'
-                                : 'AI analysis tools, system backup, system logs, and super admin administration.'}
-                        </p>
-                    </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
-                    <button
-                        type="button"
-                        onClick={() => scrollTabs(-220)}
-                        aria-label={isKa ? 'მენიუს მარცხნივ გასწევა' : 'Scroll menu left'}
-                        className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                            canScrollLeft
-                                ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 active:scale-95'
-                                : 'bg-slate-50/60 border-slate-100 text-slate-300 hover:text-slate-500'
-                        }`}
-                    >
-                        <ChevronLeft className="w-4 h-4" />
-                    </button>
-
-                    <div
-                        ref={toolsTabsRef}
-                        onScroll={updateTabScrollState}
-                        className="flex-1 flex items-center gap-1.5 overflow-x-auto scrollbar-hide scroll-smooth min-w-0"
-                    >
-                        <button
-                            type="button"
-                            onClick={() => setActiveTab('ai_tools')}
-                            data-active={activeTab === 'ai_tools' ? "true" : "false"}
-                            className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'ai_tools' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
-                        >
-                            {isKa ? 'AI ანალიზის ხელსაწყოები' : 'AI Analysis Tools'}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setActiveTab('weather_station')}
-                            data-active={activeTab === 'weather_station' ? "true" : "false"}
-                            className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${activeTab === 'weather_station' ? 'bg-sky-600 text-white shadow-md' : 'text-sky-700 hover:bg-sky-50 hover:text-sky-900'}`}
-                        >
-                            <CloudRain className="w-3.5 h-3.5" />
-                            <span>{isKa ? 'ამინდის სადგური' : 'Weather Station'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setActiveTab('system')}
-                            data-active={activeTab === 'system' ? "true" : "false"}
-                            className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'system' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
-                        >
-                            {isKa ? 'სისტემა და რეზერვი' : 'System & Backup'}
-                        </button>
-                        {renderLogsView && (
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('logs')}
-                                data-active={activeTab === 'logs' ? "true" : "false"}
-                                className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'logs' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
-                            >
-                                {isKa ? 'სისტემური ჟურნალი' : 'System Logs'}
-                            </button>
-                        )}
-                        {canSeeSuperAdmin && (
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('super_admin')}
-                                data-active={activeTab === 'super_admin' ? "true" : "false"}
-                                className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${activeTab === 'super_admin' ? 'bg-red-600 text-white shadow-md' : 'text-red-600 hover:bg-red-50'}`}
-                            >
-                                <ShieldCheckIcon className="w-3.5 h-3.5" />
-                                <span>{isKa ? 'სუპერ ადმინი' : 'Super Admin'}</span>
-                            </button>
-                        )}
-                        {canSeeFeedbackAgentHub && (
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('feedback_agent')}
-                                data-active={activeTab === 'feedback_agent' ? "true" : "false"}
-                                className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${activeTab === 'feedback_agent' ? 'bg-slate-900 text-white shadow-md' : 'text-emerald-800 hover:bg-emerald-50'}`}
-                            >
-                                <Bot className="w-3.5 h-3.5" />
-                                <span>{isKa ? 'Feedback AI აგენტი' : 'Feedback AI Agent'}</span>
-                                {openFeedbackCount > 0 && (
-                                    <span className={`ml-0.5 px-1.5 py-0.2 rounded-md text-[10px] font-mono tabular-nums ${activeTab === 'feedback_agent' ? 'bg-emerald-500 text-white' : 'bg-rose-600 text-white'}`}>
-                                        {openFeedbackCount}
-                                    </span>
-                                )}
-                            </button>
-                        )}
-                        {props.isRoot && (
-                            <button
-                                type="button"
-                                onClick={() => setActiveTab('root')}
-                                data-active={activeTab === 'root' ? "true" : "false"}
-                                className={`px-5 py-2.5 text-[10px] font-black uppercase tracking-widest rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${activeTab === 'root' ? 'bg-amber-600 text-white shadow-md' : 'text-amber-700 hover:bg-amber-50'}`}
-                            >
-                                {isKa ? 'Root ავტორიტეტი' : 'Root Authority'}
-                            </button>
-                        )}
-                    </div>
-
-                    <button
-                        type="button"
-                        onClick={() => scrollTabs(220)}
-                        aria-label={isKa ? 'მენიუს მარჯვნივ გასწევა' : 'Scroll menu right'}
-                        className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                            canScrollRight
-                                ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 active:scale-95'
-                                : 'bg-slate-50/60 border-slate-100 text-slate-300 hover:text-slate-500'
-                        }`}
-                    >
-                        <ChevronRight className="w-4 h-4" />
-                    </button>
-                </div>
-
-                <div className="animate-fade-in">
-                    {activeTab === 'ai_tools' && <AiToolsManager {...props} />}
-                    {activeTab === 'weather_station' && (
-                        <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">{isKa ? 'იტვირთება ამინდის სადგური...' : 'Loading Weather Station...'}</div>}>
-                            <WeatherStationLab
-                                mapCenter={props.mapProps?.center || [41.9023, 44.5]}
-                                plantationFeatures={props.plantationFeatures || []}
-                            />
-                        </React.Suspense>
-                    )}
-                    {activeTab === 'system' && <SystemBackupManager onExport={onExportBackup} onImport={onImportBackup} onClearMap={props.onClearMap} onResetSystem={props.onResetSystem} isRoot={props.isRoot} />}
-                    {activeTab === 'logs' && renderLogsView && (
-                        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-                            {renderLogsView()}
-                        </div>
-                    )}
-                    {activeTab === 'super_admin' && canSeeSuperAdmin && renderSuperAdminView && (
-                        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-                            {renderSuperAdminView()}
-                        </div>
-                    )}
-                    {activeTab === 'feedback_agent' && canSeeFeedbackAgentHub && (
-                        <FeedbackAiAgentHub
-                            currentUser={props.currentUser}
-                            onNavigateMode={props.onNavigateMode}
-                            onOpenFeedbackModal={props.onOpenFeedbackAgent}
+        <main className="flex-1 bg-slate-50/70 overflow-y-auto safe-area-bottom">
+            {activeTab === 'hub' ? (
+                <ThematicWidgetHub
+                    title={isKa ? 'ინდივიდუალური ხელსაწყოები' : 'Individual Tools'}
+                    subtitle={
+                        isKa
+                            ? 'აირჩიეთ სასურველი ხელსაწყო — თითოეული იხსნება ცალკე სუფთა სამუშაო ფანჯარაში.'
+                            : 'Select a tool below to open its dedicated workspace.'
+                    }
+                    widgets={toolsWidgets}
+                />
+            ) : (
+                <div className="p-4 md:p-6">
+                    <div className={`${isWideTab ? 'max-w-7xl' : 'max-w-6xl'} mx-auto space-y-5 pb-20 transition-all`}>
+                        <ThematicWorkspaceBar
+                            backLabel={isKa ? 'ხელსაწყოების ჰაბი' : 'Tools Hub'}
+                            onBack={() => setActiveTab('hub')}
+                            title={activeToolMeta.title}
+                            subtitle={activeToolMeta.subtitle}
+                            icon={activeToolMeta.icon}
+                            tone={activeToolMeta.tone as ThematicTone}
+                            className="rounded-2xl border"
                         />
-                    )}
-                    {activeTab === 'root' && props.isRoot && <RootAuthorityManager users={props.users} onSetUsers={props.onSetUsers} organizations={props.organizations} onSetOrganizations={props.onSetOrganizations} onDeleteOrganization={props.onDeleteOrganization} subscriptionRequests={props.subscriptionRequests} memberships={props.memberships} />}
+
+                        <div className="animate-fade-in">
+                            {activeTab === 'ai_tools' && <AiToolsManager {...props} />}
+                            {activeTab === 'weather_station' && (
+                                <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">{isKa ? 'იტვირთება ამინდის სადგური...' : 'Loading Weather Station...'}</div>}>
+                                    <WeatherStationLab
+                                        mapCenter={props.mapProps?.center || [41.9023, 44.5]}
+                                        plantationFeatures={props.plantationFeatures || []}
+                                    />
+                                </React.Suspense>
+                            )}
+                            {activeTab === 'system' && <SystemBackupManager onExport={onExportBackup} onImport={onImportBackup} onClearMap={props.onClearMap} onResetSystem={props.onResetSystem} isRoot={props.isRoot} />}
+                            {activeTab === 'logs' && renderLogsView && (
+                                <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                                    {renderLogsView()}
+                                </div>
+                            )}
+                            {activeTab === 'super_admin' && canSeeSuperAdmin && renderSuperAdminView && (
+                                <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                                    {renderSuperAdminView()}
+                                </div>
+                            )}
+                            {activeTab === 'feedback_agent' && canSeeFeedbackAgentHub && (
+                                <FeedbackAiAgentHub
+                                    currentUser={props.currentUser}
+                                    onNavigateMode={props.onNavigateMode}
+                                    onOpenFeedbackModal={props.onOpenFeedbackAgent}
+                                />
+                            )}
+                            {activeTab === 'root' && props.isRoot && <RootAuthorityManager users={props.users} onSetUsers={props.onSetUsers} organizations={props.organizations} onSetOrganizations={props.onSetOrganizations} onDeleteOrganization={props.onDeleteOrganization} subscriptionRequests={props.subscriptionRequests} memberships={props.memberships} />}
+                        </div>
+                    </div>
                 </div>
-            </div>
+            )}
              <style>{`
                 .input-field { width: 100%; padding: 0.75rem; border: 1px solid #e2e8f0; border-radius: 1rem; background-color: white; outline: none; }
                 .button-primary { padding: 0.75rem 1.5rem; background-color: #0f172a; color: white; border-radius: 1rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.75rem; }

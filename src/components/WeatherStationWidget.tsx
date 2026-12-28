@@ -1,42 +1,87 @@
-import React, { useState, useEffect } from 'react';
-import { 
-    CloudRain, Sun, Wind, Droplets, Thermometer, Compass, 
-    ArrowRight, MapPin, Sparkles, RefreshCw, AlertTriangle, 
-    Layers, Plus, Check, ChevronDown, BarChart2, ShieldCheck, 
-    ExternalLink, Calendar, HelpCircle, Eye, EyeOff 
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+    CloudRain, Wind, Droplets, Thermometer,
+    ArrowRight, MapPin, Sparkles, RefreshCw,
+    ChevronDown, BarChart2, Calendar, Eye, EyeOff,
+    Search, Map as MapIcon, Radio, Cpu, Crosshair, Copy, X, Plus
 } from 'lucide-react';
+import { Marker, Popup } from 'react-leaflet';
+import L from 'leaflet';
 import { toast } from 'sonner';
 import { safeStorage } from '../services/storageService';
 import { useLanguage } from '../contexts/LanguageContext';
-import { 
-    WeatherLocation, 
-    CurrentWeatherReport, 
-    DailyForecastItem, 
+import {
+    WeatherLocation,
+    CurrentWeatherReport,
+    DailyForecastItem,
     WeatherHistoricalLog,
-    getSavedWeatherLocations, 
+    getSavedWeatherLocations,
     saveWeatherLocations,
     resolvePrimaryPlantationWeatherLocation,
-    fetchLiveOnlineWeatherData, 
+    fetchLiveOnlineWeatherData,
     logDailyWeatherRecord,
     getHistoricalWeatherLogs,
     askWeatherAiAnalysis
 } from '../services/weatherService';
 import { PlantationFeature } from '../types';
 import { AiSourceBadge } from './AiSourceBadge';
+import MapComponent, { MapComponentProps } from './MapComponent';
+import MapContextMenu, { MapContextMenuItem, MapContextMenuState } from './common/MapContextMenu';
+
+interface HardwarePin {
+    id: string;
+    name: string;
+    lat: number;
+    lng: number;
+    kind: 'station' | 'soil' | 'water';
+    status?: string;
+}
+
+const createWeatherMapPin = (color: string, emoji: string, isActive = false) =>
+    L.divIcon({
+        className: 'agrimap-weather-pin',
+        html: `<div style="display:flex;align-items:center;justify-content:center;width:${isActive ? 34 : 28}px;height:${isActive ? 34 : 28}px;border-radius:9999px;background:${color};border:2.5px solid #ffffff;box-shadow:0 4px 12px rgba(15,23,42,0.35);font-size:${isActive ? 15 : 13}px;">${emoji}</div>`,
+        iconSize: [isActive ? 34 : 28, isActive ? 34 : 28],
+        iconAnchor: [isActive ? 17 : 14, isActive ? 17 : 14]
+    });
+
+const loadStoredPins = (key: string, kind: HardwarePin['kind']): HardwarePin[] => {
+    try {
+        const raw = safeStorage.getItem(key);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+            .filter((item: any) => Number.isFinite(Number(item?.lat)) && Number.isFinite(Number(item?.lng)))
+            .map((item: any, idx: number) => ({
+                id: String(item.id || `${kind}-${idx}`),
+                name: String(item.name || item.label || (kind === 'station' ? 'Weather Station' : kind === 'soil' ? 'Soil Sensor' : 'Water Sensor')),
+                lat: Number(item.lat),
+                lng: Number(item.lng),
+                kind,
+                status: item.status || 'online'
+            }));
+    } catch {
+        return [];
+    }
+};
 
 export interface WeatherStationWidgetProps {
     onNavigateMode?: (mode: string) => void;
     plantationFeatures?: PlantationFeature[];
     activeOrgId?: string | null;
+    mapProps?: MapComponentProps;
 }
 
 export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
     onNavigateMode,
     plantationFeatures = [],
-    activeOrgId
+    activeOrgId,
+    mapProps
 }) => {
-    const { language, t } = useLanguage();
+    const { language } = useLanguage();
     const isKa = language === 'ka';
+
     const [isWidgetHidden, setIsWidgetHidden] = useState<boolean>(() => {
         try {
             return safeStorage.getItem('agrimap_weather_widget_hidden') === 'true';
@@ -60,13 +105,32 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
 
     const [locations, setLocations] = useState<WeatherLocation[]>(getSavedWeatherLocations());
     const primaryDefault = resolvePrimaryPlantationWeatherLocation(plantationFeatures, activeOrgId);
-    
+
     const [selectedLocationId, setSelectedLocationId] = useState<string>(() => {
         return primaryDefault.id || 'loc-anaseuli';
     });
 
     const [comparedLocationId, setComparedLocationId] = useState<string>('loc-batumi');
     const [isCompareMode, setIsCompareMode] = useState<boolean>(false);
+
+    // Address search + Interactive Weather/Sensor Map state
+    const [addressQuery, setAddressQuery] = useState<string>('');
+    const [isSearchingAddress, setIsSearchingAddress] = useState<boolean>(false);
+    const [searchNotFound, setSearchNotFound] = useState<boolean>(false);
+    const [isMapOpen, setIsMapOpen] = useState<boolean>(false);
+    const [mapCenter, setMapCenter] = useState<[number, number]>([primaryDefault.lat || 41.9023, primaryDefault.lng || 41.9860]);
+    const [mapZoom, setMapZoom] = useState<number>(12);
+    const [showStationsLayer, setShowStationsLayer] = useState<boolean>(true);
+    const [showSensorsLayer, setShowSensorsLayer] = useState<boolean>(true);
+    const [mapContextMenu, setMapContextMenu] = useState<MapContextMenuState | null>(null);
+
+    const [weatherStations, setWeatherStations] = useState<HardwarePin[]>(() =>
+        loadStoredPins('agrimap_sandbox_test_weather_stations', 'station')
+    );
+    const [fieldSensors, setFieldSensors] = useState<HardwarePin[]>(() => [
+        ...loadStoredPins('agrimap_sandbox_soil_sensors', 'soil'),
+        ...loadStoredPins('agrimap_sandbox_water_sensors', 'water')
+    ]);
 
     // Weather Data State
     const [weatherData, setWeatherData] = useState<CurrentWeatherReport | null>(null);
@@ -91,7 +155,6 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
             if (!isSecondary) {
                 setWeatherData(data.current);
                 setForecast(data.forecast);
-                // Automatically log daily record for long-term historical accumulation
                 logDailyWeatherRecord(loc, data.current, 'ONLINE_OPEN_METEO');
                 const logs = getHistoricalWeatherLogs(loc.id);
                 setHistoricalLogs(logs);
@@ -101,7 +164,6 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
             }
         } catch (err: any) {
             console.warn('[WeatherStationWidget] Fallback weather active:', err);
-            // Simulated fallback to guarantee UI always renders cleanly
             const fallback: CurrentWeatherReport = {
                 tempC: 19.2,
                 feelsLikeC: 18.5,
@@ -129,6 +191,7 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
 
     useEffect(() => {
         loadWeather(currentLocation, false);
+        setMapCenter([currentLocation.lat, currentLocation.lng]);
     }, [currentLocation.id, currentLocation.lat, currentLocation.lng]);
 
     useEffect(() => {
@@ -136,6 +199,131 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
             loadWeather(comparedLocation, true);
         }
     }, [isCompareMode, comparedLocation?.id]);
+
+    // Add or focus a custom GPS weather location (from map click or address lookup)
+    const selectOrCreateMapLocation = (lat: number, lng: number, label?: string) => {
+        const cleanLat = Number(lat.toFixed(5));
+        const cleanLng = Number(lng.toFixed(5));
+        const defaultName = label || `${isKa ? 'რუკის წერტილი' : 'Map Pin'} (${cleanLat.toFixed(3)}, ${cleanLng.toFixed(3)})`;
+        const newLoc: WeatherLocation = {
+            id: `loc-map-${Date.now()}`,
+            name: defaultName,
+            nameKa: defaultName,
+            region: isKa ? 'მონიშნული ლოკაცია' : 'Custom Map Pin',
+            lat: cleanLat,
+            lng: cleanLng,
+            isCustom: true
+        };
+        const updated = [newLoc, ...locations.filter(l => !(l.isCustom && Math.abs(l.lat - cleanLat) < 0.0005 && Math.abs(l.lng - cleanLng) < 0.0005))];
+        setLocations(updated);
+        saveWeatherLocations(updated);
+        setSelectedLocationId(newLoc.id);
+        setMapCenter([cleanLat, cleanLng]);
+        setSearchNotFound(false);
+        toast.success(
+            isKa
+                ? `ამინდის ლოკაცია მოინიშნა: ${defaultName}`
+                : `Weather location pinned: ${defaultName}`
+        );
+    };
+
+    // Place a Weather Station or Field Sensor pin on the map (for live + future hardware visualization)
+    const addHardwarePinAtCoords = (lat: number, lng: number, kind: 'station' | 'soil') => {
+        const pin: HardwarePin = {
+            id: `${kind}-${Date.now()}`,
+            name: kind === 'station'
+                ? `${isKa ? 'მეტეო სადგური' : 'Weather Station'} #${weatherStations.length + 1}`
+                : `${isKa ? 'ველის სენსორი' : 'Field Sensor'} #${fieldSensors.length + 1}`,
+            lat: Number(lat.toFixed(5)),
+            lng: Number(lng.toFixed(5)),
+            kind,
+            status: 'online'
+        };
+        if (kind === 'station') {
+            const next = [...weatherStations, pin];
+            setWeatherStations(next);
+            setShowStationsLayer(true);
+            try { safeStorage.setItem('agrimap_sandbox_test_weather_stations', JSON.stringify(next)); } catch (_) {}
+            toast.success(isKa ? 'მეტეო სადგური დაემატა რუკაზე' : 'Weather station added to map');
+        } else {
+            const existingSoil = loadStoredPins('agrimap_sandbox_soil_sensors', 'soil');
+            const nextSoil = [...existingSoil, pin];
+            setFieldSensors(prev => [...prev, pin]);
+            setShowSensorsLayer(true);
+            try { safeStorage.setItem('agrimap_sandbox_soil_sensors', JSON.stringify(nextSoil)); } catch (_) {}
+            toast.success(isKa ? 'სენსორი დაემატა რუკაზე' : 'Field sensor added to map');
+        }
+    };
+
+    // Text Address / Coordinate Search (auto-opens map fallback if address cannot be found!)
+    const handleAddressSearch = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const q = addressQuery.trim();
+        if (!q) return;
+
+        // Direct lat, lng input support
+        const coordMatch = q.match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
+        if (coordMatch) {
+            const lat = parseFloat(coordMatch[1]);
+            const lng = parseFloat(coordMatch[2]);
+            if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+                selectOrCreateMapLocation(lat, lng);
+                setIsMapOpen(true);
+                return;
+            }
+        }
+
+        // Check saved preset locations first
+        const localHit = locations.find(
+            l =>
+                l.name.toLowerCase().includes(q.toLowerCase()) ||
+                l.nameKa.toLowerCase().includes(q.toLowerCase()) ||
+                l.region.toLowerCase().includes(q.toLowerCase())
+        );
+        if (localHit) {
+            setSelectedLocationId(localHit.id);
+            setMapCenter([localHit.lat, localHit.lng]);
+            setSearchNotFound(false);
+            toast.success(isKa ? `ნაპოვნია: ${localHit.nameKa || localHit.name}` : `Found: ${localHit.name}`);
+            return;
+        }
+
+        setIsSearchingAddress(true);
+        setSearchNotFound(false);
+        try {
+            const res = await fetch(
+                `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
+                { headers: { Accept: 'application/json' } }
+            );
+            const data = await res.json();
+            if (Array.isArray(data) && data.length > 0) {
+                const hit = data[0];
+                const lat = parseFloat(hit.lat);
+                const lng = parseFloat(hit.lon);
+                const label = String(hit.display_name || q).split(',').slice(0, 2).join(', ');
+                selectOrCreateMapLocation(lat, lng, label);
+                setIsMapOpen(true);
+            } else {
+                setSearchNotFound(true);
+                setIsMapOpen(true);
+                toast.info(
+                    isKa
+                        ? 'მისამართი ტექსტით ვერ მოიძებნა — მონიშნეთ პირდაპირ რუკაზე'
+                        : 'Address not found by text — click directly on the map to pin it'
+                );
+            }
+        } catch {
+            setSearchNotFound(true);
+            setIsMapOpen(true);
+            toast.info(
+                isKa
+                    ? 'ძებნა ვერ შესრულდა — აირჩიეთ წერტილი პირდაპირ რუკაზე'
+                    : 'Lookup unavailable — pick the exact point directly on the map'
+            );
+        } finally {
+            setIsSearchingAddress(false);
+        }
+    };
 
     // Handle Quick AI Analysis Request
     const handleQuickAiAnalysis = async (userPrompt?: string) => {
@@ -166,6 +354,85 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
             setIsAiLoading(false);
         }
     };
+
+    const weatherContextMenuItems: MapContextMenuItem[] = useMemo(() => {
+        const coords = mapContextMenu?.coordinates;
+        return [
+            {
+                id: 'weather_pin_here',
+                label: isKa ? 'ამ წერტილის ამინდის ნახვა' : 'Check Weather at This Point',
+                description: isKa ? 'შეინახავს ლოკაციას და ჩატვირთავს პროგნოზს' : 'Pins coordinates & loads live forecast',
+                icon: <Crosshair className="w-4 h-4 text-sky-600" />,
+                onClick: () => {
+                    if (!coords) return;
+                    selectOrCreateMapLocation(coords.lat, coords.lng);
+                }
+            },
+            {
+                id: 'weather_add_station',
+                label: isKa ? 'მეტეო სადგურის დამატება აქ' : 'Place Weather Station Here',
+                description: isKa ? 'გამოჩნდება სადგურების ფენაზე' : 'Visible on weather station layer',
+                icon: <Radio className="w-4 h-4 text-indigo-600" />,
+                onClick: () => {
+                    if (!coords) return;
+                    addHardwarePinAtCoords(coords.lat, coords.lng, 'station');
+                }
+            },
+            {
+                id: 'weather_add_sensor',
+                label: isKa ? 'სენსორის დამატება აქ' : 'Place Field Sensor Here',
+                description: isKa ? 'ნიადაგის / მიკროკლიმატის სენსორი' : 'Soil / microclimate sensor marker',
+                icon: <Cpu className="w-4 h-4 text-emerald-600" />,
+                onClick: () => {
+                    if (!coords) return;
+                    addHardwarePinAtCoords(coords.lat, coords.lng, 'soil');
+                }
+            },
+            {
+                id: 'weather_refresh',
+                label: isKa ? 'ამინდის განახლება' : 'Refresh Weather',
+                icon: <RefreshCw className="w-4 h-4 text-slate-600" />,
+                onClick: () => loadWeather(currentLocation, false)
+            },
+            {
+                id: 'weather_copy_gps',
+                label: isKa ? 'GPS კოორდინატის კოპირება' : 'Copy GPS Coordinates',
+                icon: <Copy className="w-4 h-4 text-slate-500" />,
+                onClick: () => {
+                    if (!coords) return;
+                    navigator.clipboard?.writeText(`${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`);
+                    toast.success(isKa ? 'კოორდინატი დაკოპირდა' : 'Coordinates copied');
+                }
+            }
+        ];
+    }, [mapContextMenu, isKa, currentLocation, locations, weatherStations.length, fieldSensors.length]);
+
+    const resolvedMapProps: MapComponentProps = useMemo(() => {
+        if (mapProps) {
+            return {
+                ...mapProps,
+                center: mapCenter,
+                zoom: mapZoom,
+                onSetMapCenter: setMapCenter,
+                onSetMapZoom: setMapZoom,
+                plantationFeatures: mapProps.plantationFeatures || plantationFeatures
+            };
+        }
+        return {
+            center: mapCenter,
+            zoom: mapZoom,
+            flyToBounds: null,
+            onSetMapCenter: setMapCenter,
+            onSetMapZoom: setMapZoom,
+            plantationFeatures,
+            layers: [],
+            onSelectFeature: () => {},
+            onUpdateFeature: () => {},
+            onFeatureDrawn: () => {},
+            activeDrawingTool: { tool: null, color: '#0ea5e9', activeLayerId: 'weather-layer' },
+            onSetActiveDrawingTool: () => {}
+        };
+    }, [mapProps, mapCenter, mapZoom, plantationFeatures]);
 
     if (isWidgetHidden) {
         return (
@@ -216,41 +483,56 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                             </div>
                             <h3 className="text-sm font-black text-slate-800 tracking-tight flex items-center gap-1">
                                 <MapPin size={12} className="text-sky-500" />
-                                {currentLocation.name}
+                                {isKa ? (currentLocation.nameKa || currentLocation.name) : currentLocation.name}
                             </h3>
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                         {/* Location Dropdown */}
                         <div className="relative">
                             <select
                                 value={selectedLocationId}
                                 onChange={(e) => setSelectedLocationId(e.target.value)}
-                                className="pl-2.5 pr-7 py-1.5 bg-slate-50 border border-slate-200 hover:border-sky-400 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer appearance-none transition-all shadow-sm max-w-[160px] truncate"
+                                className="pl-2.5 pr-7 py-1.5 bg-slate-50 border border-slate-200 hover:border-sky-400 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer appearance-none transition-all shadow-sm max-w-[165px] truncate"
                             >
                                 {locations.map(loc => (
                                     <option key={loc.id} value={loc.id}>
-                                        {loc.isDefault ? `🌿 ${loc.name}` : `📍 ${loc.name}`}
+                                        {loc.isDefault ? `🌿 ${isKa ? loc.nameKa || loc.name : loc.name}` : `📍 ${isKa ? loc.nameKa || loc.name : loc.name}`}
                                     </option>
                                 ))}
                             </select>
                             <ChevronDown size={12} className="absolute right-2 top-2.5 text-slate-400 pointer-events-none" />
                         </div>
 
+                        {/* Interactive Map & Stations Toggle */}
+                        <button
+                            type="button"
+                            onClick={() => setIsMapOpen(!isMapOpen)}
+                            className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                                isMapOpen
+                                    ? 'bg-sky-600 text-white shadow-sm'
+                                    : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200/80'
+                            }`}
+                            title={isKa ? 'რუკაზე მონიშვნა, მეტეო სადგურები და სენსორები' : 'Pick location on map & view stations/sensors'}
+                        >
+                            <MapIcon size={12} />
+                            <span>{isKa ? 'რუკა & სადგურები' : 'Map & Stations'}</span>
+                        </button>
+
                         {/* Compare Toggle */}
                         <button
                             type="button"
                             onClick={() => setIsCompareMode(!isCompareMode)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1 ${
-                                isCompareMode 
-                                    ? 'bg-indigo-600 text-white shadow-sm' 
+                            className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                                isCompareMode
+                                    ? 'bg-indigo-600 text-white shadow-sm'
                                     : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                             }`}
-                            title="Compare with another location (e.g. Batumi)"
+                            title={isKa ? 'შედარება სხვა ლოკაციასთან' : 'Compare with another location'}
                         >
                             <BarChart2 size={12} />
-                            <span>{isCompareMode ? 'Comparing' : 'Compare'}</span>
+                            <span>{isCompareMode ? (isKa ? 'შედარება' : 'Comparing') : (isKa ? 'შედარება' : 'Compare')}</span>
                         </button>
 
                         <button
@@ -274,6 +556,186 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                     </div>
                 </div>
 
+                {/* Address / Coordinate Search Bar with Map Fallback */}
+                <form onSubmit={handleAddressSearch} className="mt-3 flex flex-wrap sm:flex-nowrap items-center gap-2" data-no-card-nav="true">
+                    <div className="relative flex-1 min-w-[180px]">
+                        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                            type="text"
+                            value={addressQuery}
+                            onChange={(e) => {
+                                setAddressQuery(e.target.value);
+                                if (searchNotFound) setSearchNotFound(false);
+                            }}
+                            placeholder={
+                                isKa
+                                    ? 'მოძებნეთ მისამართი, სოფელი ან GPS (მაგ: 41.90, 41.98)...'
+                                    : 'Search address, village or GPS (e.g. 41.90, 41.98)...'
+                            }
+                            className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-sky-500 rounded-xl text-xs font-medium text-slate-800 outline-none"
+                        />
+                    </div>
+                    <button
+                        type="submit"
+                        disabled={isSearchingAddress || !addressQuery.trim()}
+                        className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                        {isSearchingAddress ? (isKa ? 'ძებნა...' : 'Searching...') : (isKa ? 'ძებნა' : 'Find')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setIsMapOpen(prev => !prev)}
+                        className="px-3 py-2 bg-white border border-slate-200 hover:border-sky-400 text-slate-700 hover:text-sky-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                        <Crosshair size={13} className="text-sky-600" />
+                        <span>{isMapOpen ? (isKa ? 'რუკის დახურვა' : 'Hide Map') : (isKa ? 'რუკაზე არჩევა' : 'Pick on Map')}</span>
+                    </button>
+                </form>
+
+                {searchNotFound && (
+                    <div className="mt-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-900 flex items-center justify-between gap-2">
+                        <span>
+                            {isKa
+                                ? 'მისამართი ტექსტით ვერ მოიძებნა — დააწკაპუნეთ ქვემოთ რუკაზე სასურველ წერტილზე.'
+                                : 'Address not found by text — click directly on the map below to pin your location.'}
+                        </span>
+                        <button type="button" onClick={() => setSearchNotFound(false)} className="text-amber-700 hover:text-amber-950 p-0.5 cursor-pointer">
+                            <X size={13} />
+                        </button>
+                    </div>
+                )}
+
+                {/* Interactive Weather Location Picker & Stations / Sensors Map */}
+                {isMapOpen && (
+                    <div className="mt-3 rounded-2xl border border-slate-200 overflow-hidden bg-slate-50" data-no-card-nav="true">
+                        <div className="px-3 py-2 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+                                <Crosshair size={13} className="text-sky-600 shrink-0" />
+                                {isKa
+                                    ? 'დააწკაპუნეთ რუკაზე ლოკაციის მოსანიშნად · მარჯვენა კლიკით დაამატეთ სადგური/სენსორი'
+                                    : 'Click map to pick weather point · Right-click/long-press to add station or sensor'}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowStationsLayer(v => !v)}
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                                        showStationsLayer
+                                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                                    }`}
+                                >
+                                    <Radio size={11} />
+                                    <span className="tabular-nums">{isKa ? 'სადგურები' : 'Stations'} ({weatherStations.length})</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowSensorsLayer(v => !v)}
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                                        showSensorsLayer
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                                    }`}
+                                >
+                                    <Cpu size={11} />
+                                    <span className="tabular-nums">{isKa ? 'სენსორები' : 'Sensors'} ({fieldSensors.length})</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="h-[320px] sm:h-[360px] w-full relative">
+                            <MapComponent
+                                {...resolvedMapProps}
+                                showSearch={false}
+                                onMapClick={(latlng) => {
+                                    selectOrCreateMapLocation(latlng.lat, latlng.lng);
+                                }}
+                                onMapContextMenu={(screenPoint, coords) => {
+                                    setMapContextMenu({ x: screenPoint.x, y: screenPoint.y, coordinates: coords });
+                                }}
+                            >
+                                {/* Saved Weather Locations */}
+                                {locations.map((loc) => (
+                                    <Marker
+                                        key={`wloc-${loc.id}`}
+                                        position={[loc.lat, loc.lng]}
+                                        icon={createWeatherMapPin(
+                                            loc.id === currentLocation.id ? '#0284c7' : '#38bdf8',
+                                            loc.id === currentLocation.id ? '🌦️' : '📍',
+                                            loc.id === currentLocation.id
+                                        )}
+                                        eventHandlers={{
+                                            click: () => setSelectedLocationId(loc.id)
+                                        }}
+                                    >
+                                        <Popup>
+                                            <div className="text-xs space-y-1 min-w-[160px]">
+                                                <p className="font-bold text-slate-900">{isKa ? (loc.nameKa || loc.name) : loc.name}</p>
+                                                <p className="text-[10px] font-mono text-slate-500">
+                                                    {loc.lat.toFixed(4)}, {loc.lng.toFixed(4)}
+                                                </p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedLocationId(loc.id)}
+                                                    className="mt-1 w-full px-2 py-1 rounded-lg bg-sky-600 text-white text-[10px] font-bold cursor-pointer"
+                                                >
+                                                    {isKa ? 'ამინდის ნახვა' : 'View Weather'}
+                                                </button>
+                                            </div>
+                                        </Popup>
+                                    </Marker>
+                                ))}
+
+                                {/* Hardware Weather Stations */}
+                                {showStationsLayer && weatherStations.map((st) => (
+                                    <Marker
+                                        key={`wst-${st.id}`}
+                                        position={[st.lat, st.lng]}
+                                        icon={createWeatherMapPin('#4f46e5', '📡', false)}
+                                    >
+                                        <Popup>
+                                            <div className="text-xs space-y-1 min-w-[160px]">
+                                                <p className="font-bold text-indigo-900">{st.name}</p>
+                                                <p className="text-[10px] text-emerald-700 font-semibold">
+                                                    {isKa ? 'მეტეო სადგური · აქტიური' : 'Weather Station · Active'}
+                                                </p>
+                                                <p className="text-[10px] font-mono text-slate-500">
+                                                    {st.lat.toFixed(4)}, {st.lng.toFixed(4)}
+                                                </p>
+                                            </div>
+                                        </Popup>
+                                    </Marker>
+                                ))}
+
+                                {/* Field Soil / Water Sensors */}
+                                {showSensorsLayer && fieldSensors.map((sensor) => (
+                                    <Marker
+                                        key={`wsens-${sensor.id}`}
+                                        position={[sensor.lat, sensor.lng]}
+                                        icon={createWeatherMapPin(sensor.kind === 'water' ? '#0d9488' : '#16a34a', sensor.kind === 'water' ? '💧' : '🌱', false)}
+                                    >
+                                        <Popup>
+                                            <div className="text-xs space-y-1 min-w-[150px]">
+                                                <p className="font-bold text-slate-900">{sensor.name}</p>
+                                                <p className="text-[10px] text-slate-500 font-mono">
+                                                    {sensor.lat.toFixed(4)}, {sensor.lng.toFixed(4)}
+                                                </p>
+                                            </div>
+                                        </Popup>
+                                    </Marker>
+                                ))}
+                            </MapComponent>
+
+                            <MapContextMenu
+                                state={mapContextMenu}
+                                title={isKa ? 'ამინდი & სენსორები' : 'Weather & Sensors'}
+                                items={weatherContextMenuItems}
+                                onClose={() => setMapContextMenu(null)}
+                            />
+                        </div>
+                    </div>
+                )}
+
                 {/* Secondary Comparison Location Bar (If Active) */}
                 {isCompareMode && (
                     <div className="mt-2.5 p-2 bg-indigo-50/70 border border-indigo-100 rounded-2xl flex items-center justify-between gap-2 text-xs">
@@ -288,7 +750,7 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                             >
                                 {locations.filter(l => l.id !== selectedLocationId).map(loc => (
                                     <option key={`comp-${loc.id}`} value={loc.id}>
-                                        📍 {loc.name}
+                                        📍 {isKa ? (loc.nameKa || loc.name) : loc.name}
                                     </option>
                                 ))}
                             </select>
@@ -306,11 +768,11 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                                 <span className="text-[10px] font-black uppercase text-sky-600 block flex items-center gap-1">
                                     <Thermometer size={12} /> ტემპერატურა
                                 </span>
-                                <div className="flex items-baseline gap-1 mt-1">
+                                <div className="flex items-baseline gap-1 mt-1 tabular-nums">
                                     <span className="text-2xl font-black text-slate-800">{weatherData.tempC}°</span>
                                     <span className="text-[10px] font-bold text-slate-400">C</span>
                                 </div>
-                                <span className="text-[9px] text-slate-500 block mt-0.5 font-bold">
+                                <span className="text-[9px] text-slate-500 block mt-0.5 font-bold tabular-nums">
                                     გრძნობა: {weatherData.feelsLikeC}°C
                                 </span>
                             </div>
@@ -320,10 +782,10 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                                 <span className="text-[10px] font-black uppercase text-emerald-600 block flex items-center gap-1">
                                     <Droplets size={12} /> ტენიანობა
                                 </span>
-                                <div className="flex items-baseline gap-1 mt-1">
+                                <div className="flex items-baseline gap-1 mt-1 tabular-nums">
                                     <span className="text-2xl font-black text-slate-800">{weatherData.humidityPct}%</span>
                                 </div>
-                                <span className="text-[9px] text-slate-500 block mt-0.5 font-bold">
+                                <span className="text-[9px] text-slate-500 block mt-0.5 font-bold tabular-nums">
                                     ნამის წერტილი: {weatherData.dewPointC}°C
                                 </span>
                             </div>
@@ -333,11 +795,11 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                                 <span className="text-[10px] font-black uppercase text-blue-600 block flex items-center gap-1">
                                     <CloudRain size={12} /> ნალექი / წვიმა
                                 </span>
-                                <div className="flex items-baseline gap-1 mt-1">
+                                <div className="flex items-baseline gap-1 mt-1 tabular-nums">
                                     <span className="text-2xl font-black text-slate-800">{weatherData.dailyRainTotalMm}</span>
                                     <span className="text-[10px] font-bold text-slate-400">მმ/დღე</span>
                                 </div>
-                                <span className="text-[9px] text-slate-500 block mt-0.5 font-bold">
+                                <span className="text-[9px] text-slate-500 block mt-0.5 font-bold tabular-nums">
                                     ინტენსივობა: {weatherData.rainRateMmh} მმ/სთ
                                 </span>
                             </div>
@@ -347,7 +809,7 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                                 <span className="text-[10px] font-black uppercase text-amber-700 block flex items-center gap-1">
                                     <Wind size={12} /> ქარი & ყინვა
                                 </span>
-                                <div className="flex items-baseline gap-1 mt-1">
+                                <div className="flex items-baseline gap-1 mt-1 tabular-nums">
                                     <span className="text-2xl font-black text-slate-800">{weatherData.windSpeedKmh}</span>
                                     <span className="text-[10px] font-bold text-slate-400">კმ/სთ</span>
                                 </div>
@@ -373,7 +835,7 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                                         Open-Meteo High-Res
                                     </span>
                                 </div>
-                                <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+                                <div className="grid grid-cols-3 gap-2 text-center text-[11px] tabular-nums">
                                     <div className="p-1.5 bg-slate-800/80 rounded-xl">
                                         <span className="text-slate-400 block text-[9px]">ტემპერატურა</span>
                                         <span className="font-bold text-sky-300">{weatherData.tempC}°C</span>
@@ -407,7 +869,7 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                                         ECMWF / GFS ჰიბრიდი
                                     </span>
                                 </div>
-                                <div className="grid grid-cols-5 gap-1.5">
+                                <div className="grid grid-cols-5 gap-1.5 tabular-nums">
                                     {forecast.slice(0, 5).map((f, idx) => (
                                         <div key={`fc-${f.date}-${idx}`} className="p-2 bg-white rounded-xl border border-slate-100 text-center">
                                             <span className="text-[9px] font-black text-slate-600 block uppercase truncate">
@@ -435,9 +897,9 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
 
                 {/* AI Microclimate Analysis Result Card */}
                 {aiAnalysisResult && (() => {
-                    const isLocal = aiAnalysisResult.includes('⚠️') || 
-                                    aiAnalysisResult.includes('ლოკალური') || 
-                                    aiAnalysisResult.includes('Local') || 
+                    const isLocal = aiAnalysisResult.includes('⚠️') ||
+                                    aiAnalysisResult.includes('ლოკალური') ||
+                                    aiAnalysisResult.includes('Local') ||
                                     aiAnalysisResult.includes('Autonomous');
                     return (
                         <div className={`mt-3 p-3.5 rounded-2xl text-xs space-y-2 animate-in fade-in duration-200 transition-all ${
@@ -447,7 +909,7 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                         }`}>
                             <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2">
-                                    <AiSourceBadge 
+                                    <AiSourceBadge
                                         source={isLocal ? 'local' : 'cloud'}
                                         isLocal={isLocal}
                                         reason="Weather microclimate guidance served via Local Autonomous Knowledge Engine."
@@ -485,7 +947,7 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
                         <Sparkles size={12} className={isAiLoading ? 'animate-spin' : ''} />
                         <span>{isAiLoading ? 'AI აანალიზებს...' : 'AI ანალიზი & კულტურები'}</span>
                     </button>
-                    
+
                     <button
                         type="button"
                         onClick={() => handleQuickAiAnalysis('What is the recommended LoRaWAN sensor setup (D20S-LB, rain gauge, placement height) for our plantation?')}

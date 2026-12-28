@@ -9,6 +9,7 @@ import {
   getNextTrenchStartNumber,
 } from '../services/geospatialService';
 import { useLanguage } from '../contexts/LanguageContext';
+import { LiveResizableFloatingPanel } from './common/LiveResizableFloatingPanel';
 
 export interface TrenchGenerationSubmitParams {
   distance: number;
@@ -303,43 +304,86 @@ const TrenchGenerationModal: React.FC<TrenchGenerationModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed bottom-20 md:bottom-10 right-1/2 md:right-10 translate-x-1/2 md:translate-x-0 z-[2500] w-[94%] sm:w-full sm:max-w-md overflow-hidden bg-slate-950/92 backdrop-blur-xl border border-amber-500/30 text-white rounded-3xl shadow-[0_20px_50px_rgba(0,0,0,0.6)] transition-all duration-300 font-sans pointer-events-auto animate-in fade-in zoom-in-95"
+    <LiveResizableFloatingPanel
       id="trench-generator-floating-panel"
-    >
-      {/* Header */}
-      <div className="p-4 border-b border-slate-800/80 flex justify-between items-center bg-slate-900/80">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 font-black shrink-0">
-            🚜
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-black text-amber-400 uppercase tracking-widest leading-none">
-                {isKa ? 'რიგებისა და ნერგების დამგეგმავი' : 'Row & Seed Planner'}
-              </span>
-              {isSimulationMode && (
-                <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[8.5px] font-black uppercase text-indigo-300">
-                  {isKa ? 'სიმულაცია' : 'Sim'}
-                </span>
-              )}
+      storageKey="trench_generator_panel"
+      anchor="bottom-right"
+      draggable={true}
+      baseWidth={340}
+      defaultWidthDesktop={336}
+      defaultWidthTablet={288}
+      defaultWidthMobile={256}
+      defaultHeightDesktop={470}
+      defaultHeightMobile={356}
+      minWidth={224}
+      maxWidth={480}
+      minHeight={260}
+      maxHeightRatio={0.82}
+      zIndexClass="z-[2500]"
+      className="bg-slate-950/90 backdrop-blur-xl border border-amber-500/35 text-white rounded-2xl shadow-[0_18px_42px_rgba(0,0,0,0.48)] font-sans animate-in fade-in zoom-in-95"
+      header={
+        <div className="px-3.5 py-2.5 border-b border-slate-800/80 flex justify-between items-center gap-2 bg-slate-900/85">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 text-xs font-black shrink-0">
+              🚜
             </div>
-            <h2 className="text-sm font-extrabold text-slate-100 truncate max-w-[220px] md:max-w-[260px]">
-              {feature.name}
-            </h2>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[9.5px] font-black text-amber-400 uppercase tracking-wider leading-none truncate">
+                  {isKa ? 'ბაზოებისა და ნერგების გენერირება' : 'Row & Seed Planner'}
+                </span>
+                {isSimulationMode && (
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[8px] font-black uppercase text-indigo-300 shrink-0">
+                    {isKa ? 'სიმულაცია' : 'Sim'}
+                  </span>
+                )}
+              </div>
+              <h2 className="text-xs font-extrabold text-slate-100 truncate">
+                {feature.name}
+              </h2>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 hover:bg-slate-800 text-slate-400 hover:text-white rounded-lg transition-colors cursor-pointer shrink-0"
+            title={isKa ? 'დახურვა' : 'Close'}
+          >
+            <XIcon className="h-4 w-4" />
+          </button>
         </div>
-        <button
-          onClick={onClose}
-          className="p-2 hover:bg-slate-800 text-slate-400 hover:text-white rounded-xl transition-colors cursor-pointer shrink-0"
-          title={isKa ? 'დახურვა' : 'Close'}
-        >
-          <XIcon className="h-4 w-4" />
-        </button>
-      </div>
-
+      }
+      footer={
+        <div className="px-3 py-2.5 border-t border-slate-800/80 bg-slate-900/75 grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3 py-2 text-[11px] font-bold text-slate-300 hover:text-white bg-slate-900/70 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-all cursor-pointer text-center whitespace-nowrap"
+          >
+            {isKa ? 'დახურვა' : 'Close'}
+          </button>
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={!canGenerate}
+            className="col-span-2 px-3 py-2 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-600 hover:from-amber-500 hover:to-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-md shadow-orange-600/25 transition-all active:scale-95 cursor-pointer text-center whitespace-nowrap"
+          >
+            <WrenchScrewdriverIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {selectedBatchCount > 0
+                ? isKa
+                  ? `დამატება (#${finalStartNumber}–#${finalEndLabelNumber})`
+                  : `Generate #${finalStartNumber}–#${finalEndLabelNumber}`
+                : isKa
+                  ? 'ბაზოების გენერირება'
+                  : 'Generate Trenches'}
+            </span>
+          </button>
+        </div>
+      }
+    >
       {/* Scrollable inputs space */}
-      <div className="p-4 md:p-5 space-y-3.5 max-h-[54vh] md:max-h-[62vh] overflow-y-auto custom-scrollbar bg-slate-950/30 text-xs">
+      <div className="p-3.5 space-y-3 bg-slate-950/30 text-xs">
         {/* Generation Area Mode: Full Sector vs Temporary Sub-Zone */}
         <div className="p-2.5 bg-slate-900/70 rounded-2xl border border-slate-800 space-y-2.5">
           <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800/80">
@@ -707,38 +751,12 @@ const TrenchGenerationModal: React.FC<TrenchGenerationModalProps> = ({
         </div>
       </div>
 
-      {/* Footer operations */}
-      <div className="p-4 border-t border-slate-800/80 bg-slate-900/60 flex justify-end gap-2.5">
-        <button
-          onClick={onClose}
-          className="px-4 py-2.5 text-xs font-extrabold text-slate-400 hover:text-white bg-slate-900/50 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-xl transition-all cursor-pointer text-center"
-        >
-          {isKa ? 'დახურვა' : 'Close'}
-        </button>
-        <button
-          onClick={handleGenerate}
-          disabled={!canGenerate}
-          className="flex-1 px-4 py-2.5 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-600 hover:from-amber-500 hover:to-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-orange-600/30 transition-all active:scale-95 cursor-pointer text-center"
-        >
-          <WrenchScrewdriverIcon className="h-3.5 w-3.5" />
-          <span>
-            {selectedBatchCount > 0
-              ? isKa
-                ? `დამატება (#${finalStartNumber}–#${finalEndLabelNumber})`
-                : `Generate Rows #${finalStartNumber}–#${finalEndLabelNumber}`
-              : isKa
-                ? 'რიგების გენერირება'
-                : 'Generate Trenches'}
-          </span>
-        </button>
-      </div>
-
       <style>{`
         .custom-scrollbar::-webkit-scrollbar { width: 4px; } 
         .custom-scrollbar::-webkit-scrollbar-track { background: transparent; } 
         .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
       `}</style>
-    </div>
+    </LiveResizableFloatingPanel>
   );
 };
 

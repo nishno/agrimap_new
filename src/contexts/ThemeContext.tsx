@@ -111,37 +111,37 @@ export const THEME_PRESETS: AppThemeConfig[] = [
     },
     {
         id: 'obsidian_architecture',
-        name: 'Obsidian Architecture Dark',
-        description: 'Exact dark palette matching the Manual Architecture & AI Guide from the screenshot',
+        name: 'Botanical Forest Dark',
+        description: 'Deep botanical forest green & emerald dark theme matching the Plantation Topographic aesthetic',
         isDark: true,
-        bgCanvas: '#090d16',
-        bgSurface: '#0f172a',
-        bgSubSurface: '#070c18',
-        bgSidebar: '#0b1120',
-        bgHeader: '#0d1527',
-        textPrimary: '#f8fafc',
-        textSecondary: '#94a3b8',
-        borderColor: '#1e293b',
-        accentPrimary: '#10b981',
+        bgCanvas: '#0D1B15',
+        bgSurface: '#14271F',
+        bgSubSurface: '#193127',
+        bgSidebar: '#0F1F18',
+        bgHeader: '#11231B',
+        textPrimary: '#ECF4F0',
+        textSecondary: '#94B2A3',
+        borderColor: '#244033',
+        accentPrimary: '#10B981',
         accentPrimaryHover: '#059669',
-        accentSecondary: '#3b82f6',
+        accentSecondary: '#34D399',
         buttonRadius: 'rounded-xl',
-        buttonGlow: true,
+        buttonGlow: false,
         fontFamily: 'inter',
-        underglowEnabled: true,
-        underglowIntensity: 'vibrant',
-        underglowColorMode: 'cyan',
-        underglowCustomColor: '#38bdf8',
-        underglowBlur: 22,
-        underglowSpread: 6,
-        underglowFloorLight: true,
+        underglowEnabled: false,
+        underglowIntensity: 'subtle',
+        underglowColorMode: 'emerald',
+        underglowCustomColor: '#34d399',
+        underglowBlur: 16,
+        underglowSpread: 2,
+        underglowFloorLight: false,
         underglowTargets: {
-            sidebar: true,
-            header: true,
-            labsTabs: true,
-            subTabs: true,
-            actionButtons: true,
-            mobileNav: true
+            sidebar: false,
+            header: false,
+            labsTabs: false,
+            subTabs: false,
+            actionButtons: false,
+            mobileNav: false
         }
     },
     {
@@ -418,6 +418,9 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             if (saved && isLightResetActive) {
                 const parsed = JSON.parse(saved);
                 if (parsed && parsed.bgCanvas) {
+                    if (parsed.id === 'obsidian_architecture') {
+                        return THEME_PRESETS.find(p => p.id === 'obsidian_architecture') || THEME_PRESETS[1] || THEME_PRESETS[0];
+                    }
                     return {
                         ...THEME_PRESETS[0],
                         ...parsed,

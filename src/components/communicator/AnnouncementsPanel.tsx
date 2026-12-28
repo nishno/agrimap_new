@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Plus,
     Search,
@@ -65,6 +65,7 @@ interface AnnouncementsPanelProps {
     pickedLocation: [number, number] | null;
     onTogglePickLocation: (picking: boolean) => void;
     onClearPickedLocation: () => void;
+    openComposerSignal?: number;
     isKa?: boolean;
 }
 
@@ -90,10 +91,13 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
     pickedLocation,
     onTogglePickLocation,
     onClearPickedLocation,
+    openComposerSignal = 0,
     isKa = false
 }) => {
     const [isComposerOpen, setIsComposerOpen] = useState(false);
     const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+    const composerFormRef = useRef<HTMLFormElement | null>(null);
+    const lastHandledSignalRef = useRef<number>(0);
 
     // Composer form state
     const [category, setCategory] = useState<AnnouncementCategory>(
@@ -197,6 +201,19 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
 
         setIsComposerOpen(true);
     };
+
+    // Open composer form automatically when launched from the map (context menu or map pin pick)
+    useEffect(() => {
+        if (openComposerSignal > 0 && openComposerSignal !== lastHandledSignalRef.current) {
+            lastHandledSignalRef.current = openComposerSignal;
+            if (!isComposerOpen) {
+                openComposer();
+            }
+            window.setTimeout(() => {
+                composerFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
+        }
+    }, [openComposerSignal, isComposerOpen]);
 
     const handlePublish = (e: React.FormEvent) => {
         e.preventDefault();
@@ -474,8 +491,9 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
             {/* Announcement Creation Drawer */}
             {isComposerOpen && (
                 <form
+                    ref={composerFormRef}
                     onSubmit={handlePublish}
-                    className="p-4 border-b border-slate-200 bg-slate-50/90 overflow-y-auto max-h-[65%] space-y-3.5 shrink-0"
+                    className="p-4 border-b border-slate-200 bg-slate-50/90 overflow-y-auto max-h-[72%] space-y-3.5 shrink-0"
                 >
                     <div className="flex items-center justify-between">
                         <h4 className="text-xs font-bold text-slate-900">
@@ -492,6 +510,42 @@ export const AnnouncementsPanel: React.FC<AnnouncementsPanelProps> = ({
                             <X size={15} />
                         </button>
                     </div>
+
+                    {/* Pinned Map Location Attachment Banner */}
+                    {pickedLocation && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50/90 border border-emerald-200/80 text-emerald-900">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <div className="w-7 h-7 rounded-lg bg-emerald-100/90 border border-emerald-200 flex items-center justify-center shrink-0 text-emerald-700">
+                                    <MapPin size={14} />
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="text-[11px] font-bold text-emerald-900 truncate">
+                                        {isKa ? 'მიბმულია რუკის მონიშნულ ლოკაციაზე' : 'Attached to Selected Map Pin'}
+                                    </p>
+                                    <p className="text-[11px] text-emerald-700/90 tabular-nums truncate">
+                                        GPS: {pickedLocation[0].toFixed(5)}, {pickedLocation[1].toFixed(5)}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => onTogglePickLocation(true)}
+                                    className="px-2 py-1 rounded-md text-[11px] font-semibold bg-white/90 hover:bg-white text-emerald-800 border border-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                    {isKa ? 'შეცვლა' : 'Move'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={onClearPickedLocation}
+                                    title={isKa ? 'ლოკაციის მოხსნა' : 'Clear pinned location'}
+                                    className="p-1 rounded-md text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer"
+                                >
+                                    <X size={13} />
+                                </button>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Category Toggle: Company Looking for Service vs User Offering Service */}
                     <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">

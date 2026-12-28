@@ -16,6 +16,7 @@ import { AppMode } from '../../types';
 import { toast } from 'sonner';
 import { isUserOwnerOrRoot, ROOT_MANUAL_SOPS } from '../../data/rootManualSopData';
 import { extractAiNavigationLinks, navigateWithAiLink, type AiNavigationLink } from '../../utils/aiModuleLinks';
+import { getModuleSuggestedQuestions, type ModuleAiChatContext } from '../../utils/moduleAiSuggestions';
 
 interface HelpAiAssistantChatProps {
     language?: string;
@@ -25,6 +26,8 @@ interface HelpAiAssistantChatProps {
     compact?: boolean;
     initialQuery?: string;
     onInitialQueryConsumed?: () => void;
+    focusedModule?: ModuleAiChatContext | null;
+    onClose?: () => void;
 }
 
 interface ChatMessage {
@@ -483,12 +486,40 @@ export const HelpAiAssistantChat: React.FC<HelpAiAssistantChatProps> = ({
     currentUser,
     compact = false,
     initialQuery,
-    onInitialQueryConsumed
+    onInitialQueryConsumed,
+    focusedModule = null,
+    onClose
 }) => {
     const isKa = language === 'ka';
     const isOwnerOrRoot = isUserOwnerOrRoot(currentUser);
-    const [messages, setMessages] = useState<ChatMessage[]>(() => [
-        {
+    const activeModulePrompts = React.useMemo(() => {
+        if (!focusedModule) return null;
+        return getModuleSuggestedQuestions(focusedModule.moduleId, focusedModule.moduleTitle, isKa);
+    }, [focusedModule, isKa]);
+
+    const buildWelcomeMessage = React.useCallback((): ChatMessage => {
+        if (focusedModule) {
+            return {
+                id: `welcome-${focusedModule.moduleId}`,
+                sender: 'assistant',
+                text: isKa
+                    ? `გამარჯობა! გახსნილია „${focusedModule.moduleTitle}“ მოდულის AI ასისტენტი და გზამკვლევი.${
+                        focusedModule.moduleDesc ? `\nფოკუსი: ${focusedModule.moduleDesc}.` : ''
+                    }\n\nაირჩიეთ ზემოთ მოცემული, კონკრეტულად ამ მოდულის ფუნქციებზე მორგებული კითხვა ან დაწერეთ თქვენი შეკითხვა ქვემოთ!`
+                    : `Hello! You are chatting with the AI Guide Assistant focused on "${focusedModule.moduleTitle}".${
+                        focusedModule.moduleDesc ? `\nFocus: ${focusedModule.moduleDesc}.` : ''
+                    }\n\nPick one of the module-specific quick questions above or ask anything below!`,
+                timestamp: new Date(),
+                actions: [
+                    {
+                        label: isKa ? `${focusedModule.moduleTitle} — გახსნა` : `Open ${focusedModule.moduleTitle}`,
+                        mode: focusedModule.moduleId as AppMode
+                    }
+                ]
+            };
+        }
+
+        return {
             id: 'welcome',
             sender: 'assistant',
             text: isKa
@@ -517,14 +548,23 @@ Ask me anything or select one of the quick guided questions below!`,
                 { label: isKa ? 'დამფუძნებელთა ჰაბი' : 'Founders Hub', mode: 'founders' },
                 { label: isKa ? 'მოსავლის აღება' : 'Harvesting', mode: 'harvesting' }
             ]
+        };
+    }, [focusedModule, isKa]);
+
+    const [messages, setMessages] = useState<ChatMessage[]>(() => [buildWelcomeMessage()]);
+
+    useEffect(() => {
+        if (focusedModule) {
+            setMessages([buildWelcomeMessage()]);
         }
-    ]);
+    }, [focusedModule?.moduleId, buildWelcomeMessage]);
     const [inputText, setInputText] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [showKeyModal, setShowKeyModal] = useState(false);
     const [customKeyInput, setCustomKeyInput] = useState('');
     const [isTestingKey, setIsTestingKey] = useState(false);
     const [hasActiveCustomKey, setHasActiveCustomKey] = useState(false);
+    const messagesContainerRef = useRef<HTMLDivElement>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -566,7 +606,11 @@ Ask me anything or select one of the quick guided questions below!`,
     };
 
     useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        if (messages.length <= 1 && !isLoading) return;
+        const container = messagesContainerRef.current;
+        if (container) {
+            container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+        }
     }, [messages, isLoading]);
 
     const lastConsumedQueryRef = useRef<string | null>(null);
@@ -620,7 +664,11 @@ CURRENT USER CONTEXT:
 - Email: ${currentUser?.email || 'N/A'}
 - Global ID: ${currentUser?.globalUniqueId || 'N/A'}
 - Roles: ${currentUser?.roles?.join(', ') || 'Authorized User'}
-- Target Language: ${isKa ? 'Georgian (ქართული)' : 'English'}
+- Target Language: ${isKa ? 'Georgian (ქართული)' : 'English'}${
+    focusedModule
+        ? `\n- FOCUSED MODULE CONTEXT: "${focusedModule.moduleTitle}" (moduleId: "${focusedModule.moduleId}"${focusedModule.moduleDesc ? `, scope: ${focusedModule.moduleDesc}` : ''}). Prioritize step-by-step instructions and [ACTION:${focusedModule.moduleId}:Label] links specifically for this module.`
+        : ''
+}
 
 COMPREHENSIVE KNOWLEDGE OF AGRIMAP PRO:
 1. Module: Profile ('profile')
@@ -804,21 +852,32 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
 
     return (
         <div className={compact
-            ? 'bg-white flex flex-col flex-1 min-h-0 h-full overflow-hidden text-slate-900'
-            : 'bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[clamp(440px,calc(100dvh-13rem),760px)] min-h-[400px] text-slate-900'
+            ? 'bg-white dark:bg-[#14271F] flex flex-col flex-1 min-h-0 h-full overflow-hidden text-slate-900 dark:text-[#ECF4F0]'
+            : 'bg-white dark:bg-[#14271F] rounded-2xl border border-[#DCE7E1] dark:border-[#244033] shadow-sm overflow-hidden flex flex-col h-[clamp(440px,calc(100dvh-10rem),760px)] min-h-[400px] text-slate-900 dark:text-[#ECF4F0]'
         }>
-            {/* CLEAN HEADER (matches CustomerFeedbackAgentModal) */}
+            {/* CLEAN HEADER (matches Image 3: ხელოვნური ინტელექტი ასისტენტი და გზამკვლევი) */}
             {!compact && (
-                <div className="px-6 py-4 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
-                    <div className="min-w-0">
-                        <h3 className="text-base font-bold text-slate-900 truncate flex items-center gap-2">
-                            <Bot className="w-4 h-4 text-emerald-600 shrink-0" />
-                            <span>{isKa ? 'AI ასისტენტი და გზამკვლევი' : 'AI Guide Assistant'}</span>
+                <div className="px-5 py-3.5 bg-white dark:bg-[#11231B] border-b border-[#DCE7E1] dark:border-[#244033] flex flex-wrap items-center justify-between gap-3 shrink-0">
+                    <div className="min-w-0 flex-1">
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-[#EFF7F3] truncate flex items-center gap-2">
+                            <Bot className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>
+                                {isKa ? 'ხელოვნური ინტელექტი ასისტენტი და გზამკვლევი' : 'AI Assistant & System Guide'}
+                            </span>
+                            {focusedModule && (
+                                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 truncate">
+                                    · {focusedModule.moduleTitle}
+                                </span>
+                            )}
                         </h3>
-                        <p className="text-xs text-slate-500 mt-0.5 truncate">
-                            {isKa 
-                                ? 'ანალიზი, ნაბიჯ-ნაბიჯ ინსტრუქციები და პირდაპირი გადასვლა საჭირო მოდულებზე' 
-                                : 'Operational analysis, step-by-step SOP guidance & direct in-app module forwarding'}
+                        <p className="text-xs text-slate-500 dark:text-[#8CA89A] mt-0.5 truncate">
+                            {focusedModule
+                                ? (isKa
+                                    ? `მოდულის კონტექსტი: ${focusedModule.moduleTitle}${focusedModule.moduleDesc ? ` — ${focusedModule.moduleDesc}` : ''}`
+                                    : `Focused module: ${focusedModule.moduleTitle}${focusedModule.moduleDesc ? ` — ${focusedModule.moduleDesc}` : ''}`)
+                                : (isKa
+                                    ? 'ანალიზი, ნაბიჯ-ნაბიჯ ინსტრუქციები და პირდაპირი გადასვლა საჭირო მოდულებზე'
+                                    : 'Operational analysis, step-by-step SOP guidance & direct in-app module forwarding')}
                         </p>
                     </div>
 
@@ -827,14 +886,14 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                             <button
                                 type="button"
                                 onClick={() => setShowKeyModal(true)}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                                     hasActiveCustomKey
-                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                                        ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25'
+                                        : 'bg-white dark:bg-[#193127] hover:bg-slate-50 dark:hover:bg-[#203D31] border-[#DCE7E1] dark:border-[#2B4B3C] text-slate-700 dark:text-[#C8E4D6]'
                                 }`}
                                 title="Configure Gemini API Key"
                             >
-                                <Key className="w-3.5 h-3.5 text-slate-500" />
+                                <Key className="w-3.5 h-3.5 text-slate-500 dark:text-emerald-300" />
                                 <span className="hidden sm:inline">
                                     {hasActiveCustomKey ? (isKa ? 'გასაღები აქტიურია' : 'Custom Key') : (isKa ? 'API გასაღები' : 'API Key')}
                                 </span>
@@ -849,36 +908,59 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                                     onNavigateMode('guide');
                                 }
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
-                            title={isKa ? 'გახსენით SOP სახელმძღვანელო სქრინშოთებით' : 'Open Visual SOP Guide with Screenshots'}
+                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white text-xs font-semibold transition-colors cursor-pointer"
+                            title={isKa ? 'გახსენით ინსტრუქცია გზამკვლევი' : 'Open Visual SOP Guide'}
                         >
                             <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                            <span>{isKa ? 'SOP გზამკვლევი' : 'SOP Guide'}</span>
+                            <span>{isKa ? 'ინსტრუქცია გზამკვლევი' : 'SOP Guide'}</span>
                             <ArrowRight className="w-3 h-3 shrink-0" />
                         </button>
+                        {onClose && (
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="h-8 w-8 rounded-lg border border-[#DCE7E1] dark:border-[#2B4B3C] bg-white dark:bg-[#193127] hover:bg-slate-100 dark:hover:bg-[#224235] text-slate-500 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                                title={isKa ? 'დახურვა' : 'Close'}
+                                aria-label={isKa ? 'დახურვა' : 'Close'}
+                            >
+                                <span className="text-base leading-none font-bold">×</span>
+                            </button>
+                        )}
                     </div>
                 </div>
             )}
 
-            {/* CLEAN QUICK PROMPTS STRIP */}
-            <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 overflow-x-auto no-scrollbar shrink-0">
-                <div className="flex items-center gap-1.5 min-w-max">
-                    {PRESET_QUESTIONS.map((q, idx) => (
-                        <button
-                            key={idx}
-                            type="button"
-                            onClick={() => handleSendMessage(isKa ? q.queryKa : q.queryEn)}
-                            disabled={isLoading}
-                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-900 text-slate-700 hover:text-white border border-slate-200 hover:border-slate-900 text-xs font-medium transition-colors shrink-0 cursor-pointer disabled:opacity-50"
-                        >
-                            {isKa ? q.labelKa : q.labelEn}
-                        </button>
-                    ))}
+            {/* CLEAN QUICK PROMPTS STRIP (Module-specific when opened from a module card) */}
+            <div className="px-4 py-2.5 bg-[#F4F7F5] dark:bg-[#0F1F18] border-b border-[#DCE7E1] dark:border-[#244033] overflow-x-auto custom-scrollbar shrink-0">
+                <div className="flex items-center gap-2 min-w-max">
+                    {activeModulePrompts
+                        ? activeModulePrompts.map((question, idx) => (
+                            <button
+                                key={idx}
+                                type="button"
+                                onClick={() => handleSendMessage(question)}
+                                disabled={isLoading}
+                                className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#183026] hover:bg-emerald-600 dark:hover:bg-emerald-600 text-slate-700 dark:text-[#CFE6DA] hover:text-white border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-emerald-600 text-xs font-medium transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                            >
+                                {question}
+                            </button>
+                        ))
+                        : PRESET_QUESTIONS.map((q, idx) => (
+                            <button
+                                key={idx}
+                                type="button"
+                                onClick={() => handleSendMessage(isKa ? q.queryKa : q.queryEn)}
+                                disabled={isLoading}
+                                className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#183026] hover:bg-emerald-600 dark:hover:bg-emerald-600 text-slate-700 dark:text-[#CFE6DA] hover:text-white border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-emerald-600 text-xs font-medium transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                            >
+                                {isKa ? q.labelKa : q.labelEn}
+                            </button>
+                        ))}
                 </div>
             </div>
 
-            {/* MESSAGES SCROLL AREA (matches CustomerFeedbackAgentModal) */}
-            <div className="flex-1 min-h-0 px-5 py-4 overflow-y-auto space-y-4 bg-white">
+            {/* MESSAGES SCROLL AREA */}
+            <div ref={messagesContainerRef} className="flex-1 min-h-0 px-5 py-4 overflow-y-auto space-y-4 bg-white dark:bg-[#14271F]">
                 {messages.map((msg) => (
                     <div
                         key={msg.id}
@@ -887,10 +969,10 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                         <div
                             className={`max-w-[88%] px-4 py-3 rounded-xl text-sm leading-relaxed whitespace-pre-wrap ${
                                 msg.sender === 'user'
-                                    ? 'bg-slate-900 text-white'
+                                    ? 'bg-slate-900 dark:bg-emerald-700 text-white'
                                     : msg.isKnowledgeFallback
-                                    ? 'bg-amber-50/70 text-slate-900 border border-amber-200'
-                                    : 'bg-slate-100 text-slate-800 border border-slate-200'
+                                    ? 'bg-amber-50/70 dark:bg-amber-950/35 text-slate-900 dark:text-amber-100 border border-amber-200 dark:border-amber-700/50'
+                                    : 'bg-[#F4F7F5] dark:bg-[#193127] text-slate-800 dark:text-[#E5F2EC] border border-[#DCE7E1] dark:border-[#264638]'
                             }`}
                         >
                             <div className="whitespace-pre-wrap font-sans">
@@ -898,7 +980,7 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                             </div>
 
                             {msg.sender === 'assistant' && (
-                                <div className="flex items-center justify-between gap-3 pt-2.5 mt-2.5 border-t border-slate-200/80 text-[11px] text-slate-500 font-mono tabular-nums">
+                                <div className="flex items-center justify-between gap-3 pt-2.5 mt-2.5 border-t border-slate-200/80 dark:border-[#28483A] text-[11px] text-slate-500 dark:text-[#8CA89A] font-mono tabular-nums">
                                     <span>
                                         {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                         {msg.isKnowledgeFallback ? (isKa ? ' · ლოკალური ცოდნის ბაზა' : ' · Local Knowledge Base') : ''}
@@ -906,7 +988,7 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                                     <button
                                         type="button"
                                         onClick={() => handleCopyText(msg.text)}
-                                        className="hover:text-slate-900 transition-colors inline-flex items-center gap-1 cursor-pointer font-sans"
+                                        className="hover:text-slate-900 dark:hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer font-sans"
                                         title={isKa ? 'კოპირება' : 'Copy response'}
                                     >
                                         <Copy className="w-3 h-3" />
@@ -923,8 +1005,11 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                                     <button
                                         key={`${act.mode}-${act.subTab || ''}-${aIdx}`}
                                         type="button"
-                                        onClick={() => navigateWithAiLink(act, onNavigateMode)}
-                                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-900 text-slate-900 hover:text-white border border-slate-300 hover:border-slate-900 text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                                        onClick={() => {
+                                            navigateWithAiLink(act, onNavigateMode);
+                                            onClose?.();
+                                        }}
+                                        className="px-3 py-1.5 rounded-lg bg-white dark:bg-[#193127] hover:bg-emerald-600 dark:hover:bg-emerald-600 text-slate-900 dark:text-[#D5EAE0] hover:text-white border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-emerald-600 text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                                     >
                                         <span>{act.label}</span>
                                         <ArrowRight className="w-3.5 h-3.5" />
@@ -936,8 +1021,8 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                 ))}
 
                 {isLoading && (
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-[#8CA89A]">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
                         <span>
                             {isKa ? 'ასისტენტი აანალიზებს და ამზადებს მოდულების ლინკებს...' : 'Analyzing request and preparing module links...'}
                         </span>
@@ -946,8 +1031,8 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                 <div ref={messagesEndRef} />
             </div>
 
-            {/* CLEAN INPUT COMPOSER (matches CustomerFeedbackAgentModal) */}
-            <div className="px-5 py-3.5 bg-slate-50/70 border-t border-slate-200 shrink-0">
+            {/* CLEAN INPUT COMPOSER */}
+            <div className="px-5 py-3.5 bg-[#F4F7F5] dark:bg-[#0F1F18] border-t border-[#DCE7E1] dark:border-[#244033] shrink-0">
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
@@ -960,17 +1045,21 @@ DIRECTIVES & FORMATTING INSTRUCTIONS:
                         value={inputText}
                         onChange={(e) => setInputText(e.target.value)}
                         placeholder={
-                            isKa 
-                                ? 'დასვით კითხვა ან მოითხოვეთ საჭირო მოდულზე გადასვლა...' 
-                                : 'Ask anything or request direct navigation to a module...'
+                            focusedModule
+                                ? (isKa
+                                    ? `დასვით კითხვა „${focusedModule.moduleTitle}“ მოდულის შესახებ...`
+                                    : `Ask a question about ${focusedModule.moduleTitle}...`)
+                                : (isKa
+                                    ? 'დასვით კითხვა ან მოითხოვეთ საჭირო მოდულზე გადასვლა...'
+                                    : 'Ask anything or request direct navigation to a module...')
                         }
                         disabled={isLoading}
-                        className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 text-sm text-slate-900 placeholder-slate-400 focus:border-emerald-600 focus:outline-none"
+                        className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white dark:bg-[#193127] border border-[#CFE1D7] dark:border-[#2B4B3C] text-sm text-slate-900 dark:text-[#ECF4F0] placeholder-slate-400 dark:placeholder-[#7A9A8B] focus:border-emerald-500 focus:outline-none"
                     />
                     <button
                         type="submit"
                         disabled={!inputText.trim() || isLoading}
-                        className="px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap transition-colors shrink-0"
+                        className="px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer whitespace-nowrap transition-colors shrink-0"
                     >
                         <Send className="w-3.5 h-3.5" />
                         <span>{isKa ? 'გაგზავნა' : 'Send'}</span>

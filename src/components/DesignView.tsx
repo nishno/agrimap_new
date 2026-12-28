@@ -33,6 +33,7 @@ import type { PlantationCamera, DroneFlightMission } from '../types/hardwareCont
 import { launchExternalModule } from '../services/ExternalModuleBridge';
 import { MapElementPropertiesPanel } from './MapElementPropertiesPanel';
 import { AiPlantTissueAnalysisPanel } from './AiPlantTissueAnalysisPanel';
+import { LiveResizableFloatingPanel } from './common/LiveResizableFloatingPanel';
 import { FloatingOnlineWeatherBadge } from './SystemManagement/HardwareLabs/FloatingOnlineWeatherBadge';
 import { type CustomTerrainSlope, setActiveSlopesCache } from '../utils/demTerrainViewshed';
 import { AdaptiveOverflowBar, type AdaptiveBarItem } from './common/AdaptiveOverflowBar';
@@ -3249,11 +3250,13 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
 
                             <div className="h-6 w-px bg-slate-200 mx-px shrink-0" />
 
-                            {/* Adaptive Priority+ Tool Bar — overflowing tools fold into 3-line Menu automatically */}
-                            <div className="min-w-0 flex-1 max-w-[calc(100vw-160px)] sm:max-w-[calc(100vw-220px)]">
+                            {/* Adaptive Priority+ Tool Bar — shrinks progressively (full -> compact -> icon-only) before folding overflow into 3-line menu */}
+                            <div className="min-w-0 flex-initial">
                                 <AdaptiveOverflowBar
                                     variant="toolbar"
                                     gap={3}
+                                    fitContent={true}
+                                    progressiveCompact={true}
                                     menuButtonTitle={isKa ? 'დამალული ხელსაწყოები' : 'More map tools'}
                                     items={[
                                         {
@@ -3553,15 +3556,30 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
 
 
                 {isHubOpen && (
-                    <div className="fixed sm:absolute top-14 sm:top-16 left-2 sm:left-4 bottom-16 sm:bottom-16 w-[calc(100vw-16px)] max-w-[360px] sm:w-[300px] md:w-[320px] xl:w-[348px] z-[2150] animate-slide-right flex flex-col">
-                        <button 
-                            type="button"
-                            onClick={() => setIsHubOpen(false)}
-                            className="hidden sm:flex absolute top-1/2 -right-4 -translate-y-1/2 w-8 h-16 bg-white border border-slate-200 rounded-r-full items-center justify-center hover:bg-slate-50 transition-all shadow-xl z-50 group cursor-pointer"
-                            title={isKa ? "კომპონენტების პანელის დამალვა" : "Hide Components Panel"}
-                        >
-                            <ChevronRightIcon size={16} className="text-slate-400 group-hover:text-blue-600 transition-colors rotate-180" />
-                        </button>
+                    <LiveResizableFloatingPanel
+                        storageKey="design_hub_panel"
+                        anchor="left"
+                        baseWidth={324}
+                        defaultWidthDesktop={320}
+                        defaultWidthTablet={258}
+                        defaultWidthMobile={226}
+                        minWidth={198}
+                        maxWidth={480}
+                        topOffset={56}
+                        bottomOffset={64}
+                        zIndexClass="z-[2150]"
+                        className="rounded-2xl sm:rounded-3xl animate-slide-right"
+                        edgeAttachment={
+                            <button
+                                type="button"
+                                onClick={() => setIsHubOpen(false)}
+                                className="hidden sm:flex absolute top-1/2 -right-4 -translate-y-1/2 w-8 h-16 bg-white border border-slate-200 rounded-r-full items-center justify-center hover:bg-slate-50 transition-all shadow-xl z-50 group cursor-pointer"
+                                title={isKa ? "კომპონენტების პანელის დამალვა" : "Hide Components Panel"}
+                            >
+                                <ChevronRightIcon size={16} className="text-slate-400 group-hover:text-blue-600 transition-colors rotate-180" />
+                            </button>
+                        }
+                    >
                         <MapComponents 
                             {...props} 
                             plantationFeatures={allFeatures}
@@ -3580,7 +3598,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                             onOpenCompanyRegistration={() => setIsCreateOrgModalOpen(true)}
                             onStartMapRegistration={props.onStartMapRegistration}
                         />
-                    </div>
+                    </LiveResizableFloatingPanel>
                 )}
 
                 {/* Unified Bottom Map Controls Menu (Collapsed into a single clean dropdown menu, Movable) */}
@@ -4107,85 +4125,94 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
             )}
 
             {isInfoOpen && !isPropertiesFolded && (
-                <aside 
-                    style={{
+                <LiveResizableFloatingPanel
+                    storageKey="design_properties_panel"
+                    anchor="right"
+                    baseWidth={342}
+                    defaultWidthDesktop={338}
+                    defaultWidthTablet={264}
+                    defaultWidthMobile={230}
+                    minWidth={202}
+                    maxWidth={510}
+                    topOffset={56}
+                    bottomOffset={64}
+                    zIndexClass="z-[2001]"
+                    panelStyle={{
                         backgroundColor: `rgba(255, 255, 255, ${propertiesTransparency / 100})`,
                         backdropFilter: 'blur(20px)'
                     }}
-                    className="fixed sm:absolute top-14 sm:top-16 right-2 sm:right-4 bottom-16 sm:bottom-16 w-[calc(100vw-16px)] max-w-[380px] sm:w-[310px] md:w-[340px] xl:w-[376px] border border-slate-200 rounded-2xl sm:rounded-3xl shadow-[0_24px_48px_rgba(0,0,0,0.16)] z-[2001] flex flex-col overflow-visible animate-slide-left transition-all duration-300"
+                    className="border border-slate-200 rounded-2xl sm:rounded-3xl shadow-[0_24px_48px_rgba(0,0,0,0.16)] animate-slide-left"
+                    edgeAttachment={
+                        <button
+                            type="button"
+                            onClick={() => setIsPropertiesFolded(true)}
+                            className="hidden sm:flex absolute top-1/2 -left-4 -translate-y-1/2 w-8 h-16 bg-white/95 border border-slate-200 rounded-l-full items-center justify-center hover:bg-slate-50 transition-all shadow-xl z-50 group cursor-pointer"
+                            title={isKa ? "თვისებების პანელის ჩაკეცვა" : "Fold Properties Panel"}
+                        >
+                            <ChevronRightIcon size={16} className="text-slate-400 group-hover:text-blue-600 transition-colors" />
+                        </button>
+                    }
+                    header={
+                        <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 border-b border-slate-200/80 flex justify-between items-center gap-2 bg-transparent relative">
+                            <div className="min-w-0">
+                                <h3 className="font-bold uppercase tracking-wider text-[10px] text-slate-400">{isKa ? 'თვისებები' : 'Properties'}</h3>
+                                <h4 className="font-bold text-slate-900 text-sm sm:text-base truncate">
+                                    {isKa ? (
+                                        <>ობიექტის <span className="text-blue-600">დეტალები</span></>
+                                    ) : (
+                                        <>Asset <span className="text-blue-600">Details</span></>
+                                    )}
+                                </h4>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                                <TransparencyPopover 
+                                    value={propertiesTransparency}
+                                    onChange={handleUpdatePropertiesTransparency}
+                                    theme="light"
+                                    label={isKa ? "თვისებები" : "Properties"}
+                                    popoverPlacement="bottom"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setIsPropertiesFolded(true)}
+                                    className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 rounded-xl transition-all cursor-pointer flex items-center gap-1"
+                                    title={isKa ? "პანელის ჩაკეცვა" : "Fold / Minimize Properties Window"}
+                                >
+                                    <MinusIcon size={13} />
+                                    <span className="hidden md:inline text-[9px] font-black uppercase">{isKa ? 'ჩაკეცვა' : 'Fold'}</span>
+                                </button>
+                                <button 
+                                    type="button"
+                                    onClick={() => setIsInfoOpen(false)} 
+                                    className="p-1.5 bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 rounded-xl active:scale-95 transition-all cursor-pointer"
+                                    title={isKa ? "ფანჯრის დახურვა" : "Close Properties Window"}
+                                >
+                                    <XIcon size={15}/>
+                                </button>
+                            </div>
+                        </div>
+                    }
                 >
-                    <button 
-                        type="button"
-                        onClick={() => setIsPropertiesFolded(true)}
-                        className="hidden sm:flex absolute top-1/2 -left-4 -translate-y-1/2 w-8 h-16 bg-white/95 border border-slate-200 rounded-l-full items-center justify-center hover:bg-slate-50 transition-all shadow-xl z-50 group cursor-pointer"
-                        title={isKa ? "თვისებების პანელის ჩაკეცვა" : "Fold Properties Panel"}
-                    >
-                        <ChevronRightIcon size={16} className="text-slate-400 group-hover:text-blue-600 transition-colors" />
-                    </button>
-                    
-                    <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-200/80 flex justify-between items-center gap-2 bg-transparent relative">
-                        <div className="min-w-0">
-                            <h3 className="font-bold uppercase tracking-wider text-[10px] text-slate-400">{isKa ? 'თვისებები' : 'Properties'}</h3>
-                            <h4 className="font-bold text-slate-900 text-sm sm:text-base truncate">
-                                {isKa ? (
-                                    <>ობიექტის <span className="text-blue-600">დეტალები</span></>
-                                ) : (
-                                    <>Asset <span className="text-blue-600">Details</span></>
-                                )}
-                            </h4>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                            {/* Transparency % Control */}
-                            <TransparencyPopover 
-                                value={propertiesTransparency}
-                                onChange={handleUpdatePropertiesTransparency}
-                                theme="light"
-                                label={isKa ? "თვისებები" : "Properties"}
-                                popoverPlacement="bottom"
-                            />
-
-                            {/* Fold / Minimize Button */}
-                            <button
-                                onClick={() => setIsPropertiesFolded(true)}
-                                className="p-1.5 sm:p-2 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 rounded-xl transition-all cursor-pointer flex items-center gap-1"
-                                title={isKa ? "პანელის ჩაკეცვა" : "Fold / Minimize Properties Window"}
-                            >
-                                <MinusIcon size={14} />
-                                <span className="hidden sm:inline text-[9px] font-black uppercase">{isKa ? 'ჩაკეცვა' : 'Fold'}</span>
-                            </button>
-
-                            {/* Close Button */}
-                            <button 
-                                onClick={() => setIsInfoOpen(false)} 
-                                className="p-1.5 sm:p-2 bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 rounded-xl active:scale-95 transition-all cursor-pointer"
-                                title={isKa ? "ფანჯრის დახურვა" : "Close Properties Window"}
-                            >
-                                <XIcon size={16}/>
-                            </button>
-                        </div>
-                    </div>
-                    <div className="flex-1 overflow-y-auto custom-scrollbar">
-                        <InfoPanel 
-                            {...props} 
-                            plantationFeatures={allFeatures}
-                            onUpdateFeature={handleUpdateFeatureDesign}
-                            onDeleteItems={handleUnifiedDelete}
-                            onGenerateTrenches={handleGenerateTrenchesLocal}
-                            onGenerateSeedlings={handleGenerateSeedlingsLocal}
-                            editingGeometryId={editingGeometryId} 
-                            onEditGeometry={setEditingGeometryId}
-                            onOpenTrenchModal={setTrenchModalFeature}
-                            onOpenIrrigationModal={setIrrigationModalFeature}
-                            onOpenSpatialAnalysis={(sectorId) => {
-                                if (sectorId) onSelectFeature(sectorId);
-                                setIsSpatialAnalysisOpen(true);
-                            }}
-                            onAddSeedlingManually={(id) => onSetActiveDrawingTool({ tool: 'seedling', context: { parentId: id } })}
-                            onAddCropVariety={props.onAddCropVariety}
-                        />
-                    </div>
-                </aside>
+                    <InfoPanel 
+                        {...props} 
+                        plantationFeatures={allFeatures}
+                        onUpdateFeature={handleUpdateFeatureDesign}
+                        onDeleteItems={handleUnifiedDelete}
+                        onGenerateTrenches={handleGenerateTrenchesLocal}
+                        onGenerateSeedlings={handleGenerateSeedlingsLocal}
+                        editingGeometryId={editingGeometryId} 
+                        onEditGeometry={setEditingGeometryId}
+                        onOpenTrenchModal={setTrenchModalFeature}
+                        onOpenIrrigationModal={setIrrigationModalFeature}
+                        onOpenSpatialAnalysis={(sectorId) => {
+                            if (sectorId) onSelectFeature(sectorId);
+                            setIsSpatialAnalysisOpen(true);
+                        }}
+                        onAddSeedlingManually={(id) => onSetActiveDrawingTool({ tool: 'seedling', context: { parentId: id } })}
+                        onAddCropVariety={props.onAddCropVariety}
+                    />
+                </LiveResizableFloatingPanel>
             )}
 
             {liveTrenchModalFeature && (

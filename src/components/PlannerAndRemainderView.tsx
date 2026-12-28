@@ -7,7 +7,10 @@ import {
     MicrophoneIcon, AcademicCapIcon, StopIcon, RectangleGroupIcon,
     SearchIcon, RectangleStackIcon, PlayIcon, CircleIcon, MapIcon
 } from './Icons';
-import { MessageSquare, Video, Share2, CheckSquare, EyeOff } from 'lucide-react';
+import {
+    MessageSquare, Video, Share2, CheckSquare, EyeOff, Eye,
+    PanelLeftClose, PanelLeftOpen, Plus, Crosshair, Copy, FileText, Briefcase, Calendar
+} from 'lucide-react';
 import ShareToGoogleChatModal from './ShareToGoogleChatModal';
 import { formatTasksForGoogleChat, formatPlantationFeatureForGoogleChat } from '../services/googleChatService';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -20,6 +23,9 @@ import { Polyline } from 'react-leaflet';
 import L from 'leaflet';
 import ResizableDivider from './common/ResizableDivider';
 import { safeStorage } from '../services/storageService';
+import HiddenPanelsDock, { HiddenPanelDescriptor } from './common/HiddenPanelsDock';
+import MapContextMenu, { MapContextMenuItem, MapContextMenuState } from './common/MapContextMenu';
+import { MapWorkTaskModal } from './MapWorkTaskModal';
 
 interface PlannerAndRemainderViewProps {
     workAssignments: WorkAssignment[];
@@ -332,6 +338,133 @@ const PlannerAndRemainderView: React.FC<PlannerAndRemainderViewProps> = (props) 
     const [shareIncludeMeet, setShareIncludeMeet] = useState(false);
     const [selectedTasksForBatch, setSelectedTasksForBatch] = useState<string[]>([]);
     const [isSelectionMode, setIsSelectionMode] = useState(false);
+
+    // Collapsible / Eye-hideable top sub-panels + Full left-panel toggle + Map context menu & Pop-up
+    const [isLeftPanelHidden, setIsLeftPanelHidden] = useState<boolean>(() => {
+        try { return safeStorage.getItem('planner_left_panel_hidden') === 'true'; } catch { return false; }
+    });
+    const [hiddenSubPanels, setHiddenSubPanels] = useState<Record<'stats' | 'controls', boolean>>(() => {
+        try {
+            const raw = safeStorage.getItem('planner_hidden_subpanels');
+            if (raw) return { stats: false, controls: false, ...JSON.parse(raw) };
+        } catch {}
+        return { stats: false, controls: false };
+    });
+    const [mapContextMenu, setMapContextMenu] = useState<MapContextMenuState | null>(null);
+    const [quickPopupModal, setQuickPopupModal] = useState<{
+        open: boolean;
+        mode: 'work' | 'task' | 'note';
+        coords?: { lat: number; lng: number };
+    }>({ open: false, mode: 'task' });
+
+    const toggleLeftPanelHidden = (nextVal?: boolean) => {
+        setIsLeftPanelHidden(prev => {
+            const next = typeof nextVal === 'boolean' ? nextVal : !prev;
+            try { safeStorage.setItem('planner_left_panel_hidden', String(next)); } catch {}
+            return next;
+        });
+    };
+
+    useEffect(() => {
+        const fireResize = () => window.dispatchEvent(new Event('resize'));
+        const raf = requestAnimationFrame(fireResize);
+        const t1 = setTimeout(fireResize, 80);
+        const t2 = setTimeout(fireResize, 240);
+        return () => {
+            cancelAnimationFrame(raf);
+            clearTimeout(t1);
+            clearTimeout(t2);
+        };
+    }, [isLeftPanelHidden, sidebarWidth, view]);
+
+    const setSubPanelHidden = (key: 'stats' | 'controls', hidden: boolean) => {
+        setHiddenSubPanels(prev => {
+            const next = { ...prev, [key]: hidden };
+            try { safeStorage.setItem('planner_hidden_subpanels', JSON.stringify(next)); } catch {}
+            return next;
+        });
+    };
+
+    const hiddenDockItems: HiddenPanelDescriptor[] = useMemo(() => {
+        const list: HiddenPanelDescriptor[] = [];
+        if (hiddenSubPanels.stats) {
+            list.push({ id: 'stats', label: isKa ? 'პროგრესი და სტატისტიკა' : 'Progress & Stats' });
+        }
+        if (hiddenSubPanels.controls) {
+            list.push({ id: 'controls', label: isKa ? 'ხედი და თარიღის ფილტრი' : 'View & Date Filters' });
+        }
+        return list;
+    }, [hiddenSubPanels, isKa]);
+
+    const plannerMapContextItems: MapContextMenuItem[] = useMemo(() => {
+        const coords = mapContextMenu?.coordinates;
+        return [
+            {
+                id: 'planner_add_task_popup',
+                label: isKa ? 'ახალი დავალების რეგისტრაცია (Pop-up)' : 'Register New Task (Pop-up)',
+                description: isKa ? 'დაამატებს დავალებას ამ GPS წერტილზე' : 'Creates task pinned to this GPS point',
+                icon: <Calendar className="w-4 h-4 text-blue-600" />,
+                onClick: () => setQuickPopupModal({ open: true, mode: 'task', coords })
+            },
+            {
+                id: 'planner_add_work_popup',
+                label: isKa ? 'ახალი სამუშაო / რეესტრი აქ' : 'Register Work Assignment Here',
+                icon: <Briefcase className="w-4 h-4 text-amber-600" />,
+                onClick: () => setQuickPopupModal({ open: true, mode: 'work', coords })
+            },
+            {
+                id: 'planner_add_note_popup',
+                label: isKa ? 'საველე შენიშვნა ამ ადგილზე' : 'Add Field Note Here',
+                icon: <FileText className="w-4 h-4 text-emerald-600" />,
+                onClick: () => setQuickPopupModal({ open: true, mode: 'note', coords })
+            },
+            {
+                id: 'planner_toggle_panel',
+                label: isDesktop
+                    ? (isLeftPanelHidden ? (isKa ? 'მარცხენა პანელის ჩვენება' : 'Show Left Panel') : (isKa ? 'მარცხენა პანელის დამალვა' : 'Hide Left Panel'))
+                    : (isKa ? 'დავალებების პანელზე დაბრუნება' : 'Return to Tasks Panel'),
+                icon: isLeftPanelHidden ? <PanelLeftOpen className="w-4 h-4 text-emerald-600" /> : <PanelLeftClose className="w-4 h-4 text-slate-600" />,
+                onClick: () => {
+                    if (isDesktop) toggleLeftPanelHidden();
+                    else setView('list');
+                }
+            },
+            ...(hiddenDockItems.length > 0
+                ? [
+                      {
+                          id: 'planner_restore_subpanels',
+                          label: isKa ? `დამალული პანელების ჩვენება (${hiddenDockItems.length})` : `Restore Hidden Panels (${hiddenDockItems.length})`,
+                          icon: <Eye className="w-4 h-4 text-indigo-600" />,
+                          onClick: () => {
+                              const reset = { stats: false, controls: false };
+                              setHiddenSubPanels(reset);
+                              try { safeStorage.setItem('planner_hidden_subpanels', JSON.stringify(reset)); } catch {}
+                              if (isDesktop && isLeftPanelHidden) toggleLeftPanelHidden(false);
+                          }
+                      }
+                  ]
+                : []),
+            {
+                id: 'planner_switch_view',
+                label: view === 'calendar' ? (isKa ? 'სიის ხედზე გადასვლა' : 'Switch to List View') : (isKa ? 'კალენდრის ხედზე გადასვლა' : 'Switch to Calendar View'),
+                icon: <CalendarDaysIcon className="w-4 h-4 text-indigo-600" />,
+                onClick: () => {
+                    setView(view === 'calendar' ? 'list' : 'calendar');
+                    if (isDesktop && isLeftPanelHidden) toggleLeftPanelHidden(false);
+                }
+            },
+            {
+                id: 'planner_copy_gps',
+                label: isKa ? 'GPS კოორდინატის კოპირება' : 'Copy GPS Coordinates',
+                icon: <Copy className="w-4 h-4 text-slate-500" />,
+                onClick: () => {
+                    if (!coords) return;
+                    navigator.clipboard?.writeText(`${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`);
+                    toast.success(isKa ? 'კოორდინატი დაკოპირდა' : 'Coordinates copied');
+                }
+            }
+        ];
+    }, [mapContextMenu, isKa, isDesktop, isLeftPanelHidden, hiddenDockItems.length, view]);
 
     const handleShareSingleTask = (task: WorkAssignment, withMeet: boolean = false) => {
         const payload = formatTasksForGoogleChat([task], withMeet ? 'Google Meet Video Session Requested' : undefined);
@@ -650,93 +783,175 @@ const PlannerAndRemainderView: React.FC<PlannerAndRemainderViewProps> = (props) 
 
     return (
         <main className="flex-1 bg-slate-50 overflow-hidden flex flex-col lg:flex-row h-full w-full relative">
-            {/* Switcher Button: 100% Map vs 100% Panel (Mobile & Tablet only) */}
-            <div className="lg:hidden absolute top-3 right-3 z-[1005] flex items-center gap-1.5">
-                <button 
-                    type="button"
-                    onClick={() => setView(view === 'map' ? 'list' : 'map')}
-                    className="px-3.5 py-2.5 bg-slate-900/95 hover:bg-black text-white rounded-2xl shadow-xl flex items-center gap-2 border border-slate-700/80 backdrop-blur-md active:scale-95 transition-all text-xs font-black uppercase tracking-wider cursor-pointer"
-                    title={view === 'map' ? "Back to Panel" : "Switch to Map View"}
-                >
-                    {view === 'map' ? (
-                        <>
-                            <RectangleStackIcon className="h-4 w-4 text-emerald-400 shrink-0" />
-                            <span>Only Panel</span>
-                        </>
-                    ) : (
-                        <>
-                            <MapIcon className="h-4 w-4 text-emerald-400 shrink-0" />
-                            <span>Only Map</span>
-                        </>
-                    )}
-                </button>
-            </div>
-
-            {/* Sidebar: Tasks & Controls - side-by-side on PC, toggle on mobile/tablet */}
-            {(isDesktop || view !== 'map') && (
-                <div 
-                    className={`h-full bg-white flex flex-col shadow-xl z-10 flex-shrink-0 ${isDesktop ? 'border-r border-slate-200' : 'w-full'}`}
+            {/* Sidebar: Tasks & Controls - side-by-side on PC (hideable), toggle on mobile/tablet */}
+            {((isDesktop && !isLeftPanelHidden) || (!isDesktop && view !== 'map')) && (
+                <div
+                    className={`h-full bg-white flex flex-col shadow-sm z-10 flex-shrink-0 overflow-hidden ${isDesktop ? 'border-r border-slate-200' : 'w-full flex-1'}`}
                     style={{ width: isDesktop ? `${sidebarWidth}px` : undefined }}
                 >
-                <div className="p-6 sm:p-8 border-b border-slate-100 bg-slate-50/50 flex flex-col gap-4">
-                    <div className="flex justify-between items-center">
-                        <div>
-                            <h2 className="text-3xl font-black italic tracking-tighter uppercase leading-none text-slate-900">PLANNER</h2>
-                            <p className="text-[8px] font-black text-slate-400 uppercase tracking-[0.3em] mt-2">Precision Agriculture Sync</p>
-                        </div>
+                {/* Slim Unfrozen Header Bar */}
+                <div className="px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0">
+                    <div className="min-w-0">
+                        <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate leading-tight">
+                            {isKa ? 'დამგეგმავი' : 'Planner'}
+                        </h2>
+                        <p className="text-[10px] font-medium text-slate-400 truncate">
+                            Precision Agriculture Sync
+                        </p>
                     </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setEditingTask(null);
+                                setIsModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                            title={isKa ? 'ახალი დავალება' : 'New Task'}
+                        >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{isKa ? 'ახალი' : 'New'}</span>
+                        </button>
+                        {/* Mobile/Tablet Map Switcher */}
+                        <button
+                            type="button"
+                            onClick={() => setView('map')}
+                            className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                            title={isKa ? 'რუკაზე გადასვლა' : 'Switch to Map'}
+                        >
+                            <MapIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <span>{isKa ? 'რუკა' : 'Map'}</span>
+                        </button>
+                        {/* Desktop Hide Left Panel Toggle */}
+                        <button
+                            type="button"
+                            onClick={() => toggleLeftPanelHidden(true)}
+                            className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+                            title={isKa ? 'პანელის დამალვა (სრული რუკა)' : 'Hide panel (full map)'}
+                        >
+                            <PanelLeftClose className="w-4 h-4" />
+                        </button>
+                    </div>
+                </div>
 
+                {/* Single Thin Eye-Dock Bar Showing Hidden Sub-Panels Count */}
+                <HiddenPanelsDock
+                    hiddenPanels={hiddenDockItems}
+                    onRestorePanel={(id) => setSubPanelHidden(id as 'stats' | 'controls', false)}
+                    onRestoreAll={() => {
+                        const reset = { stats: false, controls: false };
+                        setHiddenSubPanels(reset);
+                        try { safeStorage.setItem('planner_hidden_subpanels', JSON.stringify(reset)); } catch {}
+                    }}
+                    isKa={isKa}
+                />
 
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
-                            <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1">Progress</p>
-                            <div className="flex items-center gap-3">
-                                <span className="text-2xl font-black text-slate-800">{stats.percent}%</span>
-                                <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                    <div className="h-full bg-indigo-500 transition-all duration-1000" style={{ width: `${stats.percent}%` }} />
+                {/* SINGLE SCROLLABLE BODY (Unfrozen top panels + Task List) */}
+                <div className="flex-1 overflow-y-auto min-h-0 p-4 space-y-3.5">
+                    {/* Sub-Panel 1: Progress & Stats (individually hideable via Eye icon) */}
+                    {!hiddenSubPanels.stats && (
+                        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-slate-600">
+                                    {isKa ? 'პროგრესი და სტატისტიკა' : 'Progress & Summary'}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setSubPanelHidden('stats', true)}
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                                    title={isKa ? 'ამ პანელის დამალვა' : 'Hide this panel'}
+                                >
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2.5">
+                                <div className="bg-white p-3 rounded-xl border border-slate-200/80">
+                                    <p className="text-[10px] font-semibold text-slate-500 mb-1">
+                                        {isKa ? 'პროგრესი' : 'Progress'}
+                                    </p>
+                                    <div className="flex items-center gap-2.5">
+                                        <span className="text-xl font-bold text-slate-900 tabular-nums">{stats.percent}%</span>
+                                        <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                            <div className="h-full bg-emerald-600 transition-all duration-700" style={{ width: `${stats.percent}%` }} />
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="bg-white p-3 rounded-xl border border-slate-200/80">
+                                    <p className="text-[10px] font-semibold text-slate-500 mb-1">
+                                        {isKa ? 'მიმდინარე' : 'Pending'}
+                                    </p>
+                                    <span className="text-xl font-bold text-slate-900 tabular-nums">{stats.pending}</span>
                                 </div>
                             </div>
                         </div>
-                        <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
-                            <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1">Pending</p>
-                            <span className="text-2xl font-black text-slate-800">{stats.pending}</span>
+                    )}
+
+                    {/* Sub-Panel 2: View Switcher & Date Filters (no redundant Map tab on desktop, non-clipped filter pills) */}
+                    {!hiddenSubPanels.controls && (
+                        <div className="p-3 rounded-2xl bg-white border border-slate-200/90 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-slate-600">
+                                    {isKa ? 'ხედი და თარიღის ფილტრი' : 'View & Date Filters'}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setSubPanelHidden('controls', true)}
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                                    title={isKa ? 'ამ პანელის დამალვა' : 'Hide this panel'}
+                                >
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setView('list')}
+                                    className={`py-2 px-3 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                                        view === 'list' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                    }`}
+                                >
+                                    <RectangleStackIcon className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{isKa ? 'სია' : 'List'}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setView('calendar')}
+                                    className={`py-2 px-3 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                                        view === 'calendar' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                    }`}
+                                >
+                                    <CalendarDaysIcon className="h-3.5 w-3.5 shrink-0" />
+                                    <span>{isKa ? 'კალენდარი' : 'Calendar'}</span>
+                                </button>
+                            </div>
+
+                            {view === 'list' && (
+                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                    {[
+                                        { id: 'past', label: isKa ? 'წარსული' : 'Past' },
+                                        { id: 'today', label: isKa ? 'დღეს' : 'Today' },
+                                        { id: 'future', label: isKa ? 'მომავალი' : 'Future' },
+                                        { id: 'all', label: isKa ? 'ყველა' : 'All' }
+                                    ].map(f => (
+                                        <button
+                                            key={f.id}
+                                            type="button"
+                                            onClick={() => setDateFilter(f.id as any)}
+                                            className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                                dateFilter === f.id
+                                                    ? 'bg-emerald-700 text-white'
+                                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                            }`}
+                                        >
+                                            {f.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
-                    </div>
-                </div>
+                    )}
 
-                <div className="p-4 border-b border-slate-100 flex gap-2 bg-white sticky top-0 z-20">
-                    <button onClick={() => setView('list')} className={`flex-1 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all flex items-center justify-center gap-2 ${view === 'list' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}>
-                        <RectangleStackIcon className="h-4 w-4"/> List
-                    </button>
-                    <button onClick={() => setView('calendar')} className={`flex-1 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all flex items-center justify-center gap-2 ${view === 'calendar' ? 'bg-slate-900 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}>
-                        <CalendarDaysIcon className="h-4 w-4"/> Calendar
-                    </button>
-                    <button onClick={() => setView('map')} className="flex-1 py-3 text-[10px] font-black uppercase tracking-widest rounded-2xl transition-all flex items-center justify-center gap-2 text-slate-400 hover:bg-slate-50">
-                        <MapIcon className="h-4 w-4"/> Map
-                    </button>
-                </div>
-
-                {view === 'list' && (
-                    <div className="px-6 py-4 flex gap-2 overflow-x-auto scrollbar-hide border-b border-slate-50">
-                        {[
-                            { id: 'past', label: 'Past' },
-                            { id: 'today', label: 'Today' },
-                            { id: 'future', label: 'Future' },
-                            { id: 'all', label: 'All' }
-                        ].map(f => (
-                            <button 
-                                key={f.id}
-                                onClick={() => setDateFilter(f.id as any)}
-                                className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all whitespace-nowrap ${dateFilter === f.id ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'}`}
-                            >
-                                {f.label}
-                            </button>
-                        ))}
-                    </div>
-                )}
-
-                <div className="flex-grow overflow-y-auto p-6 space-y-4">
                     {selectedFeature ? (
                         <div className="space-y-6 animate-in slide-in-from-left duration-300">
                             <button 
@@ -1001,54 +1216,80 @@ const PlannerAndRemainderView: React.FC<PlannerAndRemainderViewProps> = (props) 
             </div>
             )}
 
-            {/* Resizable Divider on PC Desktop */}
-            <ResizableDivider 
-                direction="horizontal" 
-                currentSize={sidebarWidth} 
-                onResize={setSidebarWidth} 
-                minSize={320} 
-                maxSize={typeof window !== 'undefined' ? Math.max(window.innerWidth - 300, 750) : 850} 
-                storageKey="planner_sidebar_width" 
-                isKa={isKa} 
-                className="hidden lg:flex" 
-            />
+            {/* Resizable Divider on PC Desktop (only when left panel is visible) */}
+            {!isLeftPanelHidden && (
+                <ResizableDivider
+                    direction="horizontal"
+                    currentSize={sidebarWidth}
+                    onResize={setSidebarWidth}
+                    minSize={320}
+                    maxSize={typeof window !== 'undefined' ? Math.max(window.innerWidth - 300, 750) : 850}
+                    storageKey="planner_sidebar_width"
+                    isKa={isKa}
+                    className="hidden lg:flex"
+                />
+            )}
 
-            {/* Main Content: Map - side-by-side on PC, full toggle on mobile/tablet */}
+            {/* Main Content: Map - side-by-side on PC (or full screen if panel hidden), full toggle on mobile/tablet */}
             {(isDesktop || view === 'map') && (
                 <div className="w-full lg:w-auto h-full flex-1 relative bg-slate-200 min-w-0">
+                    {/* Floating Restore Left Panel Button on Desktop when hidden */}
+                    {isDesktop && isLeftPanelHidden && (
+                        <div className="absolute top-4 left-4 z-[1005]">
+                            <button
+                                type="button"
+                                onClick={() => toggleLeftPanelHidden(false)}
+                                className="px-3.5 py-2.5 bg-slate-900/95 hover:bg-black text-white rounded-2xl shadow-xl flex items-center gap-2 border border-slate-700/80 backdrop-blur-md text-xs font-semibold cursor-pointer whitespace-nowrap"
+                            >
+                                <PanelLeftOpen className="w-4 h-4 text-emerald-400 shrink-0" />
+                                <span>{isKa ? 'პანელის ჩვენება' : 'Show Panel'}</span>
+                            </button>
+                        </div>
+                    )}
+
                     {/* Floating Return to Panel Button when in Map View (Mobile / Tablet only) */}
                     <div className="lg:hidden absolute top-4 left-4 z-[1005]">
                         <button
                             type="button"
                             onClick={() => setView('list')}
-                            className="px-4 py-2.5 bg-slate-900/95 hover:bg-black text-white rounded-2xl shadow-2xl flex items-center gap-2 border border-slate-700/80 backdrop-blur-md active:scale-95 transition-all text-xs font-black uppercase tracking-wider cursor-pointer"
-                            title="Back to Panel / Task List"
+                            className="px-4 py-2.5 bg-slate-900/95 hover:bg-black text-white rounded-2xl shadow-2xl flex items-center gap-2 border border-slate-700/80 backdrop-blur-md active:scale-95 transition-all text-xs font-semibold cursor-pointer"
+                            title={isKa ? 'პანელზე დაბრუნება' : 'Back to Panel / Task List'}
                         >
                             <RectangleStackIcon className="w-4 h-4 text-emerald-400 shrink-0" />
-                            <span>Back to Panel</span>
+                            <span>{isKa ? 'პანელი' : 'Back to Panel'}</span>
                         </button>
                     </div>
-                    <MapComponent 
-                        {...mapProps} 
+                    <MapComponent
+                        {...mapProps}
                         plantationFeatures={filteredFeaturesForMap}
-                        showSearch={true} 
+                        showSearch={true}
                         activeDrawingTool={activeDrawingTool}
                         highlightedFeatureIds={highlightedIds}
                         onFeatureDrawn={handleFeatureDrawnWithModal}
                         onSetActiveDrawingTool={onSetActiveDrawingTool}
                         onUpdateFeature={onUpdateFeature}
                         onDeleteFeature={onDeleteFeature}
+                        onMapContextMenu={(screenPoint, coords) => {
+                            setMapContextMenu({ x: screenPoint.x, y: screenPoint.y, coordinates: coords });
+                        }}
                     >
                         {isTrackingWalk && trackedPath.filter(isValidCoordinate).length >= 2 && (
-                            <Polyline 
+                            <Polyline
                                 positions={trackedPath.filter(isValidCoordinate).map(p => [
                                     typeof p[0] === 'string' ? parseFloat(p[0]) : p[0],
                                     typeof p[1] === 'string' ? parseFloat(p[1]) : p[1]
-                                ] as [number, number])} 
-                                pathOptions={{ color: '#f97316', weight: 6, dashArray: '8, 8', lineCap: 'round', lineJoin: 'round' }} 
+                                ] as [number, number])}
+                                pathOptions={{ color: '#f97316', weight: 6, dashArray: '8, 8', lineCap: 'round', lineJoin: 'round' }}
                             />
                         )}
                     </MapComponent>
+
+                    <MapContextMenu
+                        state={mapContextMenu}
+                        title={isKa ? 'დამგეგმავის რუკის მენიუ' : 'Planner Map Menu'}
+                        items={plannerMapContextItems}
+                        onClose={() => setMapContextMenu(null)}
+                    />
 
                     {/* Date Choice Overlay */}
                     <div className="absolute bottom-10 left-10 z-[1001] bg-white/90 backdrop-blur-xl border border-slate-200 shadow-2xl rounded-3xl p-4 flex flex-col gap-2 min-w-[200px]">
@@ -1112,6 +1353,95 @@ const PlannerAndRemainderView: React.FC<PlannerAndRemainderViewProps> = (props) 
                     itemsSummary={<span className="text-xs font-semibold text-slate-700">{shareTitle}</span>}
                     formattedPayload={sharePayload}
                     currentUser={currentUser}
+                />
+            )}
+
+            {/* Direct Map Event / Task / Work / Note Registration Pop-up (same as Dashboard) */}
+            {quickPopupModal.open && (
+                <MapWorkTaskModal
+                    isOpen={quickPopupModal.open}
+                    onClose={() => setQuickPopupModal(prev => ({ ...prev, open: false }))}
+                    coordinates={quickPopupModal.coords}
+                    initialMode={quickPopupModal.mode}
+                    employees={employees}
+                    isKa={isKa}
+                    onSaveTask={(taskData) => {
+                        const markerId = taskData.createMapMarker ? `task-marker-${Date.now()}` : undefined;
+                        if (markerId && taskData.coordinates) {
+                            onFeatureDrawn('checkpoint', [taskData.coordinates.lat, taskData.coordinates.lng], undefined, {
+                                id: markerId,
+                                name: taskData.title,
+                                monitoringType: 'task',
+                                source: 'planner',
+                                status: 'pending',
+                                priority: taskData.priority,
+                                color: taskData.color || '#3b82f6',
+                                notes: taskData.notes
+                            });
+                        }
+                        const newTask: WorkAssignment = {
+                            id: `work-${Date.now()}`,
+                            workName: taskData.title,
+                            date: `${taskData.dueDate}T${taskData.dueTime || '09:00'}:00`,
+                            status: 'planned',
+                            assignedEmployeeIds: taskData.assignedEmployeeId ? [taskData.assignedEmployeeId] : [],
+                            notes: taskData.notes,
+                            source: 'planner',
+                            complexity: 'solo',
+                            plannedTime: 1,
+                            employeeHours: [],
+                            sectorIds: markerId ? [markerId] : [],
+                            taskType: 'Other'
+                        };
+                        onSetWorkAssignments([newTask, ...workAssignments]);
+                        toast.success(isKa ? 'დავალება დაემატა დამგეგმავში და რუკაზე!' : 'Task registered and pinned to map!');
+                    }}
+                    onSaveWork={(workData) => {
+                        const markerId = workData.createMapMarker ? `work-marker-${Date.now()}` : undefined;
+                        if (markerId && workData.coordinates) {
+                            onFeatureDrawn('checkpoint', [workData.coordinates.lat, workData.coordinates.lng], undefined, {
+                                id: markerId,
+                                name: workData.workName,
+                                monitoringType: 'work',
+                                taskType: workData.taskType,
+                                source: 'tasks',
+                                status: 'pending',
+                                priority: workData.priority,
+                                color: workData.color || '#f59e0b',
+                                notes: workData.notes
+                            });
+                        }
+                        const newWork: WorkAssignment = {
+                            id: `work-${Date.now()}`,
+                            workName: workData.workName,
+                            date: workData.date,
+                            status: 'planned',
+                            assignedEmployeeIds: workData.assignedEmployeeIds || [],
+                            notes: workData.notes,
+                            source: 'tasks',
+                            complexity: (workData.assignedEmployeeIds?.length || 0) > 1 ? 'team' : 'solo',
+                            plannedTime: workData.plannedHours || 4,
+                            employeeHours: (workData.assignedEmployeeIds || []).map(id => ({ employeeId: id, hours: workData.plannedHours || 4 })),
+                            sectorIds: markerId ? [markerId] : [],
+                            taskType: workData.taskType || 'Other'
+                        };
+                        onSetWorkAssignments([newWork, ...workAssignments]);
+                        toast.success(isKa ? 'სამუშაო დაემატა რუკაზე და რეესტრში!' : 'Work assignment added & pinned to map!');
+                    }}
+                    onSaveNote={(noteData) => {
+                        if (noteData.createMapMarker && noteData.coordinates) {
+                            onFeatureDrawn('note', [noteData.coordinates.lat, noteData.coordinates.lng], undefined, {
+                                id: `note-marker-${Date.now()}`,
+                                name: noteData.title,
+                                monitoringType: 'note',
+                                source: 'planner',
+                                priority: noteData.priority,
+                                color: noteData.color || '#10b981',
+                                notes: noteData.content
+                            });
+                        }
+                        toast.success(isKa ? 'შენიშვნა დასმულია რუკაზე!' : 'Field note pinned to map!');
+                    }}
                 />
             )}
         </main>

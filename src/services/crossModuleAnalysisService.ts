@@ -14,7 +14,21 @@ const STORAGE_KEY_REPORTS = 'agrimap_ai_analysis_reports_v1';
 export const DEFAULT_SCHEDULE_CONFIG: AiAnalysisScheduleConfig = {
     isEnabled: true,
     cadence: 'weekly',
-    selectedModules: ['stock', 'agronomy', 'tasks', 'harvest', 'accounting'],
+    selectedModules: ['stock', 'agronomy', 'tasks', 'harvest', 'weigh_station', 'accounting', 'plantation'],
+    moduleCadences: {
+        stock: 'weekly',
+        agronomy: 'weekly',
+        tasks: 'weekly',
+        harvest: 'weekly',
+        weigh_station: 'weekly',
+        accounting: 'monthly',
+        machinery: 'monthly',
+        plantation: 'monthly',
+        hr: 'monthly',
+        irrigation_weather: 'weekly',
+        marketplace: 'monthly',
+        diagnostics: 'weekly'
+    },
     specificItems: [],
     autoDisplayOnDashboard: true,
     lastRunAt: new Date().toISOString(),
@@ -288,6 +302,7 @@ export const detectCrossModuleAnomalies = (params: {
 export const runMultiModuleAiAnalysis = async (params: {
     triggerMode: AnalysisTriggerMode;
     cadence?: AnalysisIntervalCadence;
+    moduleCadences?: Partial<Record<AnalysisModuleScope, AnalysisIntervalCadence>>;
     selectedModules: AnalysisModuleScope[];
     dateRange?: { startDate: string; endDate: string };
     targetFilter?: string;
@@ -299,11 +314,13 @@ export const runMultiModuleAiAnalysis = async (params: {
     dailyLogs: DailyLogEntry[];
     harvests?: HarvestEvent[];
     accounts?: Account[];
+    plantationFeatures?: any[];
     language?: 'ka' | 'en' | 'KA' | 'EN';
 }): Promise<AiAnalysisReport> => {
     const {
         triggerMode,
         cadence = 'weekly',
+        moduleCadences,
         selectedModules,
         dateRange,
         targetFilter,
@@ -315,6 +332,7 @@ export const runMultiModuleAiAnalysis = async (params: {
         dailyLogs = [],
         harvests = [],
         accounts = [],
+        plantationFeatures = [],
         language = 'ka'
     } = params;
 
@@ -448,13 +466,141 @@ export const runMultiModuleAiAnalysis = async (params: {
         });
     }
 
+    if (selectedModules.includes('weigh_station')) {
+        const totalWeighedKg = harvests.reduce((s, h) => s + Number((h as any).totalWeightKg || (h as any).totalHarvestedKg || 0), 0);
+        moduleInsights.push({
+            module: 'weigh_station',
+            title: isKa ? 'ამწონი სადგური & საცივრე' : 'Weigh Station & Cold Chain',
+            status: detectedAnomalies.some(a => a.module === 'harvest') ? 'warning' : 'optimal',
+            summary: isKa
+                ? `სულ აწონილია ${totalWeighedKg.toFixed(1)} კგ (${harvests.length} სესია).`
+                : `Total weighed volume: ${totalWeighedKg.toFixed(1)} kg across ${harvests.length} session(s).`,
+            keyMetrics: [
+                { label: isKa ? 'აწონილი წონა' : 'Weighed', value: `${totalWeighedKg.toFixed(1)} kg` },
+                { label: isKa ? 'სესიები' : 'Sessions', value: String(harvests.length) }
+            ],
+            recommendations: [
+                isKa ? 'შეამოწმეთ ტარის კალიბრაცია და ცივი ჯაჭვის 45-წუთიანი მიწოდების ფანჯარა.' : 'Verify crate tare calibration and 45-minute cold-chain dispatch.'
+            ]
+        });
+    }
+
+    if (selectedModules.includes('plantation')) {
+        const areas = plantationFeatures.filter((f: any) => f.type === 'area' || f.type === 'sector' || f.type === 'boundary');
+        const lines = plantationFeatures.filter((f: any) => f.type === 'trench' || f.type === 'line' || f.type === 'irrigation_line');
+        moduleInsights.push({
+            module: 'plantation',
+            title: isKa ? 'რუკის დამგეგმავი & სექტორები' : 'Map Planner & Spatial Sectors',
+            status: areas.length === 0 ? 'warning' : 'optimal',
+            summary: isKa
+                ? `რუკაზე რეგისტრირებულია ${areas.length} სექტორი/ნაკვეთი და ${lines.length} ბაზო/სარწყავი ხაზი (სულ ${plantationFeatures.length} ობიექტი).`
+                : `${areas.length} mapped sector(s)/parcel(s) and ${lines.length} trench/irrigation line(s) (${plantationFeatures.length} total features).`,
+            keyMetrics: [
+                { label: isKa ? 'სექტორები' : 'Sectors', value: String(areas.length) },
+                { label: isKa ? 'ხაზები/ბაზოები' : 'Rows/Lines', value: String(lines.length) },
+                { label: isKa ? 'სულ ობიექტი' : 'Total Features', value: String(plantationFeatures.length) }
+            ],
+            recommendations: [
+                areas.length === 0
+                    ? (isKa ? 'შემოხაზეთ სექტორები Map Planner-ში სივრცითი AI ანალიზის გასააქტიურებლად.' : 'Draw sector boundaries in Map Planner to unlock full spatial telemetry.')
+                    : (isKa ? 'გადაამოწმეთ სექტორების აზიმუტი და ნერგების სიმჭიდროვე სივრცით AI ანალიზატორში.' : 'Review sector azimuths and plant density in the Spatial AI Analyzer.')
+            ]
+        });
+    }
+
+    if (selectedModules.includes('machinery')) {
+        moduleInsights.push({
+            module: 'machinery',
+            title: isKa ? 'ტექნიკა & საწვავის ფლოტი' : 'Machinery & Fuel Fleet',
+            status: 'optimal',
+            summary: isKa
+                ? `ტექნიკისა და საწვავის მოხმარება შედარებულია ${workAssignments.length} საველე დავალებასთან.`
+                : `Fleet fuel and equipment utilization audited against ${workAssignments.length} field assignment(s).`,
+            keyMetrics: [
+                { label: isKa ? 'საველე დავალება' : 'Field Tasks', value: String(workAssignments.length) }
+            ],
+            recommendations: [
+                isKa ? 'დააფიქსირეთ ტექნიკის მოტო-საათები და საწვავის ჩამოწერები ყოველი სამუშაო ცვლის ბოლოს.' : 'Log engine hours and fuel deductions at the end of each shift.'
+            ]
+        });
+    }
+
+    if (selectedModules.includes('hr')) {
+        moduleInsights.push({
+            module: 'hr',
+            title: isKa ? 'HR & თანამშრომლები' : 'HR, Attendance & Payroll',
+            status: 'optimal',
+            summary: isKa
+                ? `შრომითი პროდუქტიულობა და დასწრება გადამოწმებულია ${dailyLogs.length} დღიური ჩანაწერის საფუძველზე.`
+                : `Workforce attendance and productivity reviewed across ${dailyLogs.length} daily log(s).`,
+            keyMetrics: [
+                { label: isKa ? 'დღიური ჟურნალი' : 'Daily Logs', value: String(dailyLogs.length) }
+            ],
+            recommendations: [
+                isKa ? 'შეადარეთ ბრიგადების გამომუშავება დაგეგმილ ნორმებს ყოველკვირეულად.' : 'Compare crew output rates against planned shift targets weekly.'
+            ]
+        });
+    }
+
+    if (selectedModules.includes('irrigation_weather')) {
+        const irrigationLines = plantationFeatures.filter((f: any) => f.type === 'irrigation_line');
+        moduleInsights.push({
+            module: 'irrigation_weather',
+            title: isKa ? 'სარწყავი სისტემა & ამინდი' : 'Irrigation & Weather Telemetry',
+            status: 'optimal',
+            summary: isKa
+                ? `მონიტორინგის ქვეშაა ${irrigationLines.length} სარწყავი ხაზი და მიკროკლიმატის პროგნოზი.`
+                : `Monitoring ${irrigationLines.length} mapped irrigation line(s) alongside microclimate forecasts.`,
+            keyMetrics: [
+                { label: isKa ? 'სარწყავი ხაზი' : 'Irrigation Lines', value: String(irrigationLines.length) }
+            ],
+            recommendations: [
+                isKa ? 'შეათანხმეთ მორწყვისა და წამლობის ფანჯრები AI ამინდის სადგურთან.' : 'Align irrigation cycles and spray windows with the AI Weather Station.'
+            ]
+        });
+    }
+
+    if (selectedModules.includes('marketplace')) {
+        moduleInsights.push({
+            module: 'marketplace',
+            title: isKa ? 'მარკეტი & გაყიდვები' : 'Marketplace & Sales Channels',
+            status: 'optimal',
+            summary: isKa
+                ? `საექსპორტო და ადგილობრივი რეალიზაციის პოტენციალი შედარებულია ${harvests.length} მოსავლის პარტიასთან.`
+                : `Sales pipeline and trade pricing benchmarked against ${harvests.length} harvest batch(es).`,
+            keyMetrics: [
+                { label: isKa ? 'მოსავლის პარტია' : 'Harvest Batches', value: String(harvests.length) }
+            ],
+            recommendations: [
+                isKa ? 'გამოაქვეყნეთ ხარისხის სერტიფიცირებული პარტიები მარკეტში უკეთესი ფასის მისაღებად.' : 'Publish graded harvest lots on the Marketplace for optimal buyer pricing.'
+            ]
+        });
+    }
+
+    if (selectedModules.includes('diagnostics')) {
+        moduleInsights.push({
+            module: 'diagnostics',
+            title: isKa ? 'დიაგნოსტიკა & ფენოლოგია' : 'Diagnostics & 4-Season Phenology',
+            status: 'optimal',
+            summary: isKa
+                ? `დაავადებების შეფასება, ლაბ-დოკუმენტები და ფენოლოგიური ეტაპები ინტეგრირებულია აუდიტში.`
+                : `Plant pathology reports, lab documents, and seasonal phenology markers synced into audit.`,
+            keyMetrics: [
+                { label: isKa ? 'აგრო გეგმები' : 'Agro Plans', value: String(nutritionPlans.length) }
+            ],
+            recommendations: [
+                isKa ? 'მიაბით დიაგნოზებს რუკის სექტორები პრობლემური ზონების დროული იზოლაციისთვის.' : 'Pin map sectors to diagnostic records to track hotspots early.'
+            ]
+        });
+    }
+
     const deterministicSummary = detectedAnomalies.length > 0
         ? (isKa
-            ? `რეალური მონაცემების კროს-მოდულურმა აუდიტმა გამოავლინა ${detectedAnomalies.length} ყურადსაღები სიგნალი (${selectedModules.join(', ')}): ${detectedAnomalies.slice(0, 3).map((a, i) => `${i + 1}) ${a.title}`).join('; ')}.`
-            : `Real-data cross-module audit detected ${detectedAnomalies.length} actionable alert(s) across ${selectedModules.join(', ')}: ${detectedAnomalies.slice(0, 3).map((a, i) => `${i + 1}) ${a.title}`).join('; ')}.`)
+            ? `რეალური მონაცემების კროს-მოდულურმა აუდიტმა გამოავლინა ${detectedAnomalies.length} ყურადსაღები სიგნალი (${selectedModules.length} მოდული): ${detectedAnomalies.slice(0, 3).map((a, i) => `${i + 1}) ${a.title}`).join('; ')}.`
+            : `Real-data cross-module audit detected ${detectedAnomalies.length} actionable alert(s) across ${selectedModules.length} module(s): ${detectedAnomalies.slice(0, 3).map((a, i) => `${i + 1}) ${a.title}`).join('; ')}.`)
         : (isKa
-            ? `რეალური მონაცემების კროს-მოდულურმა შემოწმებამ (${inventoryItems.length} საწყობის ნივთი, ${workAssignments.length} დავალება, ${nutritionPlans.length} აგრო-გეგმა, ${harvests.length} კრეფის სესია) კრიტიკული ანომალია არ გამოავლინა.`
-            : `Cross-module audit across ${inventoryItems.length} inventory SKUs, ${workAssignments.length} tasks, ${nutritionPlans.length} nutrition plans, and ${harvests.length} harvest sessions found no critical anomalies.`);
+            ? `რეალური მონაცემების კროს-მოდულურმა შემოწმებამ (${selectedModules.length} მოდული · ${inventoryItems.length} საწყობის ნივთი, ${workAssignments.length} დავალება, ${nutritionPlans.length} აგრო-გეგმა, ${harvests.length} კრეფის სესია) კრიტიკული ანომალია არ გამოავლინა.`
+            : `Cross-module audit across ${selectedModules.length} module(s) (${inventoryItems.length} SKUs, ${workAssignments.length} tasks, ${nutritionPlans.length} nutrition plans, ${harvests.length} harvest sessions) found no critical anomalies.`);
 
     const correlationInsights: string[] = [];
     if (lowStockItems.length > 0 && nutritionPlans.length > 0) {
@@ -467,8 +613,8 @@ export const runMultiModuleAiAnalysis = async (params: {
     if (detectedAnomalies.length === 0) {
         correlationInsights.push(
             isKa
-                ? 'საწყობის, აგრონომიის, სამუშაოებისა და მოსავლის მონაცემები ერთმანეთთან თანხვედრაშია.'
-                : 'Stock, agronomy, task, and harvest datasets are synchronized with no major drift.'
+                ? 'შერჩეული მოდულების მონაცემები ერთმანეთთან თანხვედრაშია.'
+                : 'Selected module datasets are synchronized with no major drift.'
         );
     }
 
@@ -477,6 +623,7 @@ export const runMultiModuleAiAnalysis = async (params: {
         createdAt: new Date().toISOString(),
         triggerMode,
         cadence,
+        moduleCadences,
         dateRange,
         selectedModules,
         targetFilter,

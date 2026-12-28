@@ -19,6 +19,8 @@ export interface AdaptiveBarItem {
     badgeClassName?: string;
 }
 
+type DensityTier = 'normal' | 'compact' | 'tight';
+
 interface AdaptiveOverflowBarProps {
     items: AdaptiveBarItem[];
     variant?: 'underline' | 'pills' | 'segmented' | 'toolbar';
@@ -29,6 +31,21 @@ interface AdaptiveOverflowBarProps {
     stretch?: boolean;
     /** Minimum items to keep visible if space allows */
     minVisible?: number;
+    /**
+     * When true, progressively shrinks padding/text -> icon-only BEFORE folding
+     * non-fitting items into the 3-line overflow menu. Full collapse happens only
+     * as the absolute last resort when space is exhausted.
+     */
+    progressiveCompact?: boolean;
+    /**
+     * For floating shrink-to-fit toolbars (w-auto): prevents self-shrinking feedback
+     * loops by measuring against `maxAvailableWidth` instead of the bar's own collapsed width.
+     */
+    fitContent?: boolean;
+    /** Explicit maximum width in pixels available to this bar when `fitContent` is true */
+    maxAvailableWidth?: number;
+    /** Dynamic horizontal reserve subtracted from window.innerWidth when `fitContent` is true */
+    viewportReservePx?: number;
 }
 
 export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
@@ -38,13 +55,22 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
     gap = 4,
     menuButtonTitle = 'More options',
     stretch = false,
-    minVisible = 1
+    minVisible = 1,
+    progressiveCompact,
+    fitContent = false,
+    maxAvailableWidth,
+    viewportReservePx
 }) => {
+    const useProgressive = progressiveCompact ?? variant === 'toolbar';
+
     const containerRef = useRef<HTMLDivElement>(null);
-    const measureRef = useRef<HTMLDivElement>(null);
+    const measureNormalRef = useRef<HTMLDivElement>(null);
+    const measureCompactRef = useRef<HTMLDivElement>(null);
+    const measureTightRef = useRef<HTMLDivElement>(null);
     const menuBtnRef = useRef<HTMLButtonElement>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
+    const [density, setDensity] = useState<DensityTier>('normal');
     const [visibleCount, setVisibleCount] = useState<number>(items.length);
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     const [dropdownCoords, setDropdownCoords] = useState<{ top: number; left: number; minWidth: number } | null>(null);
@@ -53,36 +79,113 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
         .map(it => `${it.id}:${it.label}:${it.badge ?? ''}:${it.active ? '1' : '0'}`)
         .join('|');
 
+    const getEffectiveGap = (tier: DensityTier) => {
+        if (tier === 'tight') return Math.max(1, Math.min(gap, 2));
+        if (tier === 'compact') return Math.max(2, Math.min(gap, 3));
+        return gap;
+    };
+
+    const measureRowWidths = (el: HTMLDivElement | null, tierGap: number) => {
+        if (!el) return { widths: [] as number[], total: Infinity };
+        const children = Array.from(el.children) as HTMLElement[];
+        if (children.length === 0) return { widths: [] as number[], total: 0 };
+        const widths = children.map(c => Math.ceil(c.getBoundingClientRect().width));
+        const total = widths.reduce((sum, w) => sum + w, 0) + tierGap * Math.max(0, widths.length - 1);
+        return { widths, total };
+    };
+
     const recalculate = useCallback(() => {
         const container = containerRef.current;
-        const measure = measureRef.current;
-        if (!container || !measure) return;
+        if (!container) return;
 
-        const containerWidth = container.clientWidth;
-        if (containerWidth <= 0) return;
+        // Determine true available space without falling into a shrink-to-fit loop
+        let availableWidth = container.clientWidth;
+        if (fitContent) {
+            if (typeof maxAvailableWidth === 'number' && maxAvailableWidth > 0) {
+                availableWidth = maxAvailableWidth;
+            } else if (typeof window !== 'undefined') {
+                const vw = window.innerWidth;
+                const reserve =
+                    typeof viewportReservePx === 'number'
+                        ? viewportReservePx
+                        : vw >= 1024
+                          ? 300
+                          : vw >= 640
+                            ? 200
+                            : 136;
+                availableWidth = Math.max(96, vw - reserve);
+            }
+        }
+        if (availableWidth <= 0) return;
 
-        const children = Array.from(measure.children) as HTMLElement[];
-        if (children.length === 0) {
+        const normalGap = getEffectiveGap('normal');
+        const normalMetrics = measureRowWidths(measureNormalRef.current, normalGap);
+        if (normalMetrics.widths.length === 0) {
+            setDensity('normal');
             setVisibleCount(0);
             return;
         }
 
-        const widths = children.map(el => Math.ceil(el.getBoundingClientRect().width));
-        const totalAll = widths.reduce((sum, w) => sum + w, 0) + gap * Math.max(0, widths.length - 1);
-
-        if (totalAll <= containerWidth - 2) {
+        // Tier 1: All items fit cleanly at normal full size
+        if (normalMetrics.total <= availableWidth - 2) {
+            setDensity('normal');
             setVisibleCount(items.length);
             return;
         }
 
-        // Reserve space for the 3-line hamburger trigger button on the left + gap
-        const menuReserve = variant === 'toolbar' ? 42 : 48;
-        const available = Math.max(0, containerWidth - menuReserve - gap - 4);
+        if (useProgressive) {
+            // Tier 2: Shrink padding & text slightly so ALL items stay visible without collapsing
+            const compactGap = getEffectiveGap('compact');
+            const compactMetrics = measureRowWidths(measureCompactRef.current, compactGap);
+            if (compactMetrics.total <= availableWidth - 2) {
+                setDensity('compact');
+                setVisibleCount(items.length);
+                return;
+            }
+
+            // Tier 3: Tight icon-only compact buttons so ALL items stay visible before folding any
+            const tightGap = getEffectiveGap('tight');
+            const tightMetrics = measureRowWidths(measureTightRef.current, tightGap);
+            if (tightMetrics.total <= availableWidth - 2) {
+                setDensity('tight');
+                setVisibleCount(items.length);
+                return;
+            }
+
+            // Tier 4: Even tight icon-only overflows — keep as many tight buttons visible as fit,
+            // and ONLY move the remaining tail into the 3-line menu.
+            const menuReserve = 36;
+            const availForItems = Math.max(0, availableWidth - menuReserve - tightGap - 2);
+            let used = 0;
+            let count = 0;
+            for (let i = 0; i < tightMetrics.widths.length; i++) {
+                const nextWidth = tightMetrics.widths[i] + (i > 0 ? tightGap : 0);
+                if (used + nextWidth <= availForItems) {
+                    used += nextWidth;
+                    count++;
+                } else {
+                    break;
+                }
+            }
+
+            setDensity('tight');
+            // Absolute last resort: full collapse (0 visible) ONLY when literally not even 1 compact icon fits
+            if (count === 0 && (tightMetrics.widths[0] ?? 32) > availForItems + 4) {
+                setVisibleCount(0);
+            } else {
+                setVisibleCount(Math.max(Math.min(minVisible, items.length), count));
+            }
+            return;
+        }
+
+        // Non-progressive standard Priority+ overflow (underline / pills / segmented tabs)
+        const menuReserve = variant === 'toolbar' ? 38 : 46;
+        const available = Math.max(0, availableWidth - menuReserve - normalGap - 4);
 
         let used = 0;
         let count = 0;
-        for (let i = 0; i < widths.length; i++) {
-            const nextWidth = widths[i] + (i > 0 ? gap : 0);
+        for (let i = 0; i < normalMetrics.widths.length; i++) {
+            const nextWidth = normalMetrics.widths[i] + (i > 0 ? normalGap : 0);
             if (used + nextWidth <= available) {
                 used += nextWidth;
                 count++;
@@ -92,13 +195,13 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
         }
 
         const clamped = Math.max(Math.min(minVisible, items.length), count);
-        // If even minVisible items overflow badly on ultra-narrow container, allow 0 visible (all in menu)
-        if (clamped === 1 && widths[0] > available + 16 && containerWidth < 120) {
+        setDensity('normal');
+        if (clamped === 1 && normalMetrics.widths[0] > available + 16 && availableWidth < 120) {
             setVisibleCount(0);
         } else {
             setVisibleCount(clamped);
         }
-    }, [items.length, gap, variant, minVisible]);
+    }, [items.length, gap, variant, minVisible, useProgressive, fitContent, maxAvailableWidth, viewportReservePx]);
 
     useLayoutEffect(() => {
         recalculate();
@@ -106,50 +209,52 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
 
     useEffect(() => {
         const container = containerRef.current;
-        const measure = measureRef.current;
+        const measureNormal = measureNormalRef.current;
         if (!container) return;
 
         const ro = new ResizeObserver(() => {
             recalculate();
         });
-        ro.observe(container);
-        if (measure) {
-            ro.observe(measure);
+        if (!fitContent) {
+            ro.observe(container);
+        }
+        if (measureNormal) {
+            ro.observe(measureNormal);
         }
 
-        // Also react to text mutations (e.g., browser auto-translate changing label widths)
+        const handleWinResize = () => recalculate();
+        window.addEventListener('resize', handleWinResize);
+
         let mo: MutationObserver | null = null;
-        if (measure && typeof MutationObserver !== 'undefined') {
+        if (measureNormal && typeof MutationObserver !== 'undefined') {
             mo = new MutationObserver(() => {
                 recalculate();
             });
-            mo.observe(measure, { subtree: true, childList: true, characterData: true });
+            mo.observe(measureNormal, { subtree: true, childList: true, characterData: true });
         }
 
-        // Also recalc after web fonts finish loading
         if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
             (document as any).fonts.ready.then(() => recalculate()).catch(() => {});
         }
 
         return () => {
             ro.disconnect();
+            window.removeEventListener('resize', handleWinResize);
             if (mo) mo.disconnect();
         };
-    }, [recalculate]);
+    }, [recalculate, fitContent]);
 
     const visibleItems = items.slice(0, visibleCount);
     const overflowItems = items.slice(visibleCount);
     const hasOverflow = overflowItems.length > 0;
     const hasActiveInOverflow = overflowItems.some(it => it.active);
 
-    // Close menu if overflow disappears
     useEffect(() => {
         if (!hasOverflow && isMenuOpen) {
             setIsMenuOpen(false);
         }
     }, [hasOverflow, isMenuOpen]);
 
-    // Position dropdown anchored to the left-side 3-line button via portal
     const updateDropdownPosition = useCallback(() => {
         const btn = menuBtnRef.current;
         if (!btn) return;
@@ -206,55 +311,69 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
         };
     }, [isMenuOpen, updateDropdownPosition]);
 
-    const getButtonClass = (item: AdaptiveBarItem, isMeasuring: boolean) => {
+    const getButtonClass = (item: AdaptiveBarItem, isMeasuring: boolean, tier: DensityTier) => {
         const baseStretch = !isMeasuring && stretch && !hasOverflow ? 'flex-1' : '';
 
         if (variant === 'underline') {
             const stateClass = item.active
                 ? item.activeClassName || 'border-emerald-600 text-emerald-700 bg-white'
                 : item.inactiveClassName || 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-50/70';
-            return `${baseStretch} py-3 px-3 flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${stateClass}`;
+            const padClass = tier === 'compact' ? 'py-2.5 px-2 text-[11px] gap-1' : 'py-3 px-3 text-xs gap-1.5';
+            return `${baseStretch} ${padClass} flex items-center justify-center font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${stateClass}`;
         }
 
         if (variant === 'segmented') {
             const stateClass = item.active
                 ? item.activeClassName || 'bg-white text-slate-900 shadow-xs font-semibold'
                 : item.inactiveClassName || 'text-slate-600 hover:text-slate-900 font-medium';
-            return `${baseStretch} py-1.5 px-2.5 text-xs rounded-md flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${stateClass}`;
+            const padClass = tier === 'compact' ? 'py-1 px-2 text-[11px] gap-1' : 'py-1.5 px-2.5 text-xs gap-1.5';
+            return `${baseStretch} ${padClass} rounded-md flex items-center justify-center transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${stateClass}`;
         }
 
         if (variant === 'toolbar') {
             const stateClass = item.active
                 ? item.activeClassName || 'bg-blue-600 text-white shadow-sm'
                 : item.inactiveClassName || 'hover:bg-slate-100 text-slate-600 hover:text-slate-900';
-            return `p-1.5 md:p-2 rounded-xl transition-all flex items-center justify-center gap-1 border border-transparent whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${stateClass}`;
+            const padClass =
+                tier === 'tight'
+                    ? 'p-1.5 rounded-lg text-[10px] gap-0.5'
+                    : tier === 'compact'
+                      ? 'px-1.5 py-1.5 rounded-xl text-[11px] font-semibold gap-1'
+                      : 'px-2 py-1.5 md:px-2.5 md:py-2 rounded-xl text-xs font-semibold gap-1.5';
+            return `${padClass} transition-all flex items-center justify-center border border-transparent whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${stateClass}`;
         }
 
-        // 'pills'
         const stateClass = item.active
             ? item.activeClassName || 'bg-slate-900 text-white border-slate-900'
             : item.inactiveClassName || 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900';
-        return `${baseStretch} px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${stateClass}`;
+        const padClass = tier === 'compact' ? 'px-2 py-1 text-[11px] gap-1' : 'px-3 py-1.5 text-xs gap-1.5';
+        return `${baseStretch} ${padClass} rounded-xl font-bold border flex items-center justify-center transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${stateClass}`;
     };
 
-    const renderButtonContent = (item: AdaptiveBarItem) => (
-        <>
-            {item.icon && <span className="shrink-0 flex items-center">{item.icon}</span>}
-            {(!item.compactToolbar || !item.icon) && <span>{item.label}</span>}
-            {item.badge !== undefined && item.badge !== null && item.badge !== '' && (
-                <span
-                    className={
-                        item.badgeClassName ||
-                        `text-[10px] font-bold tabular-nums px-1.5 py-0.2 rounded-md ${
-                            item.active ? 'bg-white/20 text-current' : 'bg-slate-200/80 text-slate-700'
-                        }`
-                    }
-                >
-                    {item.badge}
-                </span>
-            )}
-        </>
-    );
+    const renderButtonContent = (item: AdaptiveBarItem, tier: DensityTier) => {
+        const showLabel =
+            !item.icon ||
+            (tier === 'tight' ? false : !item.compactToolbar);
+
+        return (
+            <>
+                {item.icon && <span className="shrink-0 flex items-center">{item.icon}</span>}
+                {showLabel && <span>{item.label}</span>}
+                {item.badge !== undefined && item.badge !== null && item.badge !== '' && (
+                    <span
+                        className={
+                            item.badgeClassName ||
+                            `text-[9.5px] font-bold tabular-nums px-1 py-0.2 rounded-md ${
+                                item.active ? 'bg-white/20 text-current' : 'bg-slate-200/80 text-slate-700'
+                            }`
+                        }
+                    >
+                        {item.badge}
+                    </span>
+                )}
+            </>
+        );
+    };
 
     const menuButtonClass = (() => {
         if (variant === 'underline') {
@@ -272,7 +391,7 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
             }`;
         }
         if (variant === 'toolbar') {
-            return `relative p-1.5 md:p-2 rounded-xl flex items-center justify-center gap-1 border transition-colors shrink-0 cursor-pointer ${
+            return `relative ${density === 'tight' ? 'p-1.5 rounded-lg' : 'p-1.5 md:p-2 rounded-xl'} flex items-center justify-center gap-1 border transition-colors shrink-0 cursor-pointer ${
                 isMenuOpen || hasActiveInOverflow
                     ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
                     : 'bg-slate-100/90 hover:bg-slate-200/80 text-slate-700 border-slate-200/80'
@@ -285,27 +404,59 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
         }`;
     })();
 
+    const activeGap = getEffectiveGap(density);
+
     return (
         <div
             ref={containerRef}
-            className={`relative flex items-center min-w-0 w-full overflow-hidden ${className}`}
-            style={{ gap: `${gap}px` }}
+            className={`relative flex items-center min-w-0 ${fitContent ? 'w-max max-w-full' : 'w-full'} overflow-hidden ${className}`}
+            style={{ gap: `${activeGap}px` }}
         >
-            {/* Invisible measurement clone to read exact natural widths */}
+            {/* Invisible measurement strip: Normal tier */}
             <div
-                ref={measureRef}
+                ref={measureNormalRef}
                 aria-hidden="true"
-                className="absolute left-0 top-0 w-max invisible pointer-events-none flex items-center whitespace-nowrap"
-                style={{ gap: `${gap}px` }}
+                className="fixed -top-[9999px] left-0 w-max invisible pointer-events-none flex items-center whitespace-nowrap"
+                style={{ gap: `${getEffectiveGap('normal')}px` }}
             >
                 {items.map(item => (
-                    <div key={`measure-${item.id}`} className={getButtonClass(item, true)}>
-                        {renderButtonContent(item)}
+                    <div key={`m-n-${item.id}`} className={getButtonClass(item, true, 'normal')}>
+                        {renderButtonContent(item, 'normal')}
                     </div>
                 ))}
             </div>
 
-            {/* 3-line Hamburger Overflow Trigger on the LEFT side (only appears when items don't fit!) */}
+            {/* Invisible measurement strips for progressive compact & tight tiers */}
+            {useProgressive && (
+                <>
+                    <div
+                        ref={measureCompactRef}
+                        aria-hidden="true"
+                        className="fixed -top-[9999px] left-0 w-max invisible pointer-events-none flex items-center whitespace-nowrap"
+                        style={{ gap: `${getEffectiveGap('compact')}px` }}
+                    >
+                        {items.map(item => (
+                            <div key={`m-c-${item.id}`} className={getButtonClass(item, true, 'compact')}>
+                                {renderButtonContent(item, 'compact')}
+                            </div>
+                        ))}
+                    </div>
+                    <div
+                        ref={measureTightRef}
+                        aria-hidden="true"
+                        className="fixed -top-[9999px] left-0 w-max invisible pointer-events-none flex items-center whitespace-nowrap"
+                        style={{ gap: `${getEffectiveGap('tight')}px` }}
+                    >
+                        {items.map(item => (
+                            <div key={`m-t-${item.id}`} className={getButtonClass(item, true, 'tight')}>
+                                {renderButtonContent(item, 'tight')}
+                            </div>
+                        ))}
+                    </div>
+                </>
+            )}
+
+            {/* 3-line Hamburger Overflow Trigger on the LEFT side (only appears when even tight compact buttons cannot all fit) */}
             {hasOverflow && (
                 <button
                     ref={menuBtnRef}
@@ -326,7 +477,7 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
                 </button>
             )}
 
-            {/* Visible items that cleanly fit */}
+            {/* Visible items that cleanly fit at the chosen density tier */}
             {visibleItems.map(item => (
                 <button
                     key={item.id}
@@ -334,9 +485,9 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
                     disabled={item.disabled}
                     onClick={item.onClick}
                     title={item.title || item.label}
-                    className={getButtonClass(item, false)}
+                    className={getButtonClass(item, false, density)}
                 >
-                    {renderButtonContent(item)}
+                    {renderButtonContent(item, density)}
                 </button>
             ))}
 

@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { 
     User, PlantationFeature, Employee, InventoryItem, 
     HarvestEvent, Account, WorkAssignment, Listing, AppMode, NutritionPlan 
@@ -8,11 +9,13 @@ import {
     Tractor, Package, Banknote, Users, Sparkles, BookOpen, 
     ArrowRight, AlertCircle, ShoppingBag, 
     Activity, ChevronRight, ChevronUp, ChevronDown, Compass, Cpu,
-    Sprout, CheckSquare, ShieldAlert
+    Sprout, CheckSquare, ShieldAlert, MessageSquare
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { safeStorage } from '../services/storageService';
 import { ModuleSopGuideModal, MODULE_TO_SOP_ID } from './Help/ModuleSopGuideModal';
+import { HelpAiAssistantChat } from './Help/HelpAiAssistantChat';
+import type { ModuleAiChatContext } from '../utils/moduleAiSuggestions';
 
 export interface UserOnboardingStatus {
     isProfileVerified: boolean;
@@ -594,6 +597,21 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
         moduleId: AppMode;
     } | null>(null);
 
+    const [activeAiGuideModal, setActiveAiGuideModal] = useState<(ModuleAiChatContext & {
+        sopId: string;
+        icon: React.ReactNode;
+        color: string;
+    }) | null>(null);
+
+    useEffect(() => {
+        if (!activeAiGuideModal) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setActiveAiGuideModal(null);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [activeAiGuideModal]);
+
     const handleOpenFullSopManual = (sopId: string) => {
         try {
             sessionStorage.setItem('agrimap_focus_sop_id', sopId);
@@ -742,68 +760,81 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
         }
     ];
 
+    const sopBtnText = isKa ? 'ინსტრუქცია & SOP' : 'Guide & SOP';
+
     return (
-        <div className={`bg-white rounded-[2rem] sm:rounded-[2.5rem] border border-slate-200/80 shadow-sm transition-all duration-300 h-full ${isCollapsed ? 'p-4 pt-12 sm:p-6 sm:pt-12 lg:pt-6' : 'p-4 pt-12 sm:p-6 sm:pt-12 lg:p-8'}`}>
-            <div className={`flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all ${isCollapsed ? 'mb-0' : 'mb-5 sm:mb-6'}`}>
-                <div className="min-w-0">
+        <div
+            className={`bg-[#F4F7F5] dark:bg-[#0D1B15] rounded-[1.75rem] border border-[#DCE7E1] dark:border-[#213B30] shadow-sm transition-colors duration-200 w-full flex flex-col flex-1 min-h-full ${
+                isCollapsed ? 'p-4 sm:p-5' : 'p-4 sm:p-5 lg:p-6'
+            }`}
+        >
+            <div className={`flex flex-wrap items-start sm:items-center justify-between gap-3 pr-10 transition-all ${isCollapsed ? 'mb-0' : 'mb-4 sm:mb-5'}`}>
+                <div className="min-w-0 flex-1 basis-[220px]">
                     <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base sm:text-lg font-black text-slate-800 tracking-tight">
+                        <h3 className="font-extrabold text-[#14261E] dark:text-[#EFF7F3] tracking-tight leading-snug text-[clamp(15px,2.2cqi,19px)]">
                             {isKa ? 'სისტემის სრული მართვის პანელი' : 'System Command & Operations Center'}
                         </h3>
                         {isCollapsed && (
-                            <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                            <span className="text-xs font-semibold text-[#5E7368] dark:text-[#8CA89A] tabular-nums">
                                 · {systemModules.length} {isKa ? 'მოდული' : 'modules'}
                             </span>
                         )}
                     </div>
-                    <p className="text-xs text-slate-500 font-medium mt-0.5">
-                        {isKa 
-                            ? 'მართეთ აგრო-პლატფორმის ყველა მოდული და იხილეთ თითოეულის SOP გზამკვლევი პირდაპირ მთავარი დაფიდან' 
-                            : 'Manage every module of your agricultural enterprise and open each module’s SOP & visual guide directly from the dashboard'}
+                    <p className="text-[clamp(11px,1.45cqi,12.5px)] text-[#5E7368] dark:text-[#8CA89A] font-medium mt-0.5 leading-snug">
+                        {isKa
+                            ? 'ბარათზე დაწკაპუნება ხსნის მოდულს'
+                            : 'Click any card to open its module directly'}
                     </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0 lg:pr-36">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                         type="button"
                         onClick={() => handleOpenFullSopManual('sop-mod-01')}
-                        className="min-h-[38px] px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 font-bold text-xs transition-all flex items-center gap-1.5 border border-teal-200 cursor-pointer whitespace-nowrap shrink-0"
+                        className="h-8 px-3 rounded-lg bg-white dark:bg-[#14271F] hover:bg-[#EDF7F2] dark:hover:bg-[#1B352B] text-[#175B43] dark:text-[#B4E6CE] font-semibold text-[11.5px] transition-colors flex items-center gap-1.5 border border-[#CFE1D7] dark:border-[#28483A] hover:border-[#10B981] dark:hover:border-[#34D399] cursor-pointer whitespace-nowrap shrink-0"
                     >
-                        <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isKa ? 'სრული SOP სახელმძღვანელო' : 'Full SOP Manual'}</span>
+                        <span>{isKa ? 'სრული სახელმძღვანელო' : 'Full Manual'}</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={toggleCollapse}
                         id="collapse-control-panel-btn"
-                        className="min-h-[38px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all flex items-center gap-1.5 border border-slate-200 cursor-pointer active:scale-95 shadow-2xs whitespace-nowrap shrink-0"
+                        className="h-8 px-3 rounded-lg bg-white dark:bg-[#14271F] hover:bg-[#EDF7F2] dark:hover:bg-[#1B352B] text-[#234739] dark:text-[#C8E4D6] font-semibold text-[11.5px] transition-colors flex items-center gap-1 border border-[#CFE1D7] dark:border-[#28483A] hover:border-[#10B981] dark:hover:border-[#34D399] cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
                         title={isKa ? (isCollapsed ? 'პანელის გაშლა' : 'პანელის ჩაკეცვა') : (isCollapsed ? 'Expand panel' : 'Collapse panel')}
                         aria-expanded={!isCollapsed}
                     >
                         {isCollapsed ? (
                             <>
-                                <ChevronDown className="w-4 h-4 text-slate-600 shrink-0" />
+                                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                                 <span>{isKa ? 'გაშლა' : 'Expand'}</span>
                             </>
                         ) : (
-                            <>
-                                <ChevronUp className="w-4 h-4 text-slate-600 shrink-0" />
-                                <span>{isKa ? 'ჩაკეცვა' : 'Collapse'}</span>
-                            </>
+                            <span>{isKa ? 'ჩაკეცვა' : 'Collapse'}</span>
                         )}
                     </button>
                 </div>
             </div>
 
             {!isCollapsed && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-3.5">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-3 flex-1 content-start">
                     {systemModules.map((mod) => {
                         const sopId = MODULE_TO_SOP_ID[mod.id] || 'sop-mod-01';
                         const openModule = () => {
                             if (mod.id === 'profile' && onOpenProfile) onOpenProfile();
                             else if (mod.id === 'guide' && onOpenHelp) onOpenHelp();
                             else if (onNavigateMode) onNavigateMode(mod.id);
+                        };
+                        const openModuleAiGuide = (e: React.MouseEvent) => {
+                            e.stopPropagation();
+                            setActiveAiGuideModal({
+                                moduleId: mod.id,
+                                moduleTitle: mod.title,
+                                moduleDesc: mod.desc,
+                                sopId,
+                                icon: mod.icon,
+                                color: mod.color,
+                            });
                         };
                         const openSopGuide = (e: React.MouseEvent) => {
                             e.stopPropagation();
@@ -819,65 +850,70 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
                         return (
                             <div
                                 key={mod.id}
-                                className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 hover:bg-white border border-slate-200/90 hover:border-indigo-400 hover:shadow-md transition-all text-left group flex flex-col justify-between min-h-[154px]"
+                                className="relative p-3.5 rounded-2xl bg-white dark:bg-[#14271F] border border-[#DCE7E1] dark:border-[#244033] hover:border-[#10B981] dark:hover:border-[#34D399] hover:ring-1 hover:ring-[#10B981]/30 dark:hover:ring-[#34D399]/35 hover:shadow-[0_8px_24px_-8px_rgba(16,185,129,0.22)] dark:hover:shadow-[0_10px_28px_-8px_rgba(16,185,129,0.3)] transition-all duration-200 text-left group flex flex-col justify-between min-w-0 overflow-hidden"
                             >
-                                <div>
-                                    <div className="flex items-center justify-between gap-2 mb-2.5">
-                                        <button
-                                            type="button"
-                                            onClick={openModule}
-                                            className={`w-9 h-9 rounded-xl bg-gradient-to-tr ${mod.color} flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0 cursor-pointer`}
-                                            aria-label={mod.title}
+                                {/* Subtle Topographic Contour Lines Motif (Light & Dark Forest) */}
+                                <svg
+                                    aria-hidden="true"
+                                    viewBox="0 0 180 180"
+                                    fill="none"
+                                    className="pointer-events-none absolute -top-2 -right-2 w-40 h-40 text-[#E2EFE8] dark:text-[#214033] opacity-90 dark:opacity-80 group-hover:text-[#CBE6D8] dark:group-hover:text-[#2A5442] transition-colors duration-200"
+                                >
+                                    <circle cx="150" cy="30" r="34" stroke="currentColor" strokeWidth="1.15" />
+                                    <circle cx="150" cy="30" r="56" stroke="currentColor" strokeWidth="1.15" />
+                                    <circle cx="150" cy="30" r="78" stroke="currentColor" strokeWidth="1.15" />
+                                    <circle cx="150" cy="30" r="100" stroke="currentColor" strokeWidth="1.15" />
+                                    <circle cx="150" cy="30" r="122" stroke="currentColor" strokeWidth="1.15" />
+                                </svg>
+
+                                {/* Clickable Card Body -> Opens the Module Directly */}
+                                <button
+                                    type="button"
+                                    onClick={openModule}
+                                    title={isKa ? `გახსნა: ${mod.title}` : `Open ${mod.title}`}
+                                    className="relative z-10 w-full text-left cursor-pointer focus:outline-none space-y-2.5 min-w-0 flex-1"
+                                >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                        <div
+                                            className={`w-9 h-9 rounded-xl bg-gradient-to-tr ${mod.color} flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0`}
                                         >
                                             {mod.icon}
-                                        </button>
-
-                                        <div className="flex items-center gap-1.5 min-w-0">
-                                            <button
-                                                type="button"
-                                                onClick={openSopGuide}
-                                                className="min-h-[30px] px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200/90 hover:border-teal-600 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                                                title={isKa ? `${mod.title} — SOP და ვიზუალური გზამკვლევი` : `Open SOP & Visual Guide for ${mod.title}`}
-                                            >
-                                                <BookOpen className="w-3 h-3 shrink-0" />
-                                                <span>{isKa ? 'SOP' : 'SOP & Guide'}</span>
-                                            </button>
-                                            <span className="text-[11px] font-bold font-mono tabular-nums text-slate-500 truncate">
-                                                {mod.countValue}
-                                            </span>
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                            <h4 className="font-bold text-[12.5px] text-[#14261E] dark:text-[#EFF7F3] group-hover:text-[#0F7653] dark:group-hover:text-[#6EE7B7] transition-colors leading-snug line-clamp-2 break-words">
+                                                {mod.title}
+                                            </h4>
                                         </div>
                                     </div>
 
-                                    <button
-                                        type="button"
-                                        onClick={openModule}
-                                        className="w-full text-left cursor-pointer focus:outline-none"
-                                    >
-                                        <h4 className="font-black text-xs sm:text-[13px] text-slate-800 group-hover:text-indigo-600 transition-colors line-clamp-1">
-                                            {mod.title}
-                                        </h4>
-                                        <p className="text-[11px] text-slate-500 font-medium line-clamp-2 mt-0.5 leading-snug">
-                                            {mod.desc}
-                                        </p>
-                                    </button>
-                                </div>
+                                    {/* Concise Module Annotation */}
+                                    <p className="text-[11.5px] text-[#5B6E64] dark:text-[#8CA89A] font-medium line-clamp-2 leading-relaxed">
+                                        {mod.desc}
+                                    </p>
+                                </button>
 
-                                <div className="flex items-center justify-between gap-2 pt-2.5 mt-2.5 border-t border-slate-200/70">
-                                    <button
-                                        type="button"
-                                        onClick={openModule}
-                                        className="min-h-[30px] flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-indigo-600 transition-colors cursor-pointer"
-                                    >
-                                        <span>{isKa ? 'მართვა' : 'Manage'}</span>
-                                        <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                                    </button>
-
+                                {/* Bottom Row: SOP Instruction Button + Square AI Guide Chat Icon Button */}
+                                <div className="relative z-10 flex items-center gap-1.5 pt-3 mt-3">
                                     <button
                                         type="button"
                                         onClick={openSopGuide}
-                                        className="min-h-[30px] text-[10px] font-semibold text-teal-700 hover:text-teal-900 hover:underline transition-colors cursor-pointer whitespace-nowrap"
+                                        className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-white dark:bg-[#193127] hover:bg-[#EDF7F2] dark:hover:bg-[#203D31] text-[#145B42] dark:text-[#B4E6CE] border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#10B981] dark:hover:border-[#34D399] text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap overflow-hidden"
+                                        title={`${mod.title} — ${sopBtnText}`}
                                     >
-                                        {isKa ? 'ინსტრუქცია' : 'Guide'}
+                                        <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                                        <span translate="no" className="notranslate truncate">
+                                            {sopBtnText}
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={openModuleAiGuide}
+                                        className="w-8 h-8 rounded-lg bg-white dark:bg-[#193127] hover:bg-[#EDF7F2] dark:hover:bg-[#203D31] text-[#175B43] dark:text-[#B4E6CE] border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#10B981] dark:hover:border-[#34D399] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                                        title={isKa ? `${mod.title} — ხელოვნური ინტელექტი ასისტენტი და გზამკვლევი` : `AI Assistant & Guide for ${mod.title}`}
+                                        aria-label={isKa ? `${mod.title} — AI გზამკვლევი ჩატი` : `AI Guide Chat for ${mod.title}`}
+                                    >
+                                        <MessageSquare className="w-3.5 h-3.5" />
                                     </button>
                                 </div>
                             </div>
@@ -902,6 +938,50 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
                 onOpenFullSopManual={handleOpenFullSopManual}
                 onAskAiGuide={handleAskAiGuideForModule}
             />
+
+            {/* Module-Scoped "ხელოვნური ინტელექტი ასისტენტი და გზამკვლევი" Modal Window (Portaled to document.body to avoid stacking context / hero banner overlap) */}
+            {activeAiGuideModal && typeof document !== 'undefined' && createPortal(
+                <div
+                    className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/65"
+                    onClick={() => setActiveAiGuideModal(null)}
+                    role="dialog"
+                    aria-modal="true"
+                >
+                    <div
+                        className="w-full max-w-4xl max-h-[90dvh] flex flex-col"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <HelpAiAssistantChat
+                            language={language === 'ka' ? 'ka' : 'en'}
+                            currentUser={currentUser}
+                            focusedModule={{
+                                moduleId: activeAiGuideModal.moduleId,
+                                moduleTitle: activeAiGuideModal.moduleTitle,
+                                moduleDesc: activeAiGuideModal.moduleDesc,
+                            }}
+                            onNavigateMode={(mode) => {
+                                setActiveAiGuideModal(null);
+                                if (mode === 'profile' && onOpenProfile) onOpenProfile();
+                                else if (mode === 'guide' && onOpenHelp) onOpenHelp();
+                                else if (onNavigateMode) onNavigateMode(mode);
+                            }}
+                            onOpenSopGuide={() => {
+                                const target = activeAiGuideModal;
+                                setActiveAiGuideModal(null);
+                                setActiveSopModal({
+                                    sopId: target.sopId,
+                                    title: target.moduleTitle,
+                                    icon: target.icon,
+                                    color: target.color,
+                                    moduleId: target.moduleId as AppMode,
+                                });
+                            }}
+                            onClose={() => setActiveAiGuideModal(null)}
+                        />
+                    </div>
+                </div>,
+                document.body
+            )}
         </div>
     );
 };

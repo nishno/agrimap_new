@@ -24,7 +24,11 @@ import { getSphericalPolygonArea } from '../services/geospatialService';
 import { Popup } from 'react-leaflet';
 import L from 'leaflet';
 import { BriefcaseIcon, XIcon, CalendarDaysIcon, TractorIcon, XCircleIcon, ChevronRightIcon, PlusIcon, RefreshCwIcon, ClipboardDocumentIcon } from './Icons';
-import { SlidersHorizontal, Layers, FileSpreadsheet, MapPin, Tag, Sparkles, Calculator, CheckSquare, Square, DollarSign, Users, Clock, Download, ExternalLink, ScanLine, Map as MapLucide } from 'lucide-react';
+import {
+    SlidersHorizontal, Layers, FileSpreadsheet, MapPin, Tag, Sparkles, Calculator, CheckSquare, Square,
+    DollarSign, Users, Clock, Download, ExternalLink, ScanLine, Map as MapLucide,
+    Eye, EyeOff, PanelLeftClose, PanelLeftOpen, Plus, Copy, Briefcase, Calendar, FileText, Truck, Package, PenTool
+} from 'lucide-react';
 import { exportToExcel, exportToGoogleSheetsClipboard, exportToCsv } from '../utils/excelExporter';
 import { useAiAssistant } from '../hooks/useAiAssistant';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -35,6 +39,9 @@ import QrScannerModal from './QrScannerModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
 import { findMatchingEmployee } from '../utils/employeeMatching';
 import ResizableDivider from './common/ResizableDivider';
+import HiddenPanelsDock, { HiddenPanelDescriptor } from './common/HiddenPanelsDock';
+import MapContextMenu, { MapContextMenuItem, MapContextMenuState } from './common/MapContextMenu';
+import { MapWorkTaskModal } from './MapWorkTaskModal';
 import OperationalAreaLogModal from './OperationalAreaLogModal';
 import WorkDetailsModal from './WorkDetailsModal';
 import WorkVehiclesModal from './WorkVehiclesModal';
@@ -168,6 +175,63 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
     const [dayFilter, setDayFilter] = useState<'today' | 'past' | 'future' | 'choose' | 'all'>('all');
     const [startDate, setStartDate] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]);
     const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
+
+    // Collapsible / Eye-hideable top sub-panels + Full left-panel toggle + Map Context Menu & Pop-up Registration
+    const [isLeftPanelHidden, setIsLeftPanelHidden] = useState<boolean>(() => {
+        try { return safeStorage.getItem('field_cmd_left_panel_hidden') === 'true'; } catch { return false; }
+    });
+    const [hiddenSubPanels, setHiddenSubPanels] = useState<Record<'economics' | 'standing', boolean>>(() => {
+        try {
+            const raw = safeStorage.getItem('field_cmd_hidden_subpanels');
+            if (raw) return { economics: false, standing: false, ...JSON.parse(raw) };
+        } catch {}
+        return { economics: false, standing: false };
+    });
+    const [mapContextMenu, setMapContextMenu] = useState<MapContextMenuState | null>(null);
+    const [quickPopupModal, setQuickPopupModal] = useState<{
+        open: boolean;
+        mode: 'work' | 'task' | 'note';
+        coords?: { lat: number; lng: number };
+    }>({ open: false, mode: 'work' });
+
+    const toggleLeftPanelHidden = (nextVal?: boolean) => {
+        setIsLeftPanelHidden(prev => {
+            const next = typeof nextVal === 'boolean' ? nextVal : !prev;
+            try { safeStorage.setItem('field_cmd_left_panel_hidden', String(next)); } catch {}
+            return next;
+        });
+    };
+
+    useEffect(() => {
+        const fireResize = () => window.dispatchEvent(new Event('resize'));
+        const raf = requestAnimationFrame(fireResize);
+        const t1 = setTimeout(fireResize, 80);
+        const t2 = setTimeout(fireResize, 240);
+        return () => {
+            cancelAnimationFrame(raf);
+            clearTimeout(t1);
+            clearTimeout(t2);
+        };
+    }, [isLeftPanelHidden, terminalWidth, viewMode]);
+
+    const setSubPanelHidden = (key: 'economics' | 'standing', hidden: boolean) => {
+        setHiddenSubPanels(prev => {
+            const next = { ...prev, [key]: hidden };
+            try { safeStorage.setItem('field_cmd_hidden_subpanels', JSON.stringify(next)); } catch {}
+            return next;
+        });
+    };
+
+    const hiddenDockItems: HiddenPanelDescriptor[] = useMemo(() => {
+        const list: HiddenPanelDescriptor[] = [];
+        if (hiddenSubPanels.economics) {
+            list.push({ id: 'economics', label: isKa ? 'ეკონომიკა & OPEX შეჯამება' : 'Economics & OPEX Summary' });
+        }
+        if (hiddenSubPanels.standing) {
+            list.push({ id: 'standing', label: isKa ? 'მიმდინარე რეესტრი' : 'Active Standing Registry' });
+        }
+        return list;
+    }, [hiddenSubPanels, isKa]);
 
     // Assignments filtered by time range
     const dateFilteredAssignments = useMemo(() => {
@@ -581,68 +645,243 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
         });
     };
 
+    const openVehiclesForActiveWork = () => {
+        if (standingWork) {
+            setIsVehiclesModalOpen(true);
+        } else if (systemProps.workAssignments && systemProps.workAssignments.length > 0) {
+            setStandingWorkId(systemProps.workAssignments[0].id);
+            setIsVehiclesModalOpen(true);
+        } else {
+            const newWork: WorkAssignment = {
+                id: `work-reg-${Date.now()}`,
+                workName: isKa ? 'მიმდინარე საველე ოპერაცია' : 'Active Field Operation',
+                date: new Date().toISOString().split('T')[0],
+                status: 'in-progress',
+                taskType: 'Other',
+                employeeHours: [],
+                sectorIds: [],
+                assignedEmployeeIds: [],
+                assignedVehicles: [],
+                materialsUsed: []
+            };
+            systemProps.onSetWorkAssignments([newWork, ...(systemProps.workAssignments || [])]);
+            setStandingWorkId(newWork.id);
+            setIsVehiclesModalOpen(true);
+            toast.success(isKa ? 'ახალი რეესტრი შეიქმნა ავტომობილებისთვის' : 'Active registry initialized for vehicles');
+        }
+    };
+
+    const openMaterialsForActiveWork = () => {
+        if (standingWork) {
+            setIsMaterialsModalOpen(true);
+        } else if (systemProps.workAssignments && systemProps.workAssignments.length > 0) {
+            setStandingWorkId(systemProps.workAssignments[0].id);
+            setIsMaterialsModalOpen(true);
+        } else {
+            const newWork: WorkAssignment = {
+                id: `work-reg-${Date.now()}`,
+                workName: isKa ? 'მიმდინარე საველე ოპერაცია' : 'Active Field Operation',
+                date: new Date().toISOString().split('T')[0],
+                status: 'in-progress',
+                taskType: 'Other',
+                employeeHours: [],
+                sectorIds: [],
+                assignedEmployeeIds: [],
+                assignedVehicles: [],
+                materialsUsed: []
+            };
+            systemProps.onSetWorkAssignments([newWork, ...(systemProps.workAssignments || [])]);
+            setStandingWorkId(newWork.id);
+            setIsMaterialsModalOpen(true);
+            toast.success(isKa ? 'ახალი რეესტრი შეიქმნა მასალებისთვის' : 'Active registry initialized for materials');
+        }
+    };
+
+    const fieldMapContextItems: MapContextMenuItem[] = useMemo(() => {
+        const coords = mapContextMenu?.coordinates;
+        return [
+            {
+                id: 'field_add_registry_popup',
+                label: isKa ? 'ახალი რეესტრი / სამუშაო (Pop-up)' : 'New Registry / Work (Pop-up)',
+                description: isKa ? 'დაამატებს სამუშაოს ამ GPS წერტილზე' : 'Creates work registry at clicked GPS',
+                icon: <Briefcase className="w-4 h-4 text-amber-600" />,
+                onClick: () => setQuickPopupModal({ open: true, mode: 'work', coords })
+            },
+            {
+                id: 'field_add_task_popup',
+                label: isKa ? 'ახალი დავალება აქ' : 'Register Task Here',
+                icon: <Calendar className="w-4 h-4 text-blue-600" />,
+                onClick: () => setQuickPopupModal({ open: true, mode: 'task', coords })
+            },
+            {
+                id: 'field_add_note_popup',
+                label: isKa ? 'საველე შენიშვნა აქ' : 'Add Field Note Here',
+                icon: <FileText className="w-4 h-4 text-emerald-600" />,
+                onClick: () => setQuickPopupModal({ open: true, mode: 'note', coords })
+            },
+            {
+                id: 'field_qr_scanner',
+                label: isKa ? 'QR სკანერი (მუშები / მასალები)' : 'QR Scanner (Workers / Materials)',
+                icon: <ScanLine className="w-4 h-4 text-emerald-700" />,
+                onClick: () => setIsScannerOpen(true)
+            },
+            {
+                id: 'field_add_vehicles',
+                label: isKa ? 'ავტომობილების დამატება' : 'Add Vehicles & Fleet',
+                icon: <Truck className="w-4 h-4 text-emerald-600" />,
+                onClick: openVehiclesForActiveWork
+            },
+            {
+                id: 'field_add_materials',
+                label: isKa ? 'მასალების დამატება' : 'Add Materials & Stock',
+                icon: <Package className="w-4 h-4 text-amber-600" />,
+                onClick: openMaterialsForActiveWork
+            },
+            {
+                id: 'field_draw_zone',
+                label: isKa ? 'სამუშაო ზონის დახაზვა რუკაზე' : 'Draw Operational Work Zone',
+                icon: <PenTool className="w-4 h-4 text-indigo-600" />,
+                onClick: () => {
+                    setActiveDrawingTool({ tool: 'area', color: '#3b82f6', activeLayerId: 'operational-logs' });
+                    toast.info(isKa ? 'დახაზეთ სამუშაო ფართობი რუკაზე' : 'Draw work area polygon on map');
+                }
+            },
+            {
+                id: 'field_toggle_panel',
+                label: isDesktop
+                    ? (isLeftPanelHidden ? (isKa ? 'მარცხენა პანელის ჩვენება' : 'Show Left Panel') : (isKa ? 'მარცხენა პანელის დამალვა' : 'Hide Left Panel'))
+                    : (isKa ? 'რეესტრების პანელზე დაბრუნება' : 'Back to Registry Panel'),
+                icon: isLeftPanelHidden ? <PanelLeftOpen className="w-4 h-4 text-emerald-600" /> : <PanelLeftClose className="w-4 h-4 text-slate-600" />,
+                onClick: () => {
+                    if (isDesktop) toggleLeftPanelHidden();
+                    else setViewMode('panel');
+                }
+            },
+            ...(hiddenDockItems.length > 0
+                ? [
+                      {
+                          id: 'field_restore_subpanels',
+                          label: isKa ? `დამალული პანელების ჩვენება (${hiddenDockItems.length})` : `Restore Hidden Panels (${hiddenDockItems.length})`,
+                          icon: <Eye className="w-4 h-4 text-indigo-600" />,
+                          onClick: () => {
+                              const reset = { economics: false, standing: false };
+                              setHiddenSubPanels(reset);
+                              try { safeStorage.setItem('field_cmd_hidden_subpanels', JSON.stringify(reset)); } catch {}
+                              if (isDesktop && isLeftPanelHidden) toggleLeftPanelHidden(false);
+                          }
+                      }
+                  ]
+                : []),
+            {
+                id: 'field_copy_gps',
+                label: isKa ? 'GPS კოორდინატის კოპირება' : 'Copy GPS Coordinates',
+                icon: <Copy className="w-4 h-4 text-slate-500" />,
+                onClick: () => {
+                    if (!coords) return;
+                    navigator.clipboard?.writeText(`${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`);
+                    toast.success(isKa ? 'კოორდინატი დაკოპირდა' : 'Coordinates copied');
+                }
+            }
+        ];
+    }, [mapContextMenu, isKa, isDesktop, isLeftPanelHidden, hiddenDockItems.length, standingWork, systemProps.workAssignments]);
+
     return (
         <main className="flex-1 flex flex-col lg:flex-row overflow-hidden h-full w-full bg-[#f8fafc] relative">
-            {/* Panel View - side-by-side on PC, toggle on mobile/tablet */}
-            {(isDesktop || viewMode === 'panel') && (
-                <div 
+            {/* Panel View - side-by-side on PC (hideable), toggle on mobile/tablet */}
+            {((isDesktop && !isLeftPanelHidden) || (!isDesktop && viewMode === 'panel')) && (
+                <div
                     className={`h-full flex flex-col bg-white overflow-hidden flex-shrink-0 ${isDesktop ? 'border-r border-slate-200 shadow-xs' : 'w-full flex-1'}`}
                     style={{ width: isDesktop ? `${terminalWidth}px` : undefined }}
                 >
-                    {/* Fixed Header & Universal Economic & OPEX Summary */}
-                    <div className="p-4 sm:p-5 border-b border-slate-200 bg-white flex-shrink-0 z-20 space-y-3.5 shadow-sm">
-                        <div className="flex justify-between items-center gap-3">
-                            <div className="flex flex-col">
-                                <h1 className="text-xl sm:text-2xl font-black italic text-[#3b36db] tracking-tighter flex items-center gap-2">
-                                    FIELD <span className="text-[#3b36db]">COMMAND</span>
-                                </h1>
-                                <p className="text-[8.5px] font-bold text-slate-400 uppercase tracking-[0.2em]">
-                                    Personnel and Fleet Orchestration Terminal
-                                </p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                {/* Map vs Panel switcher toggle button (Tablet & Mobile only) */}
-                                <button 
-                                    type="button"
-                                    onClick={() => setViewMode('map')}
-                                    className="lg:hidden px-3.5 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-md flex items-center gap-2 transition-all active:scale-95 cursor-pointer border border-slate-700"
-                                    title={isKa ? "მხოლოდ რუკის ჩვენება" : "Switch to Map View"}
-                                >
-                                    <MapLucide className="w-4 h-4 text-emerald-400 shrink-0" />
-                                    <span>{isKa ? "მხოლოდ რუკა" : "Only Map"}</span>
-                                </button>
-
-                                <button 
-                                    type="button"
-                                    onClick={() => {
-                                        if (standingWork) {
-                                            setSelectedWorkForYieldModal(standingWork);
-                                        } else {
-                                            toast.info(isKa ? "რეესტრი არ არის არჩეული" : "No registry selected");
-                                        }
-                                    }}
-                                    className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-                                    title={isKa ? "არჩეული რეესტრის გახსნა" : "Open Selected Registry Details"}
-                                >
-                                    <ClipboardDocumentIcon className="w-4 h-4" />
-                                    <span>{isKa ? "რეესტრი" : "Registry"}</span>
-                                </button>
-                            </div>
+                    {/* Slim Unfrozen Header Bar */}
+                    <div className="px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0 z-20">
+                        <div className="flex flex-col min-w-0">
+                            <h1 className="text-base sm:text-lg font-bold text-[#3b36db] tracking-tight truncate leading-tight">
+                                {isKa ? 'ველი ბრძანება' : 'Field Command'}
+                            </h1>
+                            <p className="text-[10px] font-medium text-slate-400 truncate">
+                                {isKa ? 'პერსონალისა და ფლოტის ტერმინალი' : 'Personnel & Fleet Terminal'}
+                            </p>
                         </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            {/* Quick Register New Work Pop-up */}
+                            <button
+                                type="button"
+                                onClick={() => setQuickPopupModal({ open: true, mode: 'work' })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                                title={isKa ? 'ახალი რეესტრის / სამუშაოს დამატება' : 'Add New Work Registry'}
+                            >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">{isKa ? 'დამატება' : 'Add'}</span>
+                            </button>
 
-                        {/* Merged Universal Registry Economic & OPEX Summary */}
-                        <div className="bg-[#0f172a] text-white p-4 sm:p-5 rounded-2xl border border-slate-800 shadow-xl relative overflow-hidden">
-                            {/* Header with Title and Selection Reset/SelectAll */}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (standingWork) {
+                                        setSelectedWorkForYieldModal(standingWork);
+                                    } else {
+                                        toast.info(isKa ? 'რეესტრი არ არის არჩეული' : 'No registry selected');
+                                    }
+                                }}
+                                className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                title={isKa ? 'არჩეული რეესტრის გახსნა' : 'Open Selected Registry Details'}
+                            >
+                                <ClipboardDocumentIcon className="w-3.5 h-3.5" />
+                                <span>{isKa ? 'რეესტრი' : 'Registry'}</span>
+                            </button>
+
+                            {/* Map switcher toggle button (Tablet & Mobile only) */}
+                            <button
+                                type="button"
+                                onClick={() => setViewMode('map')}
+                                className="lg:hidden px-2.5 py-1.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                title={isKa ? 'მხოლოდ რუკის ჩვენება' : 'Switch to Map View'}
+                            >
+                                <MapLucide className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                <span>{isKa ? 'რუკა' : 'Map'}</span>
+                            </button>
+
+                            {/* Desktop Hide Left Panel Toggle */}
+                            <button
+                                type="button"
+                                onClick={() => toggleLeftPanelHidden(true)}
+                                className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+                                title={isKa ? 'პანელის დამალვა (სრული რუკა)' : 'Hide panel (full map)'}
+                            >
+                                <PanelLeftClose className="w-4 h-4" />
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Single Thin Eye-Dock Bar Showing Hidden Sub-Panels Count */}
+                    <HiddenPanelsDock
+                        hiddenPanels={hiddenDockItems}
+                        onRestorePanel={(id) => setSubPanelHidden(id as 'economics' | 'standing', false)}
+                        onRestoreAll={() => {
+                            const reset = { economics: false, standing: false };
+                            setHiddenSubPanels(reset);
+                            try { safeStorage.setItem('field_cmd_hidden_subpanels', JSON.stringify(reset)); } catch {}
+                        }}
+                        isKa={isKa}
+                    />
+
+                    {/* SINGLE SCROLLABLE BODY (Unfrozen top panels + Registry Records List) */}
+                    <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar p-4 space-y-4">
+                        {/* Sub-Panel 1: Universal Registry Economic & OPEX Summary (individually hideable via Eye icon) */}
+                        {!hiddenSubPanels.economics && (
+                        <div className="bg-[#0f172a] text-white p-4 sm:p-5 rounded-2xl border border-slate-800 shadow-lg relative overflow-hidden">
+                            {/* Header with Title, Selection Reset/SelectAll & Eye Hide Button */}
                             <div className="flex items-center justify-between gap-2 mb-3">
-                                <div className="flex items-center gap-2">
-                                    <div className="h-7 w-7 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <div className="h-7 w-7 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0">
                                         <Calculator className="h-4 w-4" />
                                     </div>
-                                    <div>
-                                        <h4 className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-200">
+                                    <div className="min-w-0">
+                                        <h4 className="text-[10px] font-black uppercase tracking-[0.12em] text-slate-200 truncate">
                                             {isKa ? "რეესტრის ეკონომიკა & OPEX შეჯამება" : "Registry Economics & OPEX Summary"}
                                         </h4>
-                                        <p className="text-[8.5px] font-medium text-slate-400">
+                                        <p className="text-[9px] font-medium text-slate-400 truncate tabular-nums">
                                             {aggregatedRegistryStats.isSelectedOnly 
                                                 ? (isKa ? `არჩეულია: ${aggregatedRegistryStats.count} / ${aggregatedRegistryStats.totalAvailable} რეესტრი` : `Selected: ${aggregatedRegistryStats.count} of ${aggregatedRegistryStats.totalAvailable} Registries`)
                                                 : (isKa ? `ყველა რეესტრი (${aggregatedRegistryStats.count} ჩანაწერი)` : `All Active Registries (${aggregatedRegistryStats.count} in view)`)
@@ -650,7 +889,7 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                                         </p>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 shrink-0">
                                     {selectedWorkIds.length > 0 ? (
                                         <button
                                             type="button"
@@ -670,6 +909,14 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                                             {isKa ? "ყველას მონიშვნა" : "Select All"}
                                         </button>
                                     )}
+                                    <button
+                                        type="button"
+                                        onClick={() => setSubPanelHidden('economics', true)}
+                                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                                        title={isKa ? 'OPEX პანელის დამალვა' : 'Hide OPEX summary panel'}
+                                    >
+                                        <EyeOff className="w-3.5 h-3.5" />
+                                    </button>
                                 </div>
                             </div>
 
@@ -801,9 +1048,24 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                                 </button>
                             </div>
                         </div>
+                        )}
 
-                        {/* ACTIVE STANDING REGISTRY INSPECTION BAR (Replaces database sync engine setting) */}
+                        {/* Sub-Panel 2: ACTIVE STANDING REGISTRY INSPECTION BAR (individually hideable via Eye icon) */}
+                        {!hiddenSubPanels.standing && (
                         <div className="bg-gradient-to-r from-indigo-50/95 via-blue-50/80 to-slate-50 border border-indigo-200/90 rounded-2xl p-3 sm:p-3.5 shadow-sm space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 pb-1 border-b border-indigo-100/80">
+                                <span className="text-[10px] font-bold text-indigo-900 uppercase tracking-wider">
+                                    {isKa ? "მიმდინარე რეესტრი" : "Active Standing Registry"}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setSubPanelHidden('standing', true)}
+                                    className="p-1 rounded-lg text-indigo-400 hover:text-indigo-800 hover:bg-indigo-100/80 transition-colors cursor-pointer"
+                                    title={isKa ? 'ამ პანელის დამალვა' : 'Hide active registry panel'}
+                                >
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
                             <div className="flex items-center justify-between gap-3">
                                 <div className="flex items-center gap-2.5 min-w-0">
                                     <div className="h-9 w-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm shadow-indigo-300">
@@ -952,10 +1214,9 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                                 </button>
                             </div>
                         </div>
-                    </div>
+                        )}
 
-                    {/* Scrollable Missions List */}
-                    <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar p-4 sm:p-5">
+                        {/* Missions & Registry Records List (scrolls seamlessly with top panels!) */}
                         <SystemManagementPlanner 
                             {...systemProps} 
                             onSetHighlightedFeatureId={setHighlightedFeatureId} 
@@ -1079,49 +1340,65 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                 }}
             />
 
-            {/* Resizable Divider on PC Desktop */}
-            <ResizableDivider 
-                direction="horizontal" 
-                currentSize={terminalWidth} 
-                onResize={setTerminalWidth} 
-                minSize={320} 
-                maxSize={typeof window !== 'undefined' ? Math.max(window.innerWidth - 300, 750) : 850} 
-                storageKey="tasks_terminal_width" 
-                isKa={isKa} 
-                className="hidden lg:flex" 
-            />
+            {/* Resizable Divider on PC Desktop (only when left panel is visible) */}
+            {!isLeftPanelHidden && (
+                <ResizableDivider
+                    direction="horizontal"
+                    currentSize={terminalWidth}
+                    onResize={setTerminalWidth}
+                    minSize={320}
+                    maxSize={typeof window !== 'undefined' ? Math.max(window.innerWidth - 300, 750) : 850}
+                    storageKey="tasks_terminal_width"
+                    isKa={isKa}
+                    className="hidden lg:flex"
+                />
+            )}
 
-            {/* Map Area - side-by-side on PC, full toggle on mobile/tablet */}
+            {/* Map Area - side-by-side on PC (or full screen if panel hidden), full toggle on mobile/tablet */}
             {(isDesktop || viewMode === 'map') && (
                 <div className="w-full lg:w-auto h-full flex-1 flex flex-col relative overflow-hidden bg-slate-200 min-w-0">
+                    {/* Floating Restore Left Panel Button on Desktop when hidden */}
+                    {isDesktop && isLeftPanelHidden && (
+                        <div className="absolute top-4 left-4 z-[1005]">
+                            <button
+                                type="button"
+                                onClick={() => toggleLeftPanelHidden(false)}
+                                className="px-3.5 py-2.5 bg-slate-900/95 hover:bg-black text-white rounded-2xl shadow-xl flex items-center gap-2 border border-slate-700/80 backdrop-blur-md text-xs font-semibold cursor-pointer whitespace-nowrap"
+                            >
+                                <PanelLeftOpen className="w-4 h-4 text-emerald-400 shrink-0" />
+                                <span>{isKa ? 'პანელის ჩვენება' : 'Show Panel'}</span>
+                            </button>
+                        </div>
+                    )}
+
                     {/* Floating Return to Panel Button when in Map View (Mobile / Tablet only) */}
                     <div className="lg:hidden absolute top-4 left-4 z-[1005]">
                         <button
                             type="button"
                             onClick={() => setViewMode('panel')}
-                            className="px-4 py-2.5 bg-slate-900/95 hover:bg-black text-white rounded-2xl shadow-2xl flex items-center gap-2 border border-slate-700/80 backdrop-blur-md active:scale-95 transition-all text-xs font-black uppercase tracking-wider cursor-pointer"
+                            className="px-4 py-2.5 bg-slate-900/95 hover:bg-black text-white rounded-2xl shadow-2xl flex items-center gap-2 border border-slate-700/80 backdrop-blur-md active:scale-95 transition-all text-xs font-semibold cursor-pointer"
                             title={isKa ? "პანელზე დაბრუნება" : "Back to Panel"}
                         >
                             <BriefcaseIcon size={16} className="text-emerald-400 shrink-0" />
-                            <span>{isKa ? 'პანელზე დაბრუნება' : 'Back to Panel'}</span>
+                            <span>{isKa ? 'პანელი' : 'Back to Panel'}</span>
                         </button>
                     </div>
-                <input 
-                    type="file" 
-                    ref={fileInputRef} 
-                    onChange={handleFileChange} 
-                    className="hidden" 
+                <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleFileChange}
+                    className="hidden"
                     accept=".json"
                 />
                 {/* Top Controls */}
-                <div className="absolute top-4 md:top-6 left-4 md:left-6 right-4 md:right-6 z-[1000] flex items-center justify-start pointer-events-none">
+                <div className={`absolute top-4 md:top-6 ${isDesktop && isLeftPanelHidden ? 'left-44' : 'left-4 md:left-6'} right-4 md:right-6 z-[1000] flex items-center justify-start pointer-events-none transition-all`}>
                     <div className="flex items-center gap-2 md:gap-3 p-1.5 md:p-2 bg-white border border-slate-200 rounded-2xl shadow-xl pointer-events-auto">
                         <div className="flex items-center gap-2 md:gap-3 px-3 md:px-4 py-1.5 md:py-2 bg-white rounded-xl">
                             <CalendarDaysIcon className="h-4 w-4 md:h-5 md:w-5 text-[#3b36db]" />
-                            <input 
-                                type="date" 
-                                value={logDate} 
-                                onChange={e => setLogDate(e.target.value)} 
+                            <input
+                                type="date"
+                                value={logDate}
+                                onChange={e => setLogDate(e.target.value)}
                                 className="font-black text-slate-800 outline-none text-xs md:text-sm bg-transparent"
                             />
                         </div>
@@ -1152,7 +1429,7 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                 </div>
 
                 <div className="flex-1 relative">
-                     <MapComponent 
+                     <MapComponent
                         {...mapProps}
                         showSearch={false}
                         onSelectFeature={() => {}}
@@ -1162,6 +1439,9 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                         onSetActiveDrawingTool={setActiveDrawingTool}
                         operationalLogs={systemProps.operationalLogs}
                         onOperationalLogClick={handleOpLogClick}
+                        onMapContextMenu={(screenPoint, coords) => {
+                            setMapContextMenu({ x: screenPoint.x, y: screenPoint.y, coordinates: coords });
+                        }}
                     >
                         {opLogPopup && (
                             <Popup position={opLogPopup.latlng} eventHandlers={{ remove: () => setOpLogPopup(null) }} className="harvest-log-popup">
@@ -1239,6 +1519,13 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                             </Popup>
                         )}
                     </MapComponent>
+
+                    <MapContextMenu
+                        state={mapContextMenu}
+                        title={isKa ? 'ველის ბრძანების რუკის მენიუ' : 'Field Command Map Menu'}
+                        items={fieldMapContextItems}
+                        onClose={() => setMapContextMenu(null)}
+                    />
                 </div>
             </div>
             )}
@@ -1351,6 +1638,102 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                         };
                         systemProps.onSetWorkAssignments([...systemProps.workAssignments, completeTask]);
                         toast.success(isKa ? "AI რეკომენდებული მისია დაემატა ტერმინალში!" : "AI recommended mission added to terminal!");
+                    }}
+                />
+            )}
+
+            {/* Direct Map Registry / Task / Note Registration Pop-up (same as Dashboard) */}
+            {quickPopupModal.open && (
+                <MapWorkTaskModal
+                    isOpen={quickPopupModal.open}
+                    onClose={() => setQuickPopupModal(prev => ({ ...prev, open: false }))}
+                    coordinates={quickPopupModal.coords}
+                    initialMode={quickPopupModal.mode}
+                    employees={systemProps.employees || []}
+                    isKa={isKa}
+                    onSaveWork={(workData) => {
+                        const markerId = workData.createMapMarker ? `work-marker-${Date.now()}` : undefined;
+                        if (markerId && workData.coordinates && mapProps.onFeatureDrawn) {
+                            (mapProps.onFeatureDrawn as any)('checkpoint', [workData.coordinates.lat, workData.coordinates.lng], undefined, {
+                                id: markerId,
+                                name: workData.workName,
+                                monitoringType: 'work',
+                                taskType: workData.taskType,
+                                source: 'tasks',
+                                status: 'pending',
+                                priority: workData.priority,
+                                color: workData.color || '#f59e0b',
+                                notes: workData.notes,
+                                organizationId: activeOrgId || 'personal'
+                            });
+                        }
+                        const newWork: WorkAssignment = {
+                            id: `work-reg-${Date.now()}`,
+                            workName: workData.workName,
+                            date: workData.date,
+                            status: 'planned',
+                            assignedEmployeeIds: workData.assignedEmployeeIds || [],
+                            employeeHours: (workData.assignedEmployeeIds || []).map(id => ({ employeeId: id, hours: workData.plannedHours || 4 })),
+                            materialsUsed: [],
+                            assignedVehicles: [],
+                            notes: workData.notes,
+                            source: 'tasks',
+                            complexity: (workData.assignedEmployeeIds?.length || 0) > 1 ? 'team' : 'solo',
+                            plannedTime: workData.plannedHours || 4,
+                            sectorIds: markerId ? [markerId] : [],
+                            taskType: workData.taskType || 'Other'
+                        };
+                        systemProps.onSetWorkAssignments([newWork, ...(systemProps.workAssignments || [])]);
+                        setStandingWorkId(newWork.id);
+                        toast.success(isKa ? 'ახალი რეესტრი დაემატა და მოინიშნა რუკაზე!' : 'Work registry created & pinned to map!');
+                    }}
+                    onSaveTask={(taskData) => {
+                        const markerId = taskData.createMapMarker ? `task-marker-${Date.now()}` : undefined;
+                        if (markerId && taskData.coordinates && mapProps.onFeatureDrawn) {
+                            (mapProps.onFeatureDrawn as any)('checkpoint', [taskData.coordinates.lat, taskData.coordinates.lng], undefined, {
+                                id: markerId,
+                                name: taskData.title,
+                                monitoringType: 'task',
+                                source: 'planner',
+                                status: 'pending',
+                                priority: taskData.priority,
+                                color: taskData.color || '#3b82f6',
+                                notes: taskData.notes,
+                                organizationId: activeOrgId || 'personal'
+                            });
+                        }
+                        const newTask: WorkAssignment = {
+                            id: `work-${Date.now()}`,
+                            workName: taskData.title,
+                            date: `${taskData.dueDate}T${taskData.dueTime || '09:00'}:00`,
+                            status: 'planned',
+                            assignedEmployeeIds: taskData.assignedEmployeeId ? [taskData.assignedEmployeeId] : [],
+                            employeeHours: [],
+                            notes: taskData.notes,
+                            source: 'planner',
+                            complexity: 'solo',
+                            plannedTime: 1,
+                            sectorIds: markerId ? [markerId] : [],
+                            taskType: 'Other'
+                        };
+                        systemProps.onSetWorkAssignments([newTask, ...(systemProps.workAssignments || [])]);
+                        setStandingWorkId(newTask.id);
+                        toast.success(isKa ? 'დავალება დაემატა რეესტრში და რუკაზე!' : 'Task registered & pinned to map!');
+                    }}
+                    onSaveNote={(noteData) => {
+                        if (noteData.createMapMarker && noteData.coordinates && mapProps.onFeatureDrawn) {
+                            (mapProps.onFeatureDrawn as any)('note', [noteData.coordinates.lat, noteData.coordinates.lng], undefined, {
+                                id: `note-marker-${Date.now()}`,
+                                name: noteData.title,
+                                monitoringType: 'note',
+                                source: 'tasks',
+                                priority: noteData.priority,
+                                color: noteData.color || '#10b981',
+                                notes: noteData.content,
+                                organizationId: activeOrgId || 'personal'
+                            });
+                        }
+                        toast.success(isKa ? 'შენიშვნა დასმულია რუკაზე!' : 'Field note pinned to map!');
                     }}
                 />
             )}

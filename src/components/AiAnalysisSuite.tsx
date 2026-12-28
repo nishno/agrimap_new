@@ -8,9 +8,13 @@ import {
     ChevronDown,
     ChevronUp,
     ClipboardList,
+    Copy,
+    Crosshair,
     FileText,
     Info,
     Loader2,
+    Map as MapIcon,
+    MapPin,
     Plus,
     RefreshCw,
     Save,
@@ -23,6 +27,7 @@ import {
     UserCheck,
     X
 } from 'lucide-react';
+import { Marker } from 'react-leaflet';
 import { toast } from 'sonner';
 import type { NutritionPlan, User } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -37,6 +42,8 @@ import {
     type SavedAgroAnalysisRecord
 } from '../services/clinicalAnalysisService';
 import AdaptiveOverflowBar from './common/AdaptiveOverflowBar';
+import MapComponent, { type MapComponentProps } from './MapComponent';
+import MapContextMenu, { type MapContextMenuState } from './common/MapContextMenu';
 
 export interface AiAnalysisSuiteProps {
     mode?: 'full' | 'compact';
@@ -44,6 +51,7 @@ export interface AiAnalysisSuiteProps {
     activeOrgId?: string;
     currentUser?: User | null;
     sectorOptions?: string[];
+    mapProps?: MapComponentProps;
     onClose?: () => void;
     onAddTask?: (task: any) => void;
     onAddNutritionPlan?: (plan: NutritionPlan) => void | Promise<void>;
@@ -94,6 +102,7 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
     activeOrgId = '',
     currentUser = null,
     sectorOptions = [],
+    mapProps,
     onAddNutritionPlan,
     onRequestConsultation
 }) => {
@@ -117,6 +126,11 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [aiError, setAiError] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+    // Interactive Diagnostics Map Sector / GPS Picker State
+    const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
+    const [pinnedCoords, setPinnedCoords] = useState<{ lat: number; lng: number } | null>(null);
+    const [diagMapContextMenu, setDiagMapContextMenu] = useState<MapContextMenuState | null>(null);
 
     // Explicit AI-Generated Plan Section
     const [aiRawResult, setAiRawResult] = useState<any>(null);
@@ -1053,17 +1067,60 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                            {isKa ? 'სექტორი / ნაკვეთი' : 'Target Sector / Plot'}
-                                        </label>
-                                        <input
-                                            type="text"
-                                            list="clinical-sector-options"
-                                            value={targetSector}
-                                            onChange={e => setTargetSector(e.target.value)}
-                                            placeholder={isKa ? 'აირჩიეთ ან ჩაწერეთ სექტორი' : 'Select or type sector'}
-                                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                                        />
+                                        <div className="flex items-center justify-between gap-2 mb-1">
+                                            <label className="block text-[11px] font-semibold text-slate-600">
+                                                {isKa ? 'სექტორი / რუკის ლოკაცია' : 'Target Sector / Map Location'}
+                                            </label>
+                                            {mapProps && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsMapPickerOpen(true)}
+                                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer whitespace-nowrap"
+                                                >
+                                                    <MapPin size={12} />
+                                                    <span>{isKa ? 'რუკიდან მიბმა' : 'Pin on Map'}</span>
+                                                </button>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="text"
+                                                list="clinical-sector-options"
+                                                value={targetSector}
+                                                onChange={e => setTargetSector(e.target.value)}
+                                                placeholder={isKa ? 'აირჩიეთ სექტორი ან მონიშნეთ რუკაზე' : 'Select sector or pin on map'}
+                                                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                                            />
+                                            {mapProps && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsMapPickerOpen(true)}
+                                                    title={isKa ? 'რუკის გახსნა სექტორის ან GPS-ის მისაბმელად' : 'Open map to attach sector or GPS'}
+                                                    className={`p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                                                        pinnedCoords
+                                                            ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                                                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                                                    }`}
+                                                >
+                                                    <MapIcon size={15} />
+                                                </button>
+                                            )}
+                                        </div>
+                                        {pinnedCoords && (
+                                            <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-emerald-700 font-mono tabular-nums">
+                                                <span className="truncate">
+                                                    GPS: {pinnedCoords.lat.toFixed(5)}, {pinnedCoords.lng.toFixed(5)}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setPinnedCoords(null)}
+                                                    className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                                                    title={isKa ? 'წაშლა' : 'Clear'}
+                                                >
+                                                    <X size={12} />
+                                                </button>
+                                            </div>
+                                        )}
                                         <datalist id="clinical-sector-options">
                                             {sectorOptions.map(opt => (
                                                 <option key={opt} value={opt} />
@@ -1579,6 +1636,166 @@ export const AiAnalysisSuite: React.FC<AiAnalysisSuiteProps> = ({
                     </div>
                 )}
             </div>
+
+            {/* Interactive Floating Diagnostics Map Modal (Sector & GPS Attachment + Right-Click/Long-Press Menu) */}
+            {isMapPickerOpen && mapProps && (
+                <div className="fixed inset-0 z-[7000] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 animate-fade-in">
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-4xl h-[82vh] flex flex-col overflow-hidden">
+                        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-white shrink-0">
+                            <div className="min-w-0">
+                                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                                    <MapPin size={16} className="text-emerald-600 shrink-0" />
+                                    <span className="truncate">
+                                        {isKa ? 'სექტორის ან ლოკაციის მიბმა დიაგნოზზე' : 'Attach Sector or GPS Location to Diagnosis'}
+                                    </span>
+                                </h3>
+                                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                    {isKa
+                                        ? 'დააწკაპუნეთ სექტორზე ან ნებისმიერ წერტილზე · მარჯვენა კლიკით ან ხანგრძლივი შეხებით გახსენით მენიუ.'
+                                        : 'Click a sector or any map point · Right-click or long-press for Diagnostics menu.'}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsMapPickerOpen(false)}
+                                className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+
+                        <div className="flex-1 relative min-h-0 bg-slate-100">
+                            <MapComponent
+                                {...mapProps}
+                                showSearch={true}
+                                onSelectFeature={(featureId) => {
+                                    if (!featureId) return;
+                                    const feat = (mapProps.plantationFeatures || []).find((f) => f.id === featureId);
+                                    if (feat?.name) {
+                                        setTargetSector(feat.name);
+                                        toast.success(
+                                            isKa
+                                                ? `სექტორი მიება დიაგნოზს: ${feat.name}`
+                                                : `Sector attached: ${feat.name}`
+                                        );
+                                    }
+                                }}
+                                onMapClick={(ll) => {
+                                    setPinnedCoords({ lat: ll.lat, lng: ll.lng });
+                                    const coordTag = `${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;
+                                    setTargetSector((prev) => {
+                                        const clean = prev.replace(/\s*\(GPS:[^)]*\)/g, '').trim();
+                                        return clean ? `${clean} (GPS: ${coordTag})` : `GPS: ${coordTag}`;
+                                    });
+                                    toast.success(
+                                        isKa
+                                            ? `ლოკაცია მიება: ${coordTag}`
+                                            : `Location pinned: ${coordTag}`
+                                    );
+                                }}
+                                onMapContextMenu={(pt, coords) => {
+                                    setDiagMapContextMenu({ x: pt.x, y: pt.y, coordinates: coords });
+                                }}
+                            >
+                                {pinnedCoords && (
+                                    <Marker position={[pinnedCoords.lat, pinnedCoords.lng]} />
+                                )}
+                            </MapComponent>
+                        </div>
+
+                        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+                            <div className="text-xs text-slate-600 truncate">
+                                <span className="font-semibold text-slate-900">{isKa ? 'მიბმული:' : 'Attached:'}</span>{' '}
+                                {targetSector || (isKa ? 'ჯერ არ არის არჩეული' : 'None selected')}
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsMapPickerOpen(false)}
+                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                            >
+                                {isKa ? 'დადასტურება' : 'Confirm Location'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Diagnostics Right-Click / Long-Press Contextual Map Menu */}
+            <MapContextMenu
+                state={diagMapContextMenu}
+                title={isKa ? 'დიაგნოსტიკის მენიუ' : 'Diagnostics Map Menu'}
+                onClose={() => setDiagMapContextMenu(null)}
+                items={[
+                    {
+                        id: 'attach_gps',
+                        label: isKa ? 'ამ წერტილის მიბმა დიაგნოზზე' : 'Attach This Point to Diagnosis',
+                        icon: <Crosshair className="w-4 h-4 text-emerald-600" />,
+                        onClick: () => {
+                            const coords = diagMapContextMenu?.coordinates;
+                            if (!coords) return;
+                            setPinnedCoords(coords);
+                            const coordTag = `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`;
+                            setTargetSector((prev) => {
+                                const clean = prev.replace(/\s*\(GPS:[^)]*\)/g, '').trim();
+                                return clean ? `${clean} (GPS: ${coordTag})` : `GPS: ${coordTag}`;
+                            });
+                            setIsMapPickerOpen(false);
+                            toast.success(isKa ? `GPS მიება დიაგნოზს: ${coordTag}` : `GPS attached: ${coordTag}`);
+                        }
+                    },
+                    {
+                        id: 'switch_disease',
+                        label: isKa ? 'დაავადების შეფასება' : 'Disease Assessment',
+                        icon: <Stethoscope className="w-4 h-4 text-emerald-600" />,
+                        onClick: () => {
+                            setActiveTab('disease');
+                            setIsMapPickerOpen(false);
+                        }
+                    },
+                    {
+                        id: 'switch_document',
+                        label: isKa ? 'დოკუმენტები & ლაბ-ანალიზი' : 'Documents & Lab Analysis',
+                        icon: <FileText className="w-4 h-4 text-indigo-600" />,
+                        onClick: () => {
+                            setActiveTab('document');
+                            setIsMapPickerOpen(false);
+                        }
+                    },
+                    {
+                        id: 'switch_photo',
+                        label: isKa ? 'ფოტო-ინსპექტირება' : 'Photo Inspection',
+                        icon: <Camera className="w-4 h-4 text-teal-600" />,
+                        onClick: () => {
+                            setActiveTab('agro_image');
+                            setIsMapPickerOpen(false);
+                        }
+                    },
+                    ...(onRequestConsultation
+                        ? [
+                              {
+                                  id: 'book_agro',
+                                  label: isKa ? 'აგრონომის კონსულტაცია' : 'Request Agronomist',
+                                  icon: <UserCheck className="w-4 h-4 text-emerald-700" />,
+                                  onClick: () => {
+                                      setIsMapPickerOpen(false);
+                                      onRequestConsultation();
+                                  }
+                              }
+                          ]
+                        : []),
+                    {
+                        id: 'copy_gps',
+                        label: isKa ? 'GPS კოორდინატის კოპირება' : 'Copy GPS Coordinates',
+                        icon: <Copy className="w-4 h-4 text-slate-500" />,
+                        onClick: () => {
+                            const coords = diagMapContextMenu?.coordinates;
+                            if (!coords) return;
+                            navigator.clipboard?.writeText(`${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}`);
+                            toast.success(isKa ? 'კოორდინატი დაკოპირდა' : 'Coordinates copied');
+                        }
+                    }
+                ]}
+            />
         </div>
     );
 };

@@ -122,108 +122,108 @@ export const ChooseYourGoalWidget: React.FC<ChooseYourGoalWidgetProps> = ({
     };
 
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between relative overflow-hidden">
+        <div className="bg-white dark:bg-[#14271F] p-5 sm:p-6 rounded-2xl shadow-sm border border-[#DCE7E1] dark:border-[#244033] hover:border-[#10B981] dark:hover:border-[#34D399] transition-colors h-full flex flex-col justify-between relative overflow-hidden">
             {/* Top Glow Accent */}
-            <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-50/50 rounded-full blur-2xl pointer-events-none -mr-6 -mt-6" />
+            <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-50/50 dark:bg-emerald-500/5 rounded-full blur-2xl pointer-events-none -mr-6 -mt-6" />
 
-            <div>
+            <div className="min-w-0">
                 {/* Header with Title & Goal Badges */}
-                <div className="flex items-start justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shadow-sm">
+                <div className="flex items-start justify-between gap-2.5 mb-4 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-[#193127] border border-emerald-100 dark:border-[#2B4B3C] flex items-center justify-center text-emerald-700 dark:text-emerald-300 shrink-0">
                             <BuildingStorefrontIcon size={18} />
                         </div>
-                        <div>
-                            <h3 className="text-[11px] font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
+                        <div className="min-w-0">
+                            <h3 className="text-xs font-bold text-slate-900 dark:text-[#EFF7F3] tracking-tight truncate">
                                 {t('dash.widget.choose_goal')}
                             </h3>
-                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                            <p className="text-[11px] font-medium text-slate-500 dark:text-[#8CA89A] truncate">
                                 {t('goal.subtitle')}
                             </p>
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                        <span className="px-2.5 py-1 bg-indigo-100/70 text-indigo-800 rounded-xl text-[9px] font-black uppercase tracking-wider border border-indigo-200">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="px-2 py-0.5 bg-emerald-50 dark:bg-[#193127] text-emerald-800 dark:text-emerald-300 rounded-lg text-[10px] font-semibold border border-emerald-200 dark:border-[#2B4B3C] whitespace-nowrap">
                             {currentUser?.primaryGoal?.replace('_', ' ') || 'Goal Hub'}
                         </span>
                     </div>
                 </div>
 
                 {/* Goal Selector Switcher Tabs */}
-                <div className="flex items-center gap-1.5 p-1 bg-slate-50 rounded-2xl border border-slate-100 mb-5 overflow-x-auto no-scrollbar">
+                <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-50 dark:bg-[#0F1F18] rounded-xl border border-slate-200/80 dark:border-[#244033] mb-4">
                     <button
                         type="button"
                         onClick={() => handleSelectGoal('MANAGE_COMPANY')}
-                        className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all min-w-0 max-w-full cursor-pointer ${
                             activeGoalTab === 'MANAGE_COMPANY'
-                                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-100'
-                                : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                                ? 'bg-emerald-700 dark:bg-emerald-600 text-white shadow-sm'
+                                : 'text-slate-600 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-[#193127]'
                         }`}
                     >
-                        <BuildingStorefrontIcon size={14} />
-                        <span>{t('goal.tab.org')}</span>
+                        <BuildingStorefrontIcon size={13} className="shrink-0" />
+                        <span className="truncate">{t('goal.tab.org')}</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => handleSelectGoal('OFFER_SERVICE')}
-                        className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all min-w-0 max-w-full cursor-pointer ${
                             activeGoalTab === 'OFFER_SERVICE'
-                                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-100'
-                                : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                                ? 'bg-emerald-700 dark:bg-emerald-600 text-white shadow-sm'
+                                : 'text-slate-600 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-[#193127]'
                         }`}
                     >
-                        <BriefcaseIcon size={14} />
-                        <span>{t('goal.tab.service')}</span>
+                        <BriefcaseIcon size={13} className="shrink-0" />
+                        <span className="truncate">{t('goal.tab.service')}</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => handleSelectGoal('BUY_PRODUCTS')}
-                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all min-w-0 max-w-full cursor-pointer ${
                             activeGoalTab === 'BUY_PRODUCTS'
-                                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-100'
-                                : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                                ? 'bg-emerald-700 dark:bg-emerald-600 text-white shadow-sm'
+                                : 'text-slate-600 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-[#193127]'
                         }`}
                         title="Buy Products & Produce"
                     >
-                        <ShoppingBagIcon size={14} />
-                        <span>{t('goal.tab.buyer')}</span>
+                        <ShoppingBagIcon size={13} className="shrink-0" />
+                        <span className="truncate">{t('goal.tab.buyer')}</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => handleSelectGoal('BECOME_AGENT')}
-                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all min-w-0 max-w-full cursor-pointer ${
                             activeGoalTab === 'BECOME_AGENT'
-                                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-100'
-                                : 'text-slate-500 hover:text-slate-800 hover:bg-white/60'
+                                ? 'bg-emerald-700 dark:bg-emerald-600 text-white shadow-sm'
+                                : 'text-slate-600 dark:text-[#94B2A3] hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-[#193127]'
                         }`}
                         title="Agro-Agent / Contractor"
                     >
-                        <UserGroupIcon size={14} />
-                        <span>{t('goal.tab.agent')}</span>
+                        <UserGroupIcon size={13} className="shrink-0" />
+                        <span className="truncate">{t('goal.tab.agent')}</span>
                     </button>
                 </div>
 
                 {/* TAB CONTENT: 1. CREATE / JOIN ORGANIZATION */}
                 {activeGoalTab === 'MANAGE_COMPANY' && (
-                    <div className="space-y-4 animate-in fade-in duration-200">
+                    <div className="space-y-3 animate-in fade-in duration-200">
                         {/* Two Quick Action Cards */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             {/* Create Org Card */}
-                            <div className="p-4 bg-indigo-50/40 rounded-2xl border border-indigo-100/80 flex flex-col justify-between hover:bg-indigo-50/70 transition-all">
+                            <div className="p-3.5 bg-[#F6FAF8] dark:bg-[#193127] rounded-xl border border-[#DCE7E1] dark:border-[#2B4B3C] hover:border-[#10B981] dark:hover:border-[#34D399] flex flex-col justify-between transition-colors">
                                 <div>
                                     <div className="flex items-center gap-2 mb-1">
-                                        <div className="p-1.5 bg-indigo-600 text-white rounded-lg">
+                                        <div className="p-1.5 bg-emerald-700 dark:bg-emerald-600 text-white rounded-lg shrink-0">
                                             <PlusIcon size={12} />
                                         </div>
-                                        <h4 className="text-xs font-black text-slate-800 uppercase tracking-tight">
+                                        <h4 className="text-xs font-bold text-slate-900 dark:text-[#EFF7F3] tracking-tight">
                                             {t('goal.create_org.title')}
                                         </h4>
                                     </div>
-                                    <p className="text-[10px] text-slate-500 font-medium leading-relaxed mt-1">
+                                    <p className="text-[11px] text-slate-600 dark:text-[#94B2A3] leading-relaxed mt-1">
                                         {t('goal.create_org.desc')}
                                     </p>
                                 </div>

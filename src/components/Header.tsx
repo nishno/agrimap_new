@@ -594,21 +594,21 @@ const Header: React.FC<HeaderProps> = ({
       <header
         className={`hidden lg:flex relative flex-shrink-0 h-14 items-center justify-between gap-6 px-6 z-[2400] border-b transition-colors ${
           isDark
-            ? 'bg-slate-950 border-slate-800 text-slate-100'
-            : 'bg-white border-slate-200 text-slate-900'
+            ? 'bg-[#11231B] border-[#234033] text-[#ECF4F0]'
+            : 'bg-white border-[#DCE7E1] text-slate-900'
         }`}
       >
-        {/* Zone 1 (Left): Back / Active Module Title + Company Context Switcher */}
-        <div className="flex items-center gap-3 min-w-0">
+        {/* Zone 1 (Left): Symmetrical Active Module Button + Separated Organization Switcher */}
+        <div className="flex items-center gap-2 min-w-0">
           {canGoBack && onGoBack && (
             <button
               type="button"
               onClick={onGoBack}
               title={previousScreenLabel ? `${isKa ? 'უკან' : 'Back'}: ${previousScreenLabel}` : undefined}
-              className={`h-9 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 isDark
-                  ? 'border-slate-800 text-slate-300 hover:bg-slate-800'
-                  : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  ? 'bg-[#152921] border-[#264638] text-[#C8E4D6] hover:border-[#34D399] hover:bg-[#1B352B]'
+                  : 'bg-white border-[#D6E3DC] text-slate-700 hover:border-emerald-500 hover:bg-emerald-50/50'
               }`}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -616,32 +616,49 @@ const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          <div className="flex items-center gap-2 min-w-0">
-            <h2 className="text-sm font-semibold truncate whitespace-nowrap">
-              {activeModuleTitle || (isKa ? 'სამუშაო სივრცე' : 'Workspace')}
-            </h2>
+          {/* Clickable Module / Dashboard Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenHomepage) onOpenHomepage();
+              else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'dashboard' }));
+            }}
+            title={isKa ? 'მთავარ დაფაზე გადასვლა' : 'Go to Dashboard'}
+            className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              isDark
+                ? 'bg-[#152921] border-[#264638] text-[#EFF7F3] hover:border-[#34D399] hover:bg-[#1B352B]'
+                : 'bg-[#F4F7F5] border-[#D6E3DC] text-[#14261E] hover:border-emerald-500 hover:bg-emerald-50/60'
+            }`}
+          >
+            <Leaf className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="truncate max-w-[180px]">
+              {activeModuleTitle || (isKa ? 'დაფა' : 'Dashboard')}
+            </span>
+          </button>
 
-            {!isGuest && activeOrgName && (
-              <>
-                <span className="text-slate-300 dark:text-slate-700 select-none" aria-hidden="true">
-                  /
-                </span>
-                <button
-                  type="button"
-                  onClick={onOpenTicketManager}
-                  className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors max-w-[240px] cursor-pointer ${
-                    isDark
-                      ? 'text-slate-300 hover:bg-slate-800'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                  title={isKa ? 'კომპანიის შეცვლა' : 'Switch organization'}
-                >
-                  <span className="truncate">{activeOrgName}</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                </button>
-              </>
-            )}
-          </div>
+          {/* Distinct Visual Separation for Organization / Enterprise Switcher */}
+          {!isGuest && activeOrgName && (
+            <>
+              <span
+                className={`h-5 w-px shrink-0 mx-0.5 ${isDark ? 'bg-[#264638]' : 'bg-[#DCE7E1]'}`}
+                aria-hidden="true"
+              />
+              <button
+                type="button"
+                onClick={onOpenTicketManager}
+                className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-colors max-w-[230px] cursor-pointer whitespace-nowrap ${
+                  isDark
+                    ? 'bg-[#152921] border-[#264638] text-[#B4E6CE] hover:border-[#34D399] hover:bg-[#1B352B]'
+                    : 'bg-white border-[#D6E3DC] text-[#175B43] hover:border-emerald-500 hover:bg-emerald-50/50'
+                }`}
+                title={isKa ? 'კომპანიის / სამუშაო სივრცის შეცვლა' : 'Switch organization / workspace'}
+              >
+                <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="truncate">{activeOrgName}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
+              </button>
+            </>
+          )}
         </div>
 
         {/* Zone 2 (Center-Right): Quiet Search Bar Trigger */}
@@ -651,15 +668,15 @@ const Header: React.FC<HeaderProps> = ({
             onClick={onOpenGlobalSearch}
             className={`hidden xl:flex items-center gap-2 h-9 px-3.5 rounded-lg border text-xs w-64 transition-colors cursor-pointer ${
               isDark
-                ? 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
-                : 'bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300'
+                ? 'bg-[#152921] border-[#264638] text-[#8CA89A] hover:border-[#34D399]'
+                : 'bg-[#F4F7F5] border-[#D6E3DC] text-slate-500 hover:border-emerald-500'
             }`}
           >
             <Search className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate flex-1 text-left">
               {isKa ? 'ძიება მოდულებში...' : 'Search workspace...'}
             </span>
-            <kbd className="text-[10px] font-mono text-slate-400">⌘K</kbd>
+            <kbd className="text-[10px] font-mono opacity-75">⌘K</kbd>
           </button>
         )}
 

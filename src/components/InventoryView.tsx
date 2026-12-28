@@ -41,6 +41,13 @@ import QrScannerModal, { ScannerCategory, ParsedScanResult } from './QrScannerMo
 import MaterialQrGeneratorModal from './MaterialQrGeneratorModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
 import AdaptiveOverflowBar from './common/AdaptiveOverflowBar';
+import {
+    ThematicWidgetHub,
+    ThematicWorkspaceBar,
+    type ThematicWidgetItem,
+    type ThematicQuickAction,
+    type ThematicTone
+} from './common/ThematicWidgetHub';
 
 
 export interface StockViewProps {
@@ -357,9 +364,20 @@ const INITIAL_SUB_STOCKS: SubStock[] = [
 ];
 
 type StockMainSection = 'main_stock' | 'yield' | 'machinery' | 'orders' | 'bureaucracy';
+type StockHubWidget =
+    | 'hub'
+    | 'catalog'
+    | 'substocks'
+    | 'charges'
+    | 'yield'
+    | 'refrigerator'
+    | 'machinery'
+    | 'orders'
+    | 'bureaucracy';
 
 const StockView: React.FC<StockViewProps> = (props) => {
     const { onAddToDashboard, currentUserPermissions, currentUser, inventoryItems = [], harvestEvents = [], plantationFeatures = [], machinery = [], harvestEntries = [], employees = [] } = props;
+    const [activeHubWidget, setActiveHubWidget] = useState<StockHubWidget>('hub');
     const [mainSection, setMainSection] = useState<StockMainSection>('main_stock');
     const [yieldSubTab, setYieldSubTab] = useState<'produce' | 'sales' | 'refrigerator' | 'archive' | 'ledger'>('produce');
     const [mainStockSubTab, setMainStockSubTab] = useState<'catalog' | 'substocks' | 'charges'>('catalog');
@@ -825,153 +843,342 @@ const StockView: React.FC<StockViewProps> = (props) => {
 
     const totalFleetAndAssetsCount = (machinery?.length || 0) + dashboardStats.assetCount;
 
+    const directChargesCount = useMemo(() => {
+        return (props.stockTransactions || []).filter(tx => tx.type === 'DEDUCTION').length;
+    }, [props.stockTransactions]);
+
+    const coldStorageLotCount = useMemo(() => {
+        return inventoryItems.filter(i => !i.isPrivate && (i.status === 'COLD_STORAGE_RETURNED' || isHarvestedProduceItem(i))).length;
+    }, [inventoryItems]);
+
+    const openWarehouseWidget = useCallback((widget: StockHubWidget) => {
+        setActiveHubWidget(widget);
+        if (widget === 'catalog') {
+            setMainSection('main_stock');
+            setMainStockSubTab('catalog');
+        } else if (widget === 'substocks') {
+            setMainSection('main_stock');
+            setMainStockSubTab('substocks');
+        } else if (widget === 'charges') {
+            setMainSection('main_stock');
+            setMainStockSubTab('charges');
+        } else if (widget === 'yield') {
+            setMainSection('yield');
+            setYieldSubTab('produce');
+        } else if (widget === 'refrigerator') {
+            setMainSection('yield');
+            setYieldSubTab('refrigerator');
+        } else if (widget === 'machinery') {
+            setMainSection('machinery');
+        } else if (widget === 'orders') {
+            setMainSection('orders');
+        } else if (widget === 'bureaucracy') {
+            setMainSection('bureaucracy');
+        }
+    }, []);
+
+    const warehouseWidgets: ThematicWidgetItem[] = useMemo(() => [
+        {
+            id: 'catalog',
+            title: isKa ? 'მასალების კატალოგი' : 'Materials Catalog',
+            subtitle: isKa
+                ? 'სასუქები, პესტიციდები, თესლები და ოპერაციული მარაგები'
+                : 'Fertilizers, pesticides, seeds & operational SKUs',
+            metric: dashboardStats.itemCount,
+            metricSub: formatCurrency(dashboardStats.totalValue),
+            icon: <Box className="w-5 h-5" />,
+            tone: 'slate',
+            onClick: () => openWarehouseWidget('catalog')
+        },
+        {
+            id: 'substocks',
+            title: isKa ? 'ქვესაწყობები და ბაზები' : 'Sub-Stocks & Field Depots',
+            subtitle: isKa
+                ? 'დაკავშირებული საველე საწყობები და მარაგების განაწილება'
+                : 'Linked field depots & location inventory tracking',
+            metric: subStocks.length,
+            metricSub: isKa ? 'აქტიური ბაზა' : 'Active depots',
+            icon: <Warehouse className="w-5 h-5" />,
+            tone: 'indigo',
+            onClick: () => openWarehouseWidget('substocks')
+        },
+        {
+            id: 'charges',
+            title: isKa ? 'პირდაპირი ჩამოწერები' : 'Direct Charges & Audit',
+            subtitle: isKa
+                ? 'მასალების ხარჯვა, ჩამოწერის ლოგი და მცირე მარაგის სიგნალები'
+                : 'Stock deductions, usage log & low-stock alerts',
+            metric: directChargesCount,
+            metricSub: dashboardStats.lowStockCount > 0
+                ? (isKa ? `${dashboardStats.lowStockCount} მცირე მარაგი` : `${dashboardStats.lowStockCount} low stock`)
+                : (isKa ? 'მარაგები ნორმაშია' : 'Stock levels OK'),
+            icon: <ClipboardCheck className="w-5 h-5" />,
+            tone: 'rose',
+            onClick: () => openWarehouseWidget('charges')
+        },
+        {
+            id: 'yield',
+            title: isKa ? 'მოსავალი და რეალიზაცია' : 'Harvest Yield & Sales',
+            subtitle: isKa
+                ? 'მოკრეფილი პროდუქცია, გაყიდვები, არქივი და ლაივ ჟურნალი'
+                : 'Harvested produce, commercial sales, archive & ledger',
+            metric: dashboardStats.produceCount,
+            metricSub: formatCurrency(publicYieldValue),
+            icon: <LeafIcon className="w-5 h-5" />,
+            tone: 'emerald',
+            onClick: () => openWarehouseWidget('yield')
+        },
+        {
+            id: 'refrigerator',
+            title: isKa ? 'მაცივარი (Cold Storage)' : 'Cold Storage Chambers',
+            subtitle: isKa
+                ? 'სამაცივრე კამერები, პარტიების შენახვა და დაბრუნებები'
+                : 'Cooling chambers, batch preservation & lot returns',
+            metric: coldStorageLotCount,
+            metricSub: isKa ? 'პარტია' : 'Lots tracked',
+            icon: <Snowflake className="w-5 h-5" />,
+            tone: 'sky',
+            onClick: () => openWarehouseWidget('refrigerator')
+        },
+        {
+            id: 'machinery',
+            title: isKa ? 'ტექნიკა და აქტივები' : 'Fleet & Fixed Assets',
+            subtitle: isKa
+                ? 'სასოფლო ტექნიკა, ხელსაწყოები და ძირითადი საშუალებები'
+                : 'Machinery fleet, tools & capital equipment',
+            metric: totalFleetAndAssetsCount,
+            metricSub: formatCurrency(dashboardStats.assetValue),
+            icon: <TractorIcon className="w-5 h-5" />,
+            tone: 'amber',
+            onClick: () => openWarehouseWidget('machinery')
+        },
+        {
+            id: 'orders',
+            title: isKa ? 'შეკვეთები და შესყიდვები' : 'Purchase Orders & Vendors',
+            subtitle: isKa
+                ? 'აქტიური შეკვეთები, წინასწარი ჯავშნები და მომწოდებლები'
+                : 'Active POs, pre-orders & supplier directory',
+            metric: activeOrdersCount,
+            metricSub: isKa ? 'მიმდინარე' : 'Active POs',
+            icon: <ShoppingBagIcon className="w-5 h-5" />,
+            tone: 'teal',
+            onClick: () => openWarehouseWidget('orders')
+        },
+        {
+            id: 'bureaucracy',
+            title: isKa ? 'დოკუმენტები და ბიუროკრატია' : 'Documents & Archive',
+            subtitle: isKa
+                ? 'ზედნადებები, ინვოისები, საწყობის საბუთები და ფოლდერები'
+                : 'Waybills, invoices, stock certificates & folders',
+            metric: isKa ? 'საბუთი' : 'Docs',
+            icon: <Folder className="w-5 h-5" />,
+            tone: 'violet',
+            onClick: () => openWarehouseWidget('bureaucracy')
+        }
+    ], [
+        isKa,
+        dashboardStats,
+        formatCurrency,
+        subStocks.length,
+        directChargesCount,
+        publicYieldValue,
+        coldStorageLotCount,
+        totalFleetAndAssetsCount,
+        activeOrdersCount,
+        openWarehouseWidget
+    ]);
+
+    const warehouseQuickActions: ThematicQuickAction[] = useMemo(() => [
+        {
+            id: 'quick_intake',
+            title: isKa ? 'სწრაფი მიღება (უკატეგორიო ინბოქსი)' : 'Quick Stock Intake (Uncategorized Inbox)',
+            subtitle: isKa
+                ? 'სწრაფად დაამატეთ შემოსული მასალები შემდგომი დახარისხებისთვის'
+                : 'Drop incoming materials fast into the intake inbox',
+            icon: <PackagePlus className="w-4 h-4" />,
+            tone: 'amber',
+            trailingText: uncategorizedItems.length > 0
+                ? (isKa ? `${uncategorizedItems.length} დასალაგებელი` : `${uncategorizedItems.length} pending`)
+                : undefined,
+            onClick: () => setIsQuickDropOpen(true)
+        },
+        {
+            id: 'inter_transfer',
+            title: isKa ? 'საწყობთაშორისი გადატანა' : 'Inter-Stock Transfer',
+            subtitle: isKa
+                ? 'მასალების გადაადგილება ცენტრალურსა და ქვესაწყობებს შორის'
+                : 'Move materials between central warehouse and field depots',
+            icon: <ArrowRightLeft className="w-4 h-4" />,
+            tone: 'indigo',
+            onClick: () => handleOpenTransfer()
+        },
+        {
+            id: 'qr_scanner',
+            title: isKa ? 'QR / შტრიხკოდის სკანერი' : 'QR & Barcode Scanner',
+            subtitle: isKa
+                ? 'მყისიერი მიღება ან ჩამოწერა კამერით და სკანერით'
+                : 'Instant stock intake or deduction via scanner',
+            icon: <ScanLine className="w-4 h-4" />,
+            tone: 'emerald',
+            onClick: () => {
+                setScannerCategory('auto');
+                setIsScanModalOpen(true);
+            }
+        },
+        {
+            id: 'qr_labels',
+            title: isKa ? 'QR ეტიკეტების გენერატორი' : 'QR Label Generator',
+            subtitle: isKa
+                ? 'დაბეჭდეთ ეტიკეტები მასალების, ტექნიკისა და პარტიებისთვის'
+                : 'Print QR labels for materials, fleet & produce lots',
+            icon: <QrCode className="w-4 h-4" />,
+            tone: 'violet',
+            onClick: () => {
+                setScannerCategory('supplies');
+                setIsQrGenModalOpen(true);
+            }
+        },
+        {
+            id: 'sheets_sync',
+            title: isKa ? 'Google Sheets სინქრონიზაცია' : 'Google Sheets Sync',
+            subtitle: isKa
+                ? 'საწყობის, მოსავლისა და შესყიდვების ექსპორტი და სინქი'
+                : 'Export & synchronize warehouse, yield & order sheets',
+            icon: <FileSpreadsheet className="w-4 h-4" />,
+            tone: 'teal',
+            onClick: () => {
+                setGoogleSheetsInitialModule(getCurrentSheetModule());
+                setIsGoogleSheetsModalOpen(true);
+            }
+        }
+    ], [isKa, uncategorizedItems.length]);
+
+    const activeWidgetMeta = useMemo(() => {
+        const found = warehouseWidgets.find(w => w.id === activeHubWidget);
+        if (found) return found;
+        return warehouseWidgets[0];
+    }, [warehouseWidgets, activeHubWidget]);
+
+    const workspaceUtilityButtons = (
+        <div className="flex items-center flex-wrap gap-1.5">
+            {mainSection === 'main_stock' && (
+                <>
+                    <button
+                        type="button"
+                        onClick={() => setIsQuickDropOpen(true)}
+                        className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        title={isKa ? 'სწრაფი მიღება (უკატეგორიო ინბოქსში)' : 'Quick drop into uncategorized intake'}
+                    >
+                        <PackagePlus size={14} />
+                        <span>{isKa ? 'მიღება' : 'Intake'}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => handleOpenTransfer()}
+                        className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        title={isKa ? 'საწყობთაშორისი გადატანა' : 'Inter-stock transfer'}
+                    >
+                        <ArrowRightLeft size={14} />
+                        <span>{isKa ? 'გადატანა' : 'Transfer'}</span>
+                    </button>
+                </>
+            )}
+
+            <button
+                type="button"
+                onClick={() => {
+                    setScannerCategory(
+                        mainSection === 'yield' ? 'goods' :
+                        mainSection === 'machinery' ? 'assets' : 'supplies'
+                    );
+                    setIsScanModalOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title={isKa ? 'QR / შტრიხკოდის სკანერი' : 'QR/Barcode scanner'}
+            >
+                <ScanLine size={14} className="text-emerald-400" />
+                <span>{isKa ? 'სკანერი' : 'Scanner'}</span>
+            </button>
+
+            <button
+                type="button"
+                onClick={() => {
+                    setScannerCategory(
+                        mainSection === 'yield' ? 'goods' :
+                        mainSection === 'machinery' ? 'assets' : 'supplies'
+                    );
+                    setIsQrGenModalOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title={isKa ? 'QR ეტიკეტების გენერატორი' : 'Generate QR Labels'}
+            >
+                <QrCode size={14} className="text-indigo-600" />
+                <span>QR</span>
+            </button>
+
+            <button
+                type="button"
+                onClick={() => {
+                    setGoogleSheetsInitialModule(getCurrentSheetModule());
+                    setIsGoogleSheetsModalOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Sync with Google Sheets"
+            >
+                <FileSpreadsheet size={14} className="text-teal-600" />
+                <span className="hidden sm:inline">Sheets</span>
+            </button>
+        </div>
+    );
+
     return (
-        <div className="flex-grow space-y-5">
-            {/* Master Warehouse Module Switcher */}
-            <div className="bg-white p-2.5 sm:p-3 rounded-2xl border border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-                <nav className="flex-1 min-w-0">
-                    <AdaptiveOverflowBar
-                        variant="pills"
-                        gap={6}
-                        menuButtonTitle={isKa ? 'საწყობის სხვა მოდულები' : 'More warehouse modules'}
-                        items={[
-                            {
-                                id: 'main_stock',
-                                label: isKa ? 'მასალები და მარაგები' : 'Stock & Materials',
-                                icon: <Warehouse className={`w-4 h-4 ${mainSection === 'main_stock' ? 'text-amber-400' : 'text-slate-400'}`} />,
-                                badge: uncategorizedItems.length > 0 ? uncategorizedItems.length : undefined,
-                                badgeClassName: `text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${
-                                    mainSection === 'main_stock' ? 'bg-amber-500 text-white' : 'bg-amber-100 text-amber-800'
-                                }`,
-                                active: mainSection === 'main_stock',
-                                activeClassName: 'bg-slate-900 text-white border-slate-900',
-                                inactiveClassName: 'bg-slate-50 text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900',
-                                onClick: () => setMainSection('main_stock')
-                            },
-                            {
-                                id: 'yield',
-                                label: isKa ? 'მოსავალი და მაცივარი' : 'Yield & Cold Storage',
-                                icon: <LeafIcon className={`w-4 h-4 ${mainSection === 'yield' ? 'text-emerald-200' : 'text-emerald-600'}`} />,
-                                badge: dashboardStats.produceCount > 0 ? dashboardStats.produceCount : undefined,
-                                badgeClassName: `text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${
-                                    mainSection === 'yield' ? 'bg-emerald-800 text-emerald-100' : 'bg-slate-200 text-slate-700'
-                                }`,
-                                active: mainSection === 'yield',
-                                activeClassName: 'bg-emerald-700 text-white border-emerald-700',
-                                inactiveClassName: 'bg-slate-50 text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900',
-                                onClick: () => setMainSection('yield')
-                            },
-                            {
-                                id: 'machinery',
-                                label: isKa ? 'ტექნიკა და აქტივები' : 'Fleet & Assets',
-                                icon: <TractorIcon className={`w-4 h-4 ${mainSection === 'machinery' ? 'text-amber-200' : 'text-amber-600'}`} />,
-                                badge: totalFleetAndAssetsCount > 0 ? totalFleetAndAssetsCount : undefined,
-                                badgeClassName: `text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${
-                                    mainSection === 'machinery' ? 'bg-amber-800 text-amber-100' : 'bg-slate-200 text-slate-700'
-                                }`,
-                                active: mainSection === 'machinery',
-                                activeClassName: 'bg-amber-700 text-white border-amber-700',
-                                inactiveClassName: 'bg-slate-50 text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900',
-                                onClick: () => setMainSection('machinery')
-                            },
-                            {
-                                id: 'orders',
-                                label: isKa ? 'შეკვეთები' : 'Orders',
-                                icon: <ShoppingBagIcon className={`w-4 h-4 ${mainSection === 'orders' ? 'text-blue-200' : 'text-blue-600'}`} />,
-                                badge: activeOrdersCount > 0 ? activeOrdersCount : undefined,
-                                badgeClassName: `text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md ${
-                                    mainSection === 'orders' ? 'bg-blue-800 text-blue-100' : 'bg-blue-100 text-blue-800'
-                                }`,
-                                active: mainSection === 'orders',
-                                activeClassName: 'bg-blue-700 text-white border-blue-700',
-                                inactiveClassName: 'bg-slate-50 text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900',
-                                onClick: () => setMainSection('orders')
-                            },
-                            {
-                                id: 'bureaucracy',
-                                label: isKa ? 'დოკუმენტები' : 'Documents',
-                                icon: <Folder className={`w-4 h-4 ${mainSection === 'bureaucracy' ? 'text-violet-200' : 'text-violet-600'}`} />,
-                                active: mainSection === 'bureaucracy',
-                                activeClassName: 'bg-violet-700 text-white border-violet-700',
-                                inactiveClassName: 'bg-slate-50 text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900',
-                                onClick: () => setMainSection('bureaucracy')
-                            }
-                        ]}
+        <div className="flex-grow flex flex-col min-h-0">
+            {activeHubWidget === 'hub' ? (
+                <ThematicWidgetHub
+                    title={isKa ? 'საწყობი და ლოგისტიკა' : 'Warehouse & Logistics Hub'}
+                    subtitle={
+                        isKa
+                            ? 'აირჩიეთ სასურველი საწყობის მოდული — თითოეული იხსნება ცალკე სუფთა სამუშაო სივრცეში.'
+                            : 'Select any warehouse module below to open its focused workspace.'
+                    }
+                    headerRight={
+                        <div className="flex items-center gap-3 text-xs text-slate-600">
+                            <span className="tabular-nums">
+                                {isKa ? 'მარაგის ღირებულება:' : 'Stock Value:'}{' '}
+                                <strong className="text-slate-900">{formatCurrency(dashboardStats.totalValue)}</strong>
+                            </span>
+                            {dashboardStats.lowStockCount > 0 && (
+                                <>
+                                    <span aria-hidden="true" className="text-slate-300">·</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => openWarehouseWidget('charges')}
+                                        className="font-semibold text-rose-600 hover:text-rose-700 cursor-pointer whitespace-nowrap tabular-nums"
+                                    >
+                                        {isKa ? `${dashboardStats.lowStockCount} მცირე მარაგი` : `${dashboardStats.lowStockCount} low stock`}
+                                    </button>
+                                </>
+                            )}
+                        </div>
+                    }
+                    widgets={warehouseWidgets}
+                    quickActionsTitle={isKa ? 'სწრაფი მოქმედებები' : 'Quick Actions'}
+                    quickActions={warehouseQuickActions}
+                />
+            ) : (
+                <div className="flex-grow space-y-5">
+                    {/* Clean Focused Workspace Header Bar */}
+                    <ThematicWorkspaceBar
+                        backLabel={isKa ? 'საწყობის ჰაბი' : 'Warehouse Hub'}
+                        onBack={() => setActiveHubWidget('hub')}
+                        title={activeWidgetMeta.title}
+                        subtitle={activeWidgetMeta.subtitle}
+                        icon={activeWidgetMeta.icon}
+                        tone={activeWidgetMeta.tone as ThematicTone}
+                        rightActions={workspaceUtilityButtons}
+                        className="rounded-2xl border"
                     />
-                </nav>
-
-                {/* Compact Warehouse Utility Actions */}
-                <div className="flex items-center flex-wrap gap-1.5 shrink-0 border-t xl:border-t-0 pt-2 xl:pt-0 border-slate-100">
-                    {mainSection === 'main_stock' && (
-                        <>
-                            <button
-                                type="button"
-                                onClick={() => setIsQuickDropOpen(true)}
-                                className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                                title={isKa ? 'სწრაფი მიღება (უკატეგორიო ინბოქსში)' : 'Quick drop into uncategorized intake'}
-                            >
-                                <PackagePlus size={14} />
-                                <span>{isKa ? 'მიღება' : 'Intake'}</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => handleOpenTransfer()}
-                                className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                                title={isKa ? 'საწყობთაშორისი გადატანა' : 'Inter-stock transfer'}
-                            >
-                                <ArrowRightLeft size={14} />
-                                <span>{isKa ? 'გადატანა' : 'Transfer'}</span>
-                            </button>
-                        </>
-                    )}
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setScannerCategory(
-                                mainSection === 'yield' ? 'goods' :
-                                mainSection === 'machinery' ? 'assets' : 'supplies'
-                            );
-                            setIsScanModalOpen(true);
-                        }}
-                        className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        title={isKa ? 'QR / შტრიხკოდის სკანერი' : 'QR/Barcode scanner'}
-                    >
-                        <ScanLine size={14} className="text-emerald-400" />
-                        <span>{isKa ? 'სკანერი' : 'Scanner'}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setScannerCategory(
-                                mainSection === 'yield' ? 'goods' :
-                                mainSection === 'machinery' ? 'assets' : 'supplies'
-                            );
-                            setIsQrGenModalOpen(true);
-                        }}
-                        className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        title={isKa ? 'QR ეტიკეტების გენერატორი' : 'Generate QR Labels'}
-                    >
-                        <QrCode size={14} className="text-indigo-600" />
-                        <span>QR</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setGoogleSheetsInitialModule(getCurrentSheetModule());
-                            setIsGoogleSheetsModalOpen(true);
-                        }}
-                        className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        title="Sync with Google Sheets"
-                    >
-                        <FileSpreadsheet size={14} className="text-teal-600" />
-                        <span className="hidden sm:inline">Sheets</span>
-                    </button>
-                </div>
-            </div>
 
             {/* SECTION 1: STOCK & MATERIALS (Strictly operational materials & agro-inputs) */}
             {mainSection === 'main_stock' && (
@@ -1090,7 +1297,7 @@ const StockView: React.FC<StockViewProps> = (props) => {
                                 onOpenTransfer={(sourceId) => handleOpenTransfer(undefined, sourceId)}
                                 onFilterByLocation={(locId) => {
                                     setCatalogLocationFilter(locId);
-                                    setMainStockSubTab('catalog');
+                                    openWarehouseWidget('catalog');
                                 }}
                             />
                         )}
@@ -1337,6 +1544,8 @@ const StockView: React.FC<StockViewProps> = (props) => {
                         inventoryItems={props.inventoryItems} 
                         currentUser={currentUser} 
                     />
+                </div>
+            )}
                 </div>
             )}
 
