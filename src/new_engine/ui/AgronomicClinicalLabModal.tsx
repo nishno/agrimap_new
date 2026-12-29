@@ -21,7 +21,9 @@ import {
     Camera, 
     Upload, 
     Eye, 
-    Globe2 
+    Globe2,
+    Info,
+    ChevronDown
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -43,6 +45,7 @@ export const AgronomicClinicalLabModal: React.FC<AgronomicClinicalLabModalProps>
     isKa = false
 }) => {
     const [activeTab, setActiveTab] = useState<'AUDIT' | 'DISEASE' | 'DOC_OCR' | 'GOD_AI'>('AUDIT');
+    const [showLabGuide, setShowLabGuide] = useState(true);
 
     // Bt Audit State
     const [auditIngredient, setAuditIngredient] = useState('Bacillus thuringiensis');
@@ -253,7 +256,68 @@ export const AgronomicClinicalLabModal: React.FC<AgronomicClinicalLabModalProps>
                 </div>
 
                 {/* Tab Content */}
-                <div className="p-6 overflow-y-auto flex-1 space-y-6">
+                <div className="p-6 overflow-y-auto flex-1 space-y-5">
+                    {/* Concise Clinical Lab Annotation & Purpose Guide */}
+                    <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/60 overflow-hidden">
+                        <button
+                            type="button"
+                            onClick={() => setShowLabGuide(v => !v)}
+                            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-emerald-50/90 transition-colors cursor-pointer"
+                        >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                                    <Info className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0">
+                                    <h3 className="text-xs font-bold text-emerald-950 leading-tight">
+                                        {isKa ? 'რა არის კლინიკური ლაბორატორია (Clinical Lab) და როგორ გამოვიყენოთ?' : 'What is Agronomic Clinical Lab & how to use it?'}
+                                    </h3>
+                                    {!showLabGuide && (
+                                        <p className="text-[11px] text-emerald-800/80 truncate">
+                                            {isKa ? 'დაავადებების AI ფოტო-დიაგნოსტიკა, აქტიური ნივთიერებების აუდიტი და კლინიკური რეესტრი' : 'AI leaf diagnostics, active ingredient efficacy audit & verified clinical ledger'}
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+                            <ChevronDown className={`w-4 h-4 text-emerald-700 shrink-0 transition-transform ${showLabGuide ? 'rotate-180' : ''}`} />
+                        </button>
+                        {showLabGuide && (
+                            <div className="px-4 pb-4 pt-1 border-t border-emerald-200/60 space-y-3 text-xs text-emerald-950/90 leading-relaxed">
+                                <p>
+                                    {isKa
+                                        ? 'ეს ინსტრუმენტი განკუთვნილია პლანტაციის კლინიკური ისტორიის საწარმოებლად: იგი აკავშირებს ჩატარებულ წამლობებს (მაგ. Bacillus thuringiensis, ფუნგიციდები) ფაქტობრივ შედეგებთან და AI ფოტო-დიაგნოსტიკით გეხმარებათ დაავადებების დროულ იდენტიფიკაციაში.'
+                                        : 'This workspace maintains your farm’s verified agronomic clinical record: it connects past spray interventions (e.g., Bacillus thuringiensis, fungicides) to canopy recovery outcomes and provides AI leaf-photo diagnostics.'}
+                                </p>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                                    <div className="p-2.5 rounded-xl bg-white/90 border border-emerald-200/70">
+                                        <div className="font-bold text-slate-900 mb-0.5">
+                                            {isKa ? '1. Bt და ნივთიერებების აუდიტი' : '1. Active Ingredient Audit'}
+                                        </div>
+                                        <p className="text-slate-600">
+                                            {isKa ? 'მოძებნეთ გამოყენებული ნივთიერება და შეამოწმეთ წინა შესხურებების აღდგენის % სექტორების მიხედვით.' : 'Search any active ingredient to review prior spray applications and recovery rates per sector.'}
+                                        </p>
+                                    </div>
+                                    <div className="p-2.5 rounded-xl bg-white/90 border border-emerald-200/70">
+                                        <div className="font-bold text-slate-900 mb-0.5">
+                                            {isKa ? '2. ფოთლის AI დიაგნოსტიკა' : '2. Leaf Vision Diagnostics'}
+                                        </div>
+                                        <p className="text-slate-600">
+                                            {isKa ? 'ატვირთეთ დაზიანებული ფოთლის ფოტო, მიიღეთ სავარაუდო დიაგნოზი და რეკომენდებული ნივთიერებები.' : 'Upload a symptomatic leaf photo to get an AI diagnosis and recommended active ingredients.'}
+                                        </p>
+                                    </div>
+                                    <div className="p-2.5 rounded-xl bg-white/90 border border-emerald-200/70">
+                                        <div className="font-bold text-slate-900 mb-0.5">
+                                            {isKa ? '3. კლინიკურ რეესტრში ჩაწერა' : '3. Commit to Clinical Ledger'}
+                                        </div>
+                                        <p className="text-slate-600">
+                                            {isKa ? 'დაამატეთ აგრონომის ვერიფიკაციის შენიშვნა და შეინახეთ ჩანაწერი კომპანიის იზოლირებულ ისტორიაში.' : 'Add your agronomist verification note and commit the finding to your organization’s clinical history.'}
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
                     {/* TAB 1: BT AUDIT MEMORY PIPELINE */}
                     {activeTab === 'AUDIT' && (
                         <div className="space-y-5">

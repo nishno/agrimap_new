@@ -28,6 +28,7 @@ import { getAgronomyInventoryItems, applyStockAdjustmentsImmutable, type StockAd
 import { getAgronomyEligibleEmployees } from '../utils/employeeFilters';
 import { toast } from 'sonner';
 import AdaptiveOverflowBar from './common/AdaptiveOverflowBar';
+import { isRootOrSystemAdmin } from '../utils/roleAccessPolicy';
 
 interface AgronomyViewProps {
     currentUser: User | null;
@@ -292,6 +293,15 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
             onSetInventoryItems(updatedItems);
             const planName = nutritionPlans.find(p => p.id === savedExec.planId)?.name || 'Agronomy Plan';
             recordAgroStockTransactions(appliedChanges, `Plan Execution: ${planName}`, finalExecId);
+            toast.success(
+                isKa
+                    ? `კვების შესრულება შენახულია — საწყობიდან ჩამოიწერა ${appliedChanges.length} პოზიცია`
+                    : `Feeding execution saved — ${appliedChanges.length} warehouse stock item(s) updated`
+            );
+        } else {
+            toast.success(
+                isKa ? 'კვების შესრულება შენახულია' : 'Feeding execution saved'
+            );
         }
 
         setIsExecModalOpen(false);
@@ -785,7 +795,7 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                     plans={nutritionPlans}
                     sectors={sectors}
                     employees={agronomyEligibleEmployees}
-                    inventoryItems={agronomyMaterials}
+                    inventoryItems={inventoryItems}
                 />
             )}
 
@@ -815,7 +825,7 @@ const AgronomyView: React.FC<AgronomyViewProps> = (props) => {
                 onClose={() => setIsClinicalLabOpen(false)}
                 activeOrgId={(currentUser as any)?.currentOrganizationId || (currentUser as any)?.organizationId || (plantationFeatures[0] as any)?.organizationId || null}
                 currentUser={currentUser}
-                isSystemAdmin={Boolean((currentUser as any)?.isSystemAdmin || currentUser?.role === 'system_admin')}
+                isSystemAdmin={isRootOrSystemAdmin(currentUser)}
                 isKa={isKa}
             />
             

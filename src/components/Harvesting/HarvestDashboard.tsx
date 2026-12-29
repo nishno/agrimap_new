@@ -9,8 +9,9 @@ import { DailyPaidHarvestCard, HarvestStatsGrid, calculateNetDurationHours, Pick
 import { OperationLogModal } from './OperationLogModal';
 import jsQR from 'jsqr';
 import { useLanguage } from '../../contexts/LanguageContext';
-import { HarvestEvent, HarvestEntry, Pallet, PlantationFeature, AreaPlantationFeature, InventoryItem, Employee, EmployeeGroup, HarvestStatus, HarvestLog, YieldByVariety, PostHarvestAction, DashboardWidget, HarvestSaleDetails, ActiveDrawingTool, Machinery, LinePlantationFeature, Layer, Crop, HARVEST_METHODS, Account, Transaction, StockTransaction, User, Role, Permission, AssignedPicker } from '../../types';
+import { HarvestEvent, HarvestEntry, Pallet, PlantationFeature, AreaPlantationFeature, InventoryItem, Employee, EmployeeGroup, HarvestStatus, HarvestLog, YieldByVariety, PostHarvestAction, DashboardWidget, HarvestSaleDetails, ActiveDrawingTool, Machinery, LinePlantationFeature, Layer, Crop, HARVEST_METHODS, Account, Transaction, StockTransaction, User, Role, Permission, AssignedPicker, Organization, Membership } from '../../types';
 import { isValidCoordinate } from '../../types';
+import { canAccessHarvestLiveMonitoringAndFinancials } from '../../utils/roleAccessPolicy';
 import type { MapComponentProps } from '../MapComponent';
 import { Fingerprint, QrCode, RefreshCcw, Boxes, Scale, Wifi, WifiOff, CloudUpload, HardDrive, MapPin, Database, ChevronDown, ListFilter, ShieldCheck, Play as PlayIcon, Share2, History, Users, ScanLine, Eye, EyeOff, DollarSign, Layers } from 'lucide-react';
 import { toast } from 'sonner';
@@ -1228,6 +1229,8 @@ interface HarvestDashboardProps {
     onSetAppMode?: (mode: import('../../types').AppMode) => void;
     onLogActivity?: (action: string, module: import('../../types').AppMode, status: 'success' | 'failure' | 'alert', report?: string) => Promise<void>;
     currentUser?: User | null;
+    activeOrg?: Organization | null;
+    memberships?: Membership[];
     onSetEmployees?: (employees: Employee[]) => void;
     roles?: Role[];
     employeeGroups?: EmployeeGroup[];
@@ -1235,18 +1238,18 @@ interface HarvestDashboardProps {
 }
 
 const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
-    const { event, plantationFeatures, harvestEntries, onSetHarvestEntries, inventoryItems, onSetInventoryItems, employees, harvestLogs, onSetHarvestLogs, harvestEvents, onBack, machinery, onSetMachinery, onSetHarvestEvents, transactions, onSetTransactions, onLogActivity, currentUser, onSetEmployees, roles, crops, cropVarieties, employeeGroups, onSetEmployeeGroups } = props;
+    const { event, plantationFeatures, harvestEntries, onSetHarvestEntries, inventoryItems, onSetInventoryItems, employees, harvestLogs, onSetHarvestLogs, harvestEvents, onBack, machinery, onSetMachinery, onSetHarvestEvents, transactions, onSetTransactions, onLogActivity, currentUser, activeOrg, memberships, onSetEmployees, roles, crops, cropVarieties, employeeGroups, onSetEmployeeGroups } = props;
     const { t, currency, formatCurrency } = useLanguage();
     const isKa = t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka';
 
-    const isWeigher = useMemo(() => {
-        if (!currentUser) return false;
-        const userRoleStr = String(currentUser.role || '').toLowerCase();
-        const rolesList = (Array.isArray(currentUser.roles) ? currentUser.roles : [])
-            .filter(Boolean)
-            .map(r => String(r).toLowerCase());
-        return userRoleStr === 'weigher' || rolesList.includes('weigher') || rolesList.includes('worker') || rolesList.includes('guest') || rolesList.includes('daily worker');
-    }, [currentUser]);
+    // Strict RBAC gate: ONLY Tier 1 (Root / System Admin / Super User) and Tier 2 (Founder / Co-Founder / Admin)
+    // may open Harvest Live Monitoring & Financials. Legacy 'Guest'/'worker' tags never downgrade Root/Executives,
+    // while Field Managers, Foremen, Weighers, Workers, Daily Workers, and Guests are limited to Weigh Station mode.
+    const canAccessLiveMonitoring = useMemo(
+        () => canAccessHarvestLiveMonitoringAndFinancials(currentUser, activeOrg, memberships),
+        [currentUser, activeOrg, memberships]
+    );
+    const isWeigher = !canAccessLiveMonitoring;
 
     const durationHours = calculateNetDurationHours(event);    
     const [isSimulationMode, setIsSimulationMode] = useState<boolean>(() => localStorage.getItem('harvest_simulation_mode') === 'true');
@@ -2860,11 +2863,13 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
                             {/* Info card */}
                             <div className="bg-slate-50 border border-slate-200/60 p-5 rounded-3xl space-y-3">
                                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
-                                    <ShieldCheck size={16} className="text-indigo-600" /> Weigh Station Access
+                                    <ShieldCheck size={16} className="text-indigo-600" />
+                                    {isKa ? 'აწონვის სადგურის რეჟიმი' : 'Weigh Station Access'}
                                 </h3>
                                 <p className="text-xs text-slate-500 leading-relaxed font-semibold">
-                                    You are currently authenticated as a <span className="font-black text-indigo-600 uppercase">Weigher</span>. 
-                                    You have full clearance to operate the measurement scale and record contributions. For security and compliance, detailed financial or cumulative weight aggregate metrics are restricted on this terminal.
+                                    {isKa
+                                        ? 'თქვენ გაქვთ სრული წვდომა აწონვის ტერმინალზე და ყუთების რეგისტრაციაზე. Live Monitoring-ის სრული ანალიტიკა და ფინანსური (OPEX / ხელფასები) პანელი უსაფრთხოების მიზნით ხელმისაწვდომია მხოლოდ დამფუძნებლის, ადმინისტრატორისა და სისტემური/სუპერ ადმინისთვის.'
+                                        : 'You have full operational access to the Weigh Station terminal and box logging. For security and compliance, executive Live Monitoring and financial (OPEX / payroll / revenue) analytics are restricted to Founders, Admins, and System/Super Admins.'}
                                 </p>
                             </div>
 
@@ -3158,7 +3163,8 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
                                 )}
                             </div>
 
-                            {/* Category 3: Unified Financial & OPEX Category (All Financial Items Together + Eye Show/Hide Button) */}
+                            {/* Category 3: Unified Financial & OPEX Category (Strictly Tier 1 Root/System Admin & Tier 2 Founder/Admin) */}
+                            {canAccessLiveMonitoring && (
                             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-4">
                                 <div className="flex justify-between items-center border-b border-slate-200/80 pb-2">
                                     <label className="text-[10px] font-black text-slate-600 uppercase tracking-widest flex items-center gap-1.5">
@@ -3442,6 +3448,7 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
                                     </div>
                                 )}
                             </div>
+                            )}
 
                             {/* Category 4: Yield by Variety */}
                             <YieldByVarietyWidget 

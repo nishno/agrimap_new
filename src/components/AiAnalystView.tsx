@@ -21,11 +21,13 @@ import type {
     HarvestEntry,
     Account,
     AiAnalysisScheduleConfig,
-    AppMode
+    AppMode,
+    Note
 } from '../types';
 import { isValidCoordinate } from '../types';
 import MapComponent, { type MapComponentProps } from './MapComponent';
-import { ThematicWidgetCard, type ThematicTone } from './common/ThematicWidgetHub';
+import { ThematicWidgetCard, ThematicWorkspaceBar, type ThematicTone } from './common/ThematicWidgetHub';
+import { useRegisterModuleSubNav } from '../contexts/ModuleSubNavContext';
 import {
     SearchIcon,
     AlertTriangleIcon,
@@ -45,6 +47,7 @@ import {
     ArrowLeft,
     ArrowUpRight,
     Bot,
+    Brain,
     CheckCircle2,
     ChevronRight,
     CloudRain,
@@ -71,6 +74,10 @@ import { AiRouterAndGodModePanel } from './AiRouterAndGodModePanel';
 import { FeedbackAiAgentHub } from './FeedbackAiAgentHub';
 import { AiCrossModuleAnalysisModal } from './AiCrossModuleAnalysisModal';
 import { SpatialAnalysisModal } from '../new_engine/ui/SpatialAnalysisModal';
+
+const AdvancedAnalytics = React.lazy(() =>
+    import('../features/AdvancedAnalytics').then((m) => ({ default: m.AdvancedAnalytics }))
+);
 import MapContextMenu, { type MapContextMenuState, type MapContextMenuItem } from './common/MapContextMenu';
 import { useLanguage } from '../contexts/LanguageContext';
 import {
@@ -102,6 +109,7 @@ export type AiAnalystTab =
     | 'phenology_weather'
     | 'market'
     | 'cross_module'
+    | 'intelligence_center'
     | 'credits'
     | 'god_mode'
     | 'feedback_agent';
@@ -152,6 +160,8 @@ interface AiAnalystViewProps {
     onOpenRegistration?: () => void;
     onOpenVerification?: () => void;
     onOpenAiTopUp?: (reason?: string) => void;
+    notes?: Note[];
+    onUpdateNote?: (note: Note) => void;
 }
 
 const calcHaversineKm = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
@@ -758,6 +768,16 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                 tone: 'sky'
             },
             {
+                id: 'intelligence_center',
+                title: isKa ? 'AI ინტელექტი & მართვის ცენტრი' : 'AI Intelligence & Control Center',
+                subtitle: isKa
+                    ? 'AI მოდელების მართვა, ფასების რეგულატორი, შენიშვნების სწავლება და დიაგნოსტიკა'
+                    : 'AI engine control, pricing regulator, notes learning & clinical archive',
+                metric: 'AI',
+                icon: <Brain className="w-5 h-5" />,
+                tone: 'violet'
+            },
+            {
                 id: 'credits',
                 title: isKa ? 'AI კრედიტები & პაკეტები' : 'AI Credits & Packages',
                 subtitle: isKa ? 'ბალანსი, როლები და მოდულების წვდომა' : 'Balance, roles & module access',
@@ -801,6 +821,23 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
 
     const activeWidgetMeta = widgets.find((w) => w.id === activeTab);
     const isSplitMapTab = activeTab === 'agro' || activeTab === 'market';
+
+    useRegisterModuleSubNav({
+        moduleTitle: isKa ? 'AI ანალიტიკოსი' : 'AI Analyst',
+        activeId: activeTab === 'hub' ? null : activeTab,
+        hubLabel: isKa ? 'ყველა ვიჯეტი' : 'All Widgets',
+        onBackToHub: handleBackToHub,
+        items: widgets.map((w) => ({
+            id: w.id,
+            title: w.title,
+            subtitle: w.subtitle,
+            icon: w.icon,
+            metric: w.metric,
+            tone: w.tone,
+            locked: w.locked,
+            onSelect: () => handleTabChange(w.id)
+        }))
+    });
 
     // Map Organizations to display on Market map (analyzed companies OR all geolocated orgs)
     const marketMapOrganizations = useMemo(() => {
@@ -1046,60 +1083,48 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                 /* OPENED WIDGET WINDOW WITH BACK & CLOSE RETURN TO HUB           */
                 /* ============================================================== */
                 <div className="flex flex-col flex-1 min-h-0">
-                    {/* Clean Focused Window Header */}
-                    <div className="h-14 px-3 sm:px-5 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                            <button
-                                type="button"
-                                onClick={handleBackToHub}
-                                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                                <ArrowLeft className="w-4 h-4" />
-                                <span>{isKa ? 'უკან' : 'Back'}</span>
-                            </button>
-
-                            <div className="flex items-center gap-2 min-w-0">
-                                {activeWidgetMeta?.icon && (
-                                    <span className="hidden sm:flex shrink-0">{activeWidgetMeta.icon}</span>
+                    {/* Clean Focused Window Header with Direct Component Switcher */}
+                    <ThematicWorkspaceBar
+                        backLabel={isKa ? 'უკან' : 'Back'}
+                        onBack={handleBackToHub}
+                        title={activeWidgetMeta?.title || (isKa ? 'AI მოდული' : 'AI Module')}
+                        subtitle={activeWidgetMeta?.subtitle}
+                        icon={activeWidgetMeta?.icon}
+                        tone={activeWidgetMeta?.tone || 'teal'}
+                        rightActions={
+                            <>
+                                {/* Tablet/Mobile Map Toggle ONLY for map-enabled modules (agro & market) */}
+                                {isSplitMapTab && (
+                                    <button
+                                        type="button"
+                                        onClick={handleToggleViewMode}
+                                        className="flex lg:hidden items-center gap-1.5 min-h-[36px] px-3 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-black text-white transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                        {viewMode === 'map' ? (
+                                            <>
+                                                <SparklesIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                                <span>{isKa ? 'პანელი' : 'Panel'}</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <MapIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                                <span>{isKa ? 'რუკა' : 'Map'}</span>
+                                            </>
+                                        )}
+                                    </button>
                                 )}
-                                <h2 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                                    {activeWidgetMeta?.title || (isKa ? 'AI მოდული' : 'AI Module')}
-                                </h2>
-                            </div>
-                        </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                            {/* Tablet/Mobile Map Toggle ONLY for map-enabled modules (agro & market) */}
-                            {isSplitMapTab && (
                                 <button
                                     type="button"
-                                    onClick={handleToggleViewMode}
-                                    className="flex lg:hidden items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-black text-white transition-colors cursor-pointer whitespace-nowrap"
+                                    onClick={handleBackToHub}
+                                    title={isKa ? 'დახურვა და ვიჯეტებზე დაბრუნება' : 'Close and return to widgets'}
+                                    className="w-9 h-9 rounded-xl border border-slate-200 dark:border-[#264638] hover:bg-slate-100 dark:hover:bg-[#1B352B] text-slate-500 dark:text-[#A9C9BA] hover:text-slate-900 dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                                 >
-                                    {viewMode === 'map' ? (
-                                        <>
-                                            <SparklesIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                            <span>{isKa ? 'პანელი' : 'Panel'}</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <MapIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                            <span>{isKa ? 'რუკა' : 'Map'}</span>
-                                        </>
-                                    )}
+                                    <X className="w-4 h-4" />
                                 </button>
-                            )}
-
-                            <button
-                                type="button"
-                                onClick={handleBackToHub}
-                                title={isKa ? 'დახურვა და ვიჯეტებზე დაბრუნება' : 'Close and return to widgets'}
-                                className="w-9 h-9 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
-                    </div>
+                            </>
+                        }
+                    />
 
                     {/* 1. DIAGNOSTICS (Full workspace + interactive Map Sector/GPS Picker) */}
                     {activeTab === 'diagnostics' ? (
@@ -1215,6 +1240,27 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                     activeOrgId={props.activeOrgId}
                                     mapProps={mapProps}
                                 />
+                            </div>
+                        </div>
+                    ) : activeTab === 'intelligence_center' ? (
+                        /* 4.5 AI INTELLIGENCE & CONTROL CENTER */
+                        <div className="flex-1 overflow-y-auto bg-slate-50 p-4 sm:p-6">
+                            <div className="max-w-7xl mx-auto">
+                                <React.Suspense
+                                    fallback={
+                                        <div className="p-10 text-center text-sm font-medium text-slate-500">
+                                            {isKa ? 'იტვირთება AI ინტელექტისა და მართვის ცენტრი...' : 'Loading AI Intelligence & Control Center...'}
+                                        </div>
+                                    }
+                                >
+                                    <AdvancedAnalytics
+                                        currentUser={props.currentUser}
+                                        onUpdateUser={props.onUpdateUser}
+                                        notes={props.notes || []}
+                                        onUpdateNote={props.onUpdateNote}
+                                        activeOrgId={props.activeOrgId || undefined}
+                                    />
+                                </React.Suspense>
                             </div>
                         </div>
                     ) : activeTab === 'credits' ? (

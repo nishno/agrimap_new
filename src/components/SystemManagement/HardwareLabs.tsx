@@ -2,6 +2,8 @@
 import React, { useState, useMemo, useEffect, Suspense } from 'react';
 import { safeStorage } from '../../services/storageService';
 import { initGlobalHardwareScannerListener, dispatchHardwareScan, getActiveAdoptedScanner } from '../../utils/hardwareScannerBus';
+import { useRuntimeConfig } from '../../contexts/RuntimeConfigContext';
+import { enqueueRemotePrintJob } from '../../services/runtimeConfigService';
 import QRCode from 'qrcode';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -200,8 +202,16 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
     }, []);
     
     // Custom Adopted Printer and active Printing path selection
+    const { bridgeEndpoints, isFeatureEnabled } = useRuntimeConfig();
+    const [printerTransportMode, setPrinterTransportMode] = useState<'DIRECT_LOCAL' | 'REMOTE_BRIDGE'>(() =>
+        safeStorage.getItem('agrimap_printer_transport_mode_v1') === 'REMOTE_BRIDGE' ? 'REMOTE_BRIDGE' : 'DIRECT_LOCAL'
+    );
     const [selectedPrinterId, setSelectedPrinterId] = useState<string>(() => safeStorage.getItem('agrimap_selected_printer') || '');
     const [printingPrinterId, setPrintingPrinterId] = useState<string>(() => safeStorage.getItem('agrimap_printing_printer') || '');
+
+    useEffect(() => {
+        safeStorage.setItem('agrimap_printer_transport_mode_v1', printerTransportMode);
+    }, [printerTransportMode]);
 
     useEffect(() => {
         safeStorage.setItem('agrimap_selected_printer', selectedPrinterId);
@@ -489,7 +499,7 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
         }, 1000);
     };
 
-    const handleTestPrint = () => {
+    const handleTestPrint = async () => {
         const activePrinter = installedDevices.filter(d => d.type === 'printer').find(p => p.id === printingPrinterId) || 
                               installedDevices.filter(d => d.type === 'printer').find(p => p.id === selectedPrinterId) || 
                               installedDevices.filter(d => d.type === 'printer')[0] || {
@@ -502,7 +512,39 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
         const activePrinterName = activePrinter?.name || 'ZDesigner GK888t (EPL) (Copy 2)';
         const port = activePrinter?.connectionInfo || 'USB Port 005 (USB005)';
         
-        dispatchMockLiveEvent('Print', activePrinterName, port);
+        dispatchMockLiveEvent('Print', activePrinterName, printerTransportMode === 'REMOTE_BRIDGE' ? bridgeEndpoints.edgeAgentUrl : port);
+
+        if (printerTransportMode === 'REMOTE_BRIDGE') {
+            const eplPayload = [
+                'N',
+                'q800',
+                'Q600,24',
+                'A50,30,0,4,1,1,N,"AGRIMAP REMOTE PRINT TEST"',
+                `A50,80,0,2,1,1,N,"PRINTER: ${activePrinterName}"`,
+                `A50,115,0,2,1,1,N,"EDGE: ${bridgeEndpoints.edgeAgentUrl}"`,
+                'B50,160,0,1,2,5,80,B,"REMOTE-BRIDGE-OK"',
+                'P1',
+                '',
+            ].join('\n');
+            const result = await enqueueRemotePrintJob(
+                {
+                    printerName: activePrinterName,
+                    format: 'EPL2',
+                    payload: eplPayload,
+                    copies: 1,
+                    labelSummary: `Diagnostic Test Label (${activePrinterName})`,
+                    requestedBy: 'Core App Hardware Labs',
+                    orgId: organizationId || 'personal',
+                },
+                bridgeEndpoints.edgeAgentUrl
+            );
+            toast.success(
+                result.deliveredToEdge
+                    ? `Sent to Office Print Queue (${result.endpointUsed}) — open /hardware.html to monitor.`
+                    : `Queued in local print bridge mirror — open /hardware.html to print on Office Zebra.`
+            );
+            return;
+        }
         
         // Show realistic Windows Print Spooler toast notification matching physical OS behavior
         toast.custom((t) => (
@@ -632,7 +674,28 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
             ''
         ].join('\n');
 
-        dispatchMockLiveEvent('Print', activePrinter.name, port);
+        dispatchMockLiveEvent('Print', activePrinter.name, printerTransportMode === 'REMOTE_BRIDGE' ? bridgeEndpoints.edgeAgentUrl : port);
+
+        if (printerTransportMode === 'REMOTE_BRIDGE') {
+            const result = await enqueueRemotePrintJob(
+                {
+                    printerName: activePrinter.name,
+                    format: 'EPL2',
+                    payload: eplCode,
+                    copies: 1,
+                    labelSummary: `Raw EPL2 Stream (${activePrinter.name})`,
+                    requestedBy: 'Core App Hardware Labs',
+                    orgId: organizationId || 'personal',
+                },
+                bridgeEndpoints.edgeAgentUrl
+            );
+            toast.success(
+                result.deliveredToEdge
+                    ? `Raw EPL2 payload queued on Edge Print Bridge (${bridgeEndpoints.edgeAgentUrl}).`
+                    : `Raw EPL2 payload queued locally for /hardware.html Office Print Queue.`
+            );
+            return;
+        }
 
         // Try sending to local Zebra Browser Print daemon if running
         let sentToDaemon = false;
@@ -833,6 +896,32 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
                     `;
                 }
             }
+        }
+
+        if (printerTransportMode === 'REMOTE_BRIDGE') {
+            const remoteHtmlDoc = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>@page{size:${paperWidth}in ${paperHeight}in;margin:0;}body{margin:0;padding:0;font-family:Arial,sans-serif;}.page{width:${paperWidth}in;height:${paperHeight}in;display:flex;flex-direction:column;align-items:center;justify-content:center;page-break-after:always;padding:${labelPadding}px;box-sizing:border-box;}.qr-image{width:140px;height:140px;}</style></head><body>${pagesHtml}</body></html>`;
+            const summaryLabel =
+                qrType === 'WORKER'
+                    ? `Worker QR Labels (${workersToPrint.map(w => w.barcode).slice(0, 3).join(', ')}${workersToPrint.length > 3 ? '…' : ''})`
+                    : `Harvest Box QR Labels (x${totalPagesToPrint})`;
+            const result = await enqueueRemotePrintJob(
+                {
+                    printerName: activePrinterName,
+                    format: 'HTML',
+                    payload: remoteHtmlDoc,
+                    copies: totalPagesToPrint,
+                    labelSummary: summaryLabel,
+                    requestedBy: 'Core App QR Spooler',
+                    orgId: organizationId || 'personal',
+                },
+                bridgeEndpoints.edgeAgentUrl
+            );
+            toast.success(
+                result.deliveredToEdge
+                    ? `Sent ${totalPagesToPrint} label(s) to Office Remote Print Bridge (${bridgeEndpoints.edgeAgentUrl}).`
+                    : `Queued ${totalPagesToPrint} label(s) for /hardware.html Office Print Queue.`
+            );
+            return;
         }
 
         const printWindow = window.open('', '_blank', 'width=400,height=400');
@@ -2249,13 +2338,66 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
                                                 Live Hardware Print Diagnostic & Calibration
                                             </h4>
                                             <p className="text-[9px] text-slate-500 font-bold uppercase mt-0.5">
-                                                Target Device: <span className="text-blue-600">{installedDevices.filter(d => d.type === 'printer').find(p => p.id === printingPrinterId)?.name || installedDevices.filter(d => d.type === 'printer').find(p => p.id === selectedPrinterId)?.name || 'ZDesigner GK888t (EPL) (Copy 2)'}</span> • Port: <span className="text-slate-700">{installedDevices.filter(d => d.type === 'printer').find(p => p.id === printingPrinterId)?.connectionInfo || installedDevices.filter(d => d.type === 'printer').find(p => p.id === selectedPrinterId)?.connectionInfo || 'USB Port 005 (USB005)'}</span>
+                                                Target Device: <span className="text-blue-600">{installedDevices.filter(d => d.type === 'printer').find(p => p.id === printingPrinterId)?.name || installedDevices.filter(d => d.type === 'printer').find(p => p.id === selectedPrinterId)?.name || 'ZDesigner GK888t (EPL) (Copy 2)'}</span> • Port: <span className="text-slate-700">{printerTransportMode === 'REMOTE_BRIDGE' ? bridgeEndpoints.edgeAgentUrl : (installedDevices.filter(d => d.type === 'printer').find(p => p.id === printingPrinterId)?.connectionInfo || installedDevices.filter(d => d.type === 'printer').find(p => p.id === selectedPrinterId)?.connectionInfo || 'USB Port 005 (USB005)')}</span>
                                             </p>
                                         </div>
                                         <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-full text-[8px] font-black uppercase tracking-wider self-start sm:self-auto">
                                             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                                            Spooler Ready (0 docs in queue)
+                                            {printerTransportMode === 'REMOTE_BRIDGE' ? 'REMOTE BRIDGE ACTIVE' : 'Spooler Ready (0 docs in queue)'}
                                         </span>
+                                    </div>
+
+                                    {/* Hybrid Transport Switch: DIRECT_LOCAL (Existing USB/BT) vs REMOTE_BRIDGE (Office Zebra via /hardware.html) */}
+                                    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                                        <div className="space-y-0.5">
+                                            <div className="text-[10px] font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                                                <Server size={13} className="text-emerald-600" />
+                                                <span>Hybrid Print Transport Mode</span>
+                                            </div>
+                                            <p className="text-[10px] text-slate-500 font-medium">
+                                                {printerTransportMode === 'DIRECT_LOCAL'
+                                                    ? 'DIRECT_LOCAL: prints directly via USB / Bluetooth / Windows Driver / Zebra Browser Print on this device.'
+                                                    : `REMOTE_BRIDGE: sends print payloads to ${bridgeEndpoints.edgeAgentUrl}/api/hardware/print-queue for the Office Zebra printer.`}
+                                            </p>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                            <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setPrinterTransportMode('DIRECT_LOCAL')}
+                                                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+                                                        printerTransportMode === 'DIRECT_LOCAL'
+                                                            ? 'bg-blue-600 text-white shadow-sm'
+                                                            : 'text-slate-600 hover:bg-slate-100'
+                                                    }`}
+                                                >
+                                                    DIRECT_LOCAL
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={!bridgeEndpoints.remotePrintEnabled || !isFeatureEnabled('remotePrintQueue')}
+                                                    onClick={() => setPrinterTransportMode('REMOTE_BRIDGE')}
+                                                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-40 ${
+                                                        printerTransportMode === 'REMOTE_BRIDGE'
+                                                            ? 'bg-emerald-600 text-white shadow-sm'
+                                                            : 'text-slate-600 hover:bg-slate-100'
+                                                    }`}
+                                                >
+                                                    REMOTE_BRIDGE
+                                                </button>
+                                            </div>
+                                            {printerTransportMode === 'REMOTE_BRIDGE' && (
+                                                <a
+                                                    href="/hardware.html?tab=print_queue"
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-black text-white text-[10px] font-bold"
+                                                >
+                                                    <span>Print Queue</span>
+                                                    <ExternalLink size={11} />
+                                                </a>
+                                            )}
+                                        </div>
                                     </div>
 
                                     {/* Visual Thermal Label Diagnostic Preview */}
@@ -3409,19 +3551,36 @@ const HardwareLabs: React.FC<HardwareLabsProps> = ({
                                     <div className="w-full sm:w-auto flex gap-2">
                                         <div className="relative flex-1 sm:w-64">
                                             <input 
-                                                type="text" 
-                                                placeholder="[ SCAN READY ] ... waiting for QR input" 
-                                                className="w-full p-3 pl-10 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold outline-none focus:border-blue-500 transition-all font-black text-slate-700" 
+                                                type="text"
+                                                data-scanner-input="true"
+                                                placeholder="[ SCAN READY ] ... waiting for QR input"
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') {
+                                                        e.preventDefault();
+                                                        const inputEl = e.currentTarget;
+                                                        const val = inputEl.value.trim();
+                                                        if (val) {
+                                                            const scannerName = installedDevices.filter(d => d.type === 'scanner')[0]?.name || 'Weigh Station QR Scanner';
+                                                            dispatchHardwareScan(val, scannerName);
+                                                            toast.success(`QR scanned: ${val}`);
+                                                            dispatchMockLiveEvent('Weigh', scannerName, val);
+                                                            inputEl.value = '';
+                                                        }
+                                                    }
+                                                }}
+                                                className="w-full p-3 pl-10 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold outline-none focus:border-blue-500 transition-all text-slate-700" 
                                             />
-                                            <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" />
+                                            <ScanLine size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                                         </div>
                                         <button 
+                                            type="button"
                                             onClick={() => {
                                                 const scannerName = installedDevices.filter(d => d.type === 'scanner')[0]?.name || 'Local Bridge Device';
-                                                toast.success(`Scan event received via ${scannerName}! Worker profile loaded to active scale link.`);
-                                                dispatchMockLiveEvent('Print', scannerName, 'COM Profile');
+                                                dispatchHardwareScan('DEMO_PICKER_101', scannerName);
+                                                toast.success(`Scan event dispatched via ${scannerName}!`);
+                                                dispatchMockLiveEvent('Weigh', scannerName, 'COM Profile');
                                             }}
-                                            className="px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap"
+                                            className="px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap cursor-pointer"
                                         >
                                             Simulate Scan
                                         </button>

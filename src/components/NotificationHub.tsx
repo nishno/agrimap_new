@@ -1,8 +1,20 @@
-
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { UserPlus } from 'lucide-react';
-import { XCircleIcon, BellIcon, AtSignIcon, HashIcon, CheckIcon, TrashIcon } from './Icons';
+import {
+    UserPlus,
+    CheckCheck,
+    X,
+    ArrowUpRight,
+    Trash2,
+    Check,
+    Bell,
+    AtSign,
+    Hash,
+    MapPin,
+    AlertTriangle,
+    AlertCircle,
+    Info,
+} from 'lucide-react';
 import { Alert, JoinRequest, User } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 
@@ -12,6 +24,9 @@ interface NotificationHubProps {
     alerts: Alert[];
     onClearAll: () => void;
     onMarkAsRead: (id: string) => void;
+    onDismissAlert?: (id: string) => void;
+    onMarkAllRead?: () => void;
+    onClearRead?: () => void;
     onAlertClick: (alert: Alert) => void;
     currentUser: User | null;
     joinRequests?: JoinRequest[];
@@ -19,77 +34,230 @@ interface NotificationHubProps {
     onDeclineJoinRequest?: (request: JoinRequest) => Promise<void> | void;
 }
 
+const resolveAlertDestinationLabel = (alert: Alert, isKa: boolean): string => {
+    if (
+        alert.metadata?.coords ||
+        alert.metadata?.sectorId ||
+        alert.metadata?.featureId ||
+        alert.metadata?.seedlingId
+    ) {
+        return isKa ? 'რუკა / სექტორი' : 'Map / Sector';
+    }
+
+    const text = `${alert.title || ''} ${alert.content || ''} ${alert.metadata?._sourceApp || ''}`.toLowerCase();
+
+    if (text.includes('harvest') || text.includes('მოსავალ') || text.includes('კრეფ') || text.includes('აწონვ') || text.includes('სასწორ') || text.includes('ყუთ')) {
+        return isKa ? 'მოსავლის აღება' : 'Harvesting';
+    }
+    if (text.includes('stock') || text.includes('inventory') || text.includes('საწყობ') || text.includes('მარაგ') || text.includes('სასუქ')) {
+        return isKa ? 'საწყობი' : 'Stock & Warehouse';
+    }
+    if (text.includes('agronom') || text.includes('nutrition') || text.includes('spray') || text.includes('აგრონომ') || text.includes('კვებ') || text.includes('წამლობ') || text.includes('ნიადაგ')) {
+        return isKa ? 'აგრონომია' : 'Agronomy';
+    }
+    if (text.includes('task') || text.includes('work') || text.includes('დავალებ') || text.includes('სამუშაო')) {
+        return isKa ? 'დავალებები' : 'Tasks';
+    }
+    if (text.includes('account') || text.includes('payroll') || text.includes('opex') || text.includes('salary') || text.includes('ბუღალტ') || text.includes('ხელფას') || text.includes('ფინანს')) {
+        return isKa ? 'ბუღალტერია' : 'Accounting';
+    }
+    if (text.includes('join') || text.includes('member') || text.includes('hr') || text.includes('attendance') || text.includes('გაწევრიან') || text.includes('დასწრებ') || text.includes('კომპანი')) {
+        return isKa ? 'HR & კომპანია' : 'HR & Company';
+    }
+    if (text.includes('weather') || text.includes('ამინდ') || text.includes('ყინვ')) {
+        return isKa ? 'AI მეტეო სადგური' : 'AI Weather';
+    }
+    if (text.includes('partner') || text.includes('analy') || text.includes('diagnos') || text.includes('დიაგნოსტ') || text.includes('ანალიზ')) {
+        return isKa ? 'AI ანალიტიკოსი' : 'AI Analyst';
+    }
+    if (text.includes('market') || text.includes('bid') || text.includes('listing') || text.includes('მარკეტ') || text.includes('გაყიდვ')) {
+        return isKa ? 'მარკეტი' : 'Market';
+    }
+    if (text.includes('machine') || text.includes('employee') || text.includes('worker') || text.includes('ტექნიკ') || text.includes('პერსონალ') || text.includes('მუშაკ')) {
+        return isKa ? 'რესურსები' : 'Resources';
+    }
+    if (text.includes('camera') || text.includes('drone') || text.includes('gps') || text.includes('sensor') || text.includes('კამერ') || text.includes('დრონ') || text.includes('სენსორ')) {
+        return isKa ? 'ტექნიკური ჰაბი' : 'Tech & IoT Hub';
+    }
+    if (alert.content?.includes('@') || alert.content?.includes('#') || text.includes('chat') || text.includes('forum') || text.includes('message') || text.includes('ფორუმ') || text.includes('ჩატ')) {
+        return isKa ? 'კომუნიკატორი' : 'Communicator';
+    }
+    if (text.includes('sector') || text.includes('field') || text.includes('plot') || text.includes('სექტორ') || text.includes('ნაკვეთ') || text.includes('რუკ')) {
+        return isKa ? 'რუკა / GIS' : 'Map / GIS';
+    }
+    return isKa ? 'მთავარი დაფა' : 'Dashboard';
+};
+
 export const NotificationHub: React.FC<NotificationHubProps> = ({
     isOpen,
     onClose,
     alerts,
     onClearAll,
     onMarkAsRead,
+    onDismissAlert,
+    onMarkAllRead,
+    onClearRead,
     onAlertClick,
-    currentUser,
     joinRequests = [],
     onApproveJoinRequest,
-    onDeclineJoinRequest
+    onDeclineJoinRequest,
 }) => {
     const { language } = useLanguage();
     const isKa = language === 'ka';
     const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
-    const pendingJoinRequests = joinRequests.filter(r => r.status === 'pending');
+    const [filterTab, setFilterTab] = useState<'all' | 'unread'>('all');
+
+    const pendingJoinRequests = useMemo(
+        () => joinRequests.filter(r => r.status === 'pending'),
+        [joinRequests]
+    );
+
+    const unreadAlertsCount = useMemo(
+        () => alerts.filter(a => !a.isRead).length,
+        [alerts]
+    );
+
+    const readAlertsCount = useMemo(
+        () => alerts.filter(a => a.isRead).length,
+        [alerts]
+    );
+
+    const visibleAlerts = useMemo(
+        () => (filterTab === 'unread' ? alerts.filter(a => !a.isRead) : alerts),
+        [alerts, filterTab]
+    );
+
     const totalCount = alerts.length + pendingJoinRequests.length;
+    const totalUnread = unreadAlertsCount + pendingJoinRequests.length;
+
     return (
         <AnimatePresence>
             {isOpen && (
                 <>
-                    <motion.div 
+                    <motion.div
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         onClick={onClose}
                         className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[4000]"
                     />
-                    <motion.div 
+                    <motion.div
                         initial={{ x: '100%' }}
                         animate={{ x: 0 }}
                         exit={{ x: '100%' }}
-                        transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                        className="fixed right-0 top-0 bottom-0 w-full max-w-md bg-white shadow-2xl z-[4001] flex flex-col pt-safe"
+                        transition={{ type: 'spring', damping: 28, stiffness: 260 }}
+                        className="fixed right-0 top-0 bottom-0 w-full max-w-md bg-white shadow-2xl z-[4001] flex flex-col pt-safe border-l border-slate-200"
                     >
-                        <div className="p-8 border-b flex justify-between items-center bg-slate-900 text-white">
-                            <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 bg-white/10 rounded-2xl flex items-center justify-center">
-                                    <BellIcon className="h-6 w-6 text-white" />
+                        {/* Header */}
+                        <div className="px-5 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-900 text-white shrink-0">
+                            <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-10 h-10 bg-white/10 rounded-xl flex items-center justify-center shrink-0">
+                                    <Bell className="w-5 h-5 text-white" />
                                 </div>
-                                <div>
-                                    <h2 className="text-xl font-black uppercase tracking-tight leading-none">Notifications</h2>
-                                    <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest mt-1">Updates & Alerts</p>
+                                <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                        <h2 className="text-base font-black tracking-tight leading-none truncate">
+                                            {isKa ? 'შეტყობინებები' : 'Notifications'}
+                                        </h2>
+                                        {totalUnread > 0 && (
+                                            <span className="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[10px] font-black tabular-nums leading-none">
+                                                {totalUnread}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="text-[11px] font-medium text-slate-300 mt-1 truncate">
+                                        {isKa
+                                            ? 'დააჭირეთ შეტყობინებას შესაბამის ველზე გადასასვლელად'
+                                            : 'Click any alert to jump directly to its field or module'}
+                                    </p>
                                 </div>
                             </div>
-                            <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-2xl transition-colors">
-                                <XCircleIcon className="h-8 w-8 text-white/30" />
-                            </button>
-                        </div>
-
-                        <div className="p-4 bg-slate-50 border-b flex justify-between items-center px-8">
-                            <span className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">
-                                {totalCount} {isKa ? 'შეტყობინება' : 'New Alerts'}
-                            </span>
-                            <button 
-                                onClick={onClearAll}
-                                className="flex items-center gap-1.5 text-[10px] font-black text-red-600 uppercase tracking-widest hover:bg-red-50 px-3 py-1.5 rounded-lg transition-colors"
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                title={isKa ? 'დახურვა' : 'Close'}
+                                className="p-2 hover:bg-white/10 rounded-xl text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0"
                             >
-                                <TrashIcon size={12} /> Clear All
+                                <X className="w-5 h-5" />
                             </button>
                         </div>
 
-                        <div className="flex-1 overflow-y-auto p-4 space-y-4 px-8">
+                        {/* Filter & Quick Management Toolbar */}
+                        <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 space-y-2.5 shrink-0">
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="inline-flex items-center bg-white border border-slate-200 rounded-xl p-0.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setFilterTab('all')}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                            filterTab === 'all'
+                                                ? 'bg-slate-900 text-white'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        {isKa ? `ყველა (${totalCount})` : `All (${totalCount})`}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setFilterTab('unread')}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                            filterTab === 'unread'
+                                                ? 'bg-slate-900 text-white'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                        }`}
+                                    >
+                                        {isKa ? `წაუკითხავი (${totalUnread})` : `Unread (${totalUnread})`}
+                                    </button>
+                                </div>
+
+                                {alerts.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={onClearAll}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-600 hover:text-white border border-rose-200 transition-colors whitespace-nowrap cursor-pointer"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        {isKa ? 'გასუფთავება' : 'Clear all'}
+                                    </button>
+                                )}
+                            </div>
+
+                            {(unreadAlertsCount > 0 || readAlertsCount > 0) && (
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    {unreadAlertsCount > 0 && onMarkAllRead && (
+                                        <button
+                                            type="button"
+                                            onClick={onMarkAllRead}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-600 hover:text-white border border-emerald-200 transition-colors whitespace-nowrap cursor-pointer"
+                                        >
+                                            <CheckCheck className="w-3.5 h-3.5" />
+                                            {isKa ? 'ყველას წაკითხვა' : 'Mark all read'}
+                                        </button>
+                                    )}
+                                    {readAlertsCount > 0 && onClearRead && (
+                                        <button
+                                            type="button"
+                                            onClick={onClearRead}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+                                        >
+                                            <X className="w-3.5 h-3.5" />
+                                            {isKa ? `წაკითხულის წაშლა (${readAlertsCount})` : `Clear read (${readAlertsCount})`}
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Alert List */}
+                        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
                             {pendingJoinRequests.length > 0 && (
-                                <div className="space-y-3 pb-2 border-b border-slate-100">
+                                <div className="space-y-2.5 pb-3 border-b border-slate-200">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-[10px] font-black text-emerald-700 uppercase tracking-widest flex items-center gap-1.5">
+                                        <span className="text-[11px] font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
                                             <UserPlus className="w-3.5 h-3.5" />
                                             {isKa ? 'გაწევრიანების მოთხოვნები' : 'Pending Join Requests'}
                                         </span>
-                                        <span className="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md tabular-nums">
+                                        <span className="text-[11px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md tabular-nums">
                                             {pendingJoinRequests.length}
                                         </span>
                                     </div>
@@ -98,23 +266,21 @@ export const NotificationHub: React.FC<NotificationHubProps> = ({
                                         return (
                                             <div
                                                 key={req.id}
-                                                className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2.5"
+                                                className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2"
                                             >
-                                                <div className="flex items-start justify-between gap-2">
-                                                    <div className="min-w-0">
-                                                        <h4 className="font-black text-slate-900 text-xs truncate">{req.userName}</h4>
-                                                        {req.userEmail && (
-                                                            <p className="text-[11px] text-slate-500 truncate">{req.userEmail}</p>
-                                                        )}
-                                                        <p className="text-[10px] font-semibold text-slate-500 mt-1">
-                                                            {req.organizationName} • {new Date(req.createdAt).toLocaleDateString()}
-                                                        </p>
-                                                    </div>
+                                                <div className="min-w-0">
+                                                    <h4 className="font-bold text-slate-900 text-xs truncate">{req.userName}</h4>
+                                                    {req.userEmail && (
+                                                        <p className="text-[11px] text-slate-600 truncate">{req.userEmail}</p>
+                                                    )}
+                                                    <p className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                                                        {req.organizationName} • {new Date(req.createdAt).toLocaleDateString()}
+                                                    </p>
                                                 </div>
                                                 {req.message && (
-                                                    <p className="text-xs text-slate-600 leading-relaxed">{req.message}</p>
+                                                    <p className="text-xs text-slate-700 leading-relaxed">{req.message}</p>
                                                 )}
-                                                <div className="flex items-center gap-2 pt-1">
+                                                <div className="flex items-center gap-2 pt-0.5">
                                                     <button
                                                         type="button"
                                                         disabled={isBusy || !onApproveJoinRequest}
@@ -128,9 +294,9 @@ export const NotificationHub: React.FC<NotificationHubProps> = ({
                                                                 setBusyRequestId(null);
                                                             }
                                                         }}
-                                                        className="px-3.5 py-2 text-[10px] font-black uppercase tracking-widest rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
+                                                        className="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors cursor-pointer"
                                                     >
-                                                        {isBusy ? (isKa ? '...' : 'Working...') : (isKa ? 'დადასტურება' : 'Approve')}
+                                                        {isBusy ? '...' : (isKa ? 'დადასტურება' : 'Approve')}
                                                     </button>
                                                     <button
                                                         type="button"
@@ -145,7 +311,7 @@ export const NotificationHub: React.FC<NotificationHubProps> = ({
                                                                 setBusyRequestId(null);
                                                             }
                                                         }}
-                                                        className="px-3.5 py-2 text-[10px] font-black uppercase tracking-widest rounded-xl bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
+                                                        className="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white disabled:opacity-50 transition-colors cursor-pointer"
                                                     >
                                                         {isKa ? 'უარყოფა' : 'Decline'}
                                                     </button>
@@ -155,114 +321,198 @@ export const NotificationHub: React.FC<NotificationHubProps> = ({
                                     })}
                                 </div>
                             )}
-                            {alerts.length === 0 && pendingJoinRequests.length === 0 ? (
-                                <div className="h-full flex flex-col items-center justify-center text-center p-12">
-                                    <div className="w-20 h-20 bg-slate-100 rounded-full flex items-center justify-center mb-6 shadow-inner">
-                                        <BellIcon className="h-10 w-10 text-slate-300" />
+
+                            {visibleAlerts.length === 0 && (filterTab === 'unread' ? pendingJoinRequests.length === 0 : totalCount === 0) ? (
+                                <div className="py-16 flex flex-col items-center justify-center text-center px-6">
+                                    <div className="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center mb-4">
+                                        <Bell className="w-7 h-7 text-slate-400" />
                                     </div>
-                                    <h3 className="font-black text-slate-800 uppercase tracking-tight text-sm">All Caught Up</h3>
-                                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-2 leading-relaxed">No new notifications at the moment.</p>
+                                    <h3 className="font-bold text-slate-900 text-sm">
+                                        {filterTab === 'unread'
+                                            ? (isKa ? 'წაუკითხავი შეტყობინება არ არის' : 'No unread notifications')
+                                            : (isKa ? 'ყველაფერი გასუფთავებულია' : 'All caught up')}
+                                    </h3>
+                                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed max-w-[260px]">
+                                        {isKa
+                                            ? 'ახალი შეტყობინებები აქ გამოჩნდება და ერთი დაჭერით გადაგიყვანთ შესაბამის განყოფილებაში.'
+                                            : 'New system alerts will appear here and route directly to their module.'}
+                                    </p>
                                 </div>
                             ) : (
-                                alerts.map(alert => (
-                                    <motion.div 
-                                        key={alert.id}
-                                        initial={{ opacity: 0, scale: 0.95 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        onClick={() => onAlertClick(alert)}
-                                        className={`p-6 rounded-[2rem] border transition-all relative group cursor-pointer hover:shadow-md ${
-                                            alert.type === 'error' ? 'bg-red-50 border-red-100' : 
-                                            alert.type === 'warning' ? 'bg-amber-50 border-amber-100' : 
-                                            'bg-white border-slate-100 shadow-sm'
-                                        }`}
-                                    >
-                                        <div className="flex gap-4">
-                                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                                                alert.type === 'error' ? 'bg-red-100 text-red-600' : 
-                                                alert.type === 'warning' ? 'bg-amber-100 text-amber-600' : 
-                                                'bg-blue-50 text-blue-600'
-                                            }`}>
-                                                {alert.content.includes('@') ? <AtSignIcon size={20} /> :
-                                                 alert.content.includes('#') ? <HashIcon size={20} /> :
-                                                 <BellIcon size={20} />}
-                                            </div>
-                                            <div className="flex-1">
-                                                <h4 className="font-black text-slate-900 text-xs uppercase tracking-tight mb-1">{alert.title}</h4>
-                                                <p className="text-xs text-slate-500 font-medium leading-relaxed">
-                                                    {renderContentWithMentions(alert.content)}
-                                                </p>
-                                                <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest mt-4 block">
-                                                    {new Date(alert.timestamp).toLocaleTimeString()} • {new Date(alert.timestamp).toLocaleDateString()}
-                                                </span>
-                                                {alert.metadata?.resolvedStatus === 'approved' || alert.metadata?.resolvedStatus === 'declined' ? (
-                                                    <div className="mt-3">
-                                                        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider border ${
-                                                            alert.metadata.resolvedStatus === 'approved'
-                                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                                                : 'bg-rose-50 text-rose-700 border-rose-200'
-                                                        }`}>
-                                                            {alert.metadata.resolvedStatus === 'approved'
-                                                                ? (isKa ? '✓ დადასტურებულია' : '✓ Approved')
-                                                                : (isKa ? '✕ უარყოფილია' : '✕ Declined')}
-                                                        </span>
-                                                    </div>
-                                                ) : alert.actions && alert.actions.length > 0 ? (
-                                                    <div className="mt-4 flex flex-wrap gap-2">
-                                                        {alert.actions.map((action, i) => {
-                                                            const isDecline = action.actionType === 'decline_join';
-                                                            const isApprove = action.actionType === 'approve_join';
-                                                            const localizedLabel = isApprove && isKa
-                                                                ? 'დადასტურება'
-                                                                : isDecline && isKa
-                                                                    ? 'უარყოფა'
-                                                                    : action.label;
-                                                            return (
+                                visibleAlerts.map(alert => {
+                                    const destinationLabel = resolveAlertDestinationLabel(alert, isKa);
+                                    const isUnread = !alert.isRead;
+                                    const hasCoordsOrSector = Boolean(
+                                        alert.metadata?.coords ||
+                                        alert.metadata?.sectorId ||
+                                        alert.metadata?.featureId
+                                    );
+
+                                    return (
+                                        <motion.div
+                                            key={alert.id}
+                                            layout
+                                            initial={{ opacity: 0, y: 6 }}
+                                            animate={{ opacity: 1, y: 0 }}
+                                            exit={{ opacity: 0, x: 24 }}
+                                            onClick={() => onAlertClick(alert)}
+                                            className={`p-3.5 rounded-2xl border transition-all cursor-pointer group ${
+                                                alert.type === 'error'
+                                                    ? isUnread
+                                                        ? 'bg-rose-50/70 border-rose-200 hover:border-rose-300 shadow-xs'
+                                                        : 'bg-white border-slate-200 hover:border-rose-200 opacity-75 hover:opacity-100'
+                                                    : alert.type === 'warning'
+                                                        ? isUnread
+                                                            ? 'bg-amber-50/70 border-amber-200 hover:border-amber-300 shadow-xs'
+                                                            : 'bg-white border-slate-200 hover:border-amber-200 opacity-75 hover:opacity-100'
+                                                        : isUnread
+                                                            ? 'bg-white border-emerald-200 hover:border-emerald-300 shadow-xs'
+                                                            : 'bg-slate-50/60 border-slate-200 hover:border-slate-300 opacity-75 hover:opacity-100'
+                                            }`}
+                                        >
+                                            <div className="flex items-start gap-3">
+                                                {/* Type icon */}
+                                                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                                                    alert.type === 'error'
+                                                        ? 'bg-rose-100 text-rose-700'
+                                                        : alert.type === 'warning'
+                                                            ? 'bg-amber-100 text-amber-700'
+                                                            : hasCoordsOrSector
+                                                                ? 'bg-emerald-100 text-emerald-700'
+                                                                : 'bg-slate-100 text-slate-700'
+                                                }`}>
+                                                    {hasCoordsOrSector ? (
+                                                        <MapPin className="w-4 h-4" />
+                                                    ) : alert.content?.includes('@') ? (
+                                                        <AtSign className="w-4 h-4" />
+                                                    ) : alert.content?.includes('#') ? (
+                                                        <Hash className="w-4 h-4" />
+                                                    ) : alert.type === 'error' ? (
+                                                        <AlertCircle className="w-4 h-4" />
+                                                    ) : alert.type === 'warning' ? (
+                                                        <AlertTriangle className="w-4 h-4" />
+                                                    ) : (
+                                                        <Info className="w-4 h-4" />
+                                                    )}
+                                                </div>
+
+                                                {/* Body */}
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="min-w-0 flex-1">
+                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                <h4 className={`text-xs leading-snug break-words ${isUnread ? 'font-black text-slate-900' : 'font-semibold text-slate-700'}`}>
+                                                                    {alert.title}
+                                                                </h4>
+                                                                {isUnread && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black uppercase tracking-wider shrink-0">
+                                                                        {isKa ? 'ახალი' : 'New'}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Always-accessible quick controls */}
+                                                        <div className="flex items-center gap-1 shrink-0">
+                                                            {isUnread && (
                                                                 <button
-                                                                    key={i}
                                                                     type="button"
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
-                                                                        if (onAlertClick) {
-                                                                            onAlertClick({ ...alert, metadata: { ...alert.metadata, _clickedAction: action } });
-                                                                        }
+                                                                        onMarkAsRead(alert.id);
                                                                     }}
-                                                                    className={`px-4 py-2 text-[10px] font-black uppercase tracking-widest rounded-xl transition-colors cursor-pointer ${
-                                                                        isDecline
-                                                                            ? 'bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white'
-                                                                            : isApprove
-                                                                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                                                                                : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                                                                    }`}
+                                                                    title={isKa ? 'წაკითხულად მონიშვნა' : 'Mark as read'}
+                                                                    className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 border border-transparent hover:border-emerald-200 transition-colors cursor-pointer"
                                                                 >
-                                                                    {localizedLabel}
+                                                                    <Check className="w-3.5 h-3.5" />
                                                                 </button>
-                                                            );
-                                                        })}
+                                                            )}
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    if (onDismissAlert) {
+                                                                        onDismissAlert(alert.id);
+                                                                    } else {
+                                                                        onMarkAsRead(alert.id);
+                                                                    }
+                                                                }}
+                                                                title={isKa ? 'წაშლა / დამალვა' : 'Dismiss'}
+                                                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
+                                                            >
+                                                                <X className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
                                                     </div>
-                                                ) : null}
-                                            </div>
-                                        </div>
-                                        <button 
-                                            onClick={() => onMarkAsRead(alert.id)}
-                                            className="absolute top-4 right-4 p-2 opacity-0 group-hover:opacity-100 transition-opacity bg-slate-100 hover:bg-indigo-600 hover:text-white rounded-xl"
-                                        >
-                                            <CheckIcon size={14} />
-                                        </button>
-                                    </motion.div>
-                                ))
-                            )}
-                        </div>
 
-                        <div className="p-8 border-t bg-slate-50 space-y-4">
-                            <div className="flex gap-4 p-4 bg-white rounded-2xl border border-slate-100">
-                                <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
-                                    <AtSignIcon size={16} />
-                                </div>
-                                <div>
-                                    <p className="text-[10px] font-black text-slate-800 uppercase tracking-widest">Mention Tips</p>
-                                    <p className="text-[9px] text-slate-400 font-medium">Use <span className="font-bold text-indigo-600">@user</span> or <span className="font-bold text-emerald-600">#topic</span> in chats to trigger notifications.</p>
-                                </div>
-                            </div>
+                                                    <p className="text-xs text-slate-600 leading-relaxed mt-1 break-words">
+                                                        {renderContentWithMentions(alert.content)}
+                                                    </p>
+
+                                                    {/* Footer: timestamp + jump target */}
+                                                    <div className="mt-2.5 flex items-center justify-between gap-2 flex-wrap">
+                                                        <span className="text-[10px] font-medium text-slate-400 tabular-nums">
+                                                            {alert.timestamp
+                                                                ? `${new Date(alert.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • ${new Date(alert.timestamp).toLocaleDateString()}`
+                                                                : ''}
+                                                        </span>
+                                                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 group-hover:text-emerald-800 whitespace-nowrap">
+                                                            {destinationLabel}
+                                                            <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                                                        </span>
+                                                    </div>
+
+                                                    {/* Action buttons (Join request approve/decline etc.) */}
+                                                    {alert.metadata?.resolvedStatus === 'approved' || alert.metadata?.resolvedStatus === 'declined' ? (
+                                                        <div className="mt-2.5">
+                                                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold border ${
+                                                                alert.metadata.resolvedStatus === 'approved'
+                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                                                            }`}>
+                                                                {alert.metadata.resolvedStatus === 'approved'
+                                                                    ? (isKa ? '✓ დადასტურებულია' : '✓ Approved')
+                                                                    : (isKa ? '✕ უარყოფილია' : '✕ Declined')}
+                                                            </span>
+                                                        </div>
+                                                    ) : alert.actions && alert.actions.length > 0 ? (
+                                                        <div className="mt-2.5 flex flex-wrap gap-2">
+                                                            {alert.actions.map((action, i) => {
+                                                                const isDecline = action.actionType === 'decline_join';
+                                                                const isApprove = action.actionType === 'approve_join';
+                                                                const localizedLabel = isApprove && isKa
+                                                                    ? 'დადასტურება'
+                                                                    : isDecline && isKa
+                                                                        ? 'უარყოფა'
+                                                                        : action.label;
+                                                                return (
+                                                                    <button
+                                                                        key={i}
+                                                                        type="button"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            onAlertClick({ ...alert, metadata: { ...alert.metadata, _clickedAction: action } });
+                                                                        }}
+                                                                        className={`px-3 py-1.5 text-[11px] font-bold rounded-lg transition-colors cursor-pointer ${
+                                                                            isDecline
+                                                                                ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white'
+                                                                                : isApprove
+                                                                                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                                                                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                                                                        }`}
+                                                                    >
+                                                                        {localizedLabel}
+                                                                    </button>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    ) : null}
+                                                </div>
+                                            </div>
+                                        </motion.div>
+                                    );
+                                })
+                            )}
                         </div>
                     </motion.div>
                 </>
@@ -276,10 +526,10 @@ const renderContentWithMentions = (content?: string) => {
     const parts = content.split(/(@\w+|#\w+)/g);
     return parts.map((part, i) => {
         if (part.startsWith('@')) {
-            return <span key={i} className="text-indigo-600 font-black px-1.5 py-0.5 bg-indigo-50 rounded-lg mx-0.5">{part}</span>;
+            return <span key={i} className="text-indigo-700 font-bold px-1 py-0.5 bg-indigo-50 rounded mx-0.5">{part}</span>;
         }
         if (part.startsWith('#')) {
-            return <span key={i} className="text-emerald-600 font-black px-1.5 py-0.5 bg-emerald-50 rounded-lg mx-0.5">{part}</span>;
+            return <span key={i} className="text-emerald-700 font-bold px-1 py-0.5 bg-emerald-50 rounded mx-0.5">{part}</span>;
         }
         return part;
     });

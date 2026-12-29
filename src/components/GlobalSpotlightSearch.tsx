@@ -46,7 +46,8 @@ import {
     Scale,
     Wrench,
     Grid,
-    Flame
+    Flame,
+    Brain
 } from 'lucide-react';
 import type { 
     AppMode, 
@@ -56,13 +57,16 @@ import type {
     InventoryItem, 
     Organization, 
     User,
-    Machinery
+    Machinery,
+    HarvestEvent,
+    NutritionPlan,
+    Crop
 } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAppTheme, THEME_PRESETS } from '../contexts/ThemeContext';
 import { toast } from 'sonner';
 
-export type SearchCategory = 'all' | 'pages' | 'settings' | 'map' | 'employees' | 'tasks' | 'stock' | 'orgs' | 'actions';
+export type SearchCategory = 'all' | 'pages' | 'components' | 'settings' | 'map' | 'employees' | 'tasks' | 'stock' | 'orgs' | 'actions';
 
 export interface SearchItem {
     id: string;
@@ -80,6 +84,7 @@ export interface SearchItem {
 interface GlobalSpotlightSearchProps {
     isOpen: boolean;
     onClose: () => void;
+    initialQuery?: string;
     appMode: AppMode;
     onSetAppMode: (mode: AppMode) => void;
     currentUser: User | null;
@@ -87,11 +92,17 @@ interface GlobalSpotlightSearchProps {
     employees?: Employee[];
     workAssignments?: WorkAssignment[];
     inventoryItems?: InventoryItem[];
+    harvestEvents?: HarvestEvent[];
     harvestEntries?: any[];
+    nutritionPlans?: NutritionPlan[];
+    crops?: Crop[];
     organizations?: Organization[];
     allUsers?: User[];
     machinery?: Machinery[];
     notes?: any[];
+    onOpenAiTab?: (tab: string) => void;
+    onOpenVaultTab?: (tab: string) => void;
+    onOpenLabTab?: (tab: string) => void;
     onOpenTicketManager?: () => void;
     onOpenProfile?: () => void;
     onOpenNotifications?: () => void;
@@ -166,6 +177,7 @@ const HighlightMatch: React.FC<{ text: string; query: string }> = ({ text, query
 export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
     isOpen,
     onClose,
+    initialQuery = '',
     appMode,
     onSetAppMode,
     currentUser,
@@ -173,11 +185,17 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
     employees = [],
     workAssignments = [],
     inventoryItems = [],
+    harvestEvents = [],
     harvestEntries = [],
+    nutritionPlans = [],
+    crops = [],
     organizations = [],
     allUsers = [],
     machinery = [],
     notes = [],
+    onOpenAiTab,
+    onOpenVaultTab,
+    onOpenLabTab,
     onOpenTicketManager,
     onOpenProfile,
     onOpenNotifications,
@@ -201,32 +219,38 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
     onStartMapDrawShowcase,
     onOpenAiTopUp
 }) => {
-    const [query, setQuery] = useState('');
+    const [query, setQuery] = useState(initialQuery);
     const [selectedCategory, setSelectedCategory] = useState<SearchCategory>('all');
     const [selectedIndex, setSelectedIndex] = useState(0);
     const [recentSearches, setRecentSearches] = useState<string[]>(() => {
         try {
-            return JSON.parse(localStorage.getItem('agrimap-spotlight-recent') || '["Harvesting", "Dark Mode", "Map GIS", "Employees", "Currency"]');
+            return JSON.parse(localStorage.getItem('agrimap-spotlight-recent') || '["მოსავალი", "საწყობი", "აგრონომია", "რუკა", "AI"]');
         } catch {
-            return ["Harvesting", "Dark Mode", "Map GIS", "Employees", "Currency"];
+            return ["მოსავალი", "საწყობი", "აგრონომია", "რუკა", "AI"];
         }
     });
 
     const inputRef = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const { language, setLanguage, currency, setCurrency, t } = useLanguage();
+    const isKa = language === 'ka';
     const { isDark, currentTheme, setThemePreset, toggleDarkLight } = useAppTheme();
 
-    // Auto-focus input on open
+    // Auto-focus input on open and preserve initial typed character
     useEffect(() => {
         if (isOpen) {
-            setQuery('');
+            setQuery(initialQuery || '');
+            setSelectedCategory('all');
             setSelectedIndex(0);
             setTimeout(() => {
-                inputRef.current?.focus();
-            }, 50);
+                if (inputRef.current) {
+                    inputRef.current.focus();
+                    const len = (initialQuery || '').length;
+                    inputRef.current.setSelectionRange(len, len);
+                }
+            }, 30);
         }
-    }, [isOpen]);
+    }, [isOpen, initialQuery]);
 
     // Save recent search
     const recordSearch = (title: string) => {
@@ -242,127 +266,141 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
         const items: SearchItem[] = [];
 
         // -------------------------------------------------------------
-        // 1. ALL APPLICATION PAGES & MAIN MODULES
+        // 1. ALL APPLICATION PAGES & MAIN MODULES (Bilingual KA + EN)
         // -------------------------------------------------------------
         const pages: { mode: AppMode; title: string; subtitle: string; icon: React.ReactNode; keywords: string[] }[] = [
             {
-                mode: 'dashboard',
-                title: 'Operational Dashboard',
-                subtitle: 'Overview KPIs, active field alerts, live weather & operational feed',
-                icon: <Activity className="w-4 h-4 text-emerald-400" />,
-                keywords: ['home', 'kpi', 'metrics', 'weather', 'summary', 'overview', 'dashboard', 'analytics', 'feed']
-            },
-            {
-                mode: 'design',
-                title: 'Map Design & GIS Land Planning',
-                subtitle: 'Draw parcels, GPS field polygons, irrigation lines, seedling grids & aerial drone layers',
-                icon: <MapPin className="w-4 h-4 text-blue-400" />,
-                keywords: ['map', 'gis', 'polygon', 'field', 'parcel', 'draw', 'satellite', 'design', 'cad', 'boundary', 'drone', 'gps']
-            },
-            {
                 mode: 'harvesting',
-                title: 'Harvesting, Weighing & Post-Harvest Cold Chain',
-                subtitle: 'Berry picking logs, digital scales, fruit sorting, cold storage refrigeration & sales dispatch',
+                title: isKa ? 'მოსავლის აღება და აწონვა' : 'Harvesting & Weigh Station',
+                subtitle: isKa ? 'კრეფის სესიები, აწონვის სადგური, ყუთები, მაცივარი და გაყიდვები' : 'Berry picking logs, digital scales, cold storage & sales dispatch',
                 icon: <Wheat className="w-4 h-4 text-amber-400" />,
-                keywords: ['harvest', 'berry', 'fruit', 'picking', 'weight', 'yield', 'scale', 'refrigerator', 'storage', 'sales', 'boxes', 'crates', 'crop']
-            },
-            {
-                mode: 'stock',
-                title: 'Stock, Warehouse & Inventory Control',
-                subtitle: 'Fertilizers, agrochemicals, seedlings, irrigation parts, machinery stock & supplier reorders',
-                icon: <Package className="w-4 h-4 text-indigo-400" />,
-                keywords: ['inventory', 'stock', 'warehouse', 'fertilizer', 'pesticide', 'chemical', 'seedling', 'supplies', 'parts', 'reorder', 'purchase']
-            },
-            {
-                mode: 'accounting',
-                title: 'Accounting, Payroll & Financial Ledger',
-                subtitle: 'Daily worker payroll, picker wages, operational expenses, profit/loss balance & revenue',
-                icon: <DollarSign className="w-4 h-4 text-emerald-400" />,
-                keywords: ['payroll', 'salary', 'finance', 'ledger', 'accounting', 'money', 'wage', 'rate', 'cost', 'expense', 'income', 'profit', 'balance']
-            },
-            {
-                mode: 'agronomy',
-                title: 'Agronomy & AI Crop Protection',
-                subtitle: 'Crop disease diagnostics, nutrition planning, soil analysis, spray schedules & NDVI health',
-                icon: <Sprout className="w-4 h-4 text-teal-400" />,
-                keywords: ['agronomy', 'ai', 'disease', 'spray', 'fertilization', 'soil', 'ph', 'crop', 'health', 'protection', 'nutrition', 'ndvi']
-            },
-            {
-                mode: 'tasks',
-                title: 'Tasks, Reminders & Work Orders',
-                subtitle: 'Field operations, work assignments, foreman duties, pruning, spraying & daily logs',
-                icon: <CheckSquare className="w-4 h-4 text-orange-400" />,
-                keywords: ['tasks', 'works', 'assignments', 'todos', 'reminders', 'schedule', 'foreman', 'pruning', 'spray', 'jobs']
-            },
-            {
-                mode: 'system',
-                title: 'System Workforce & Fleet Management',
-                subtitle: 'Employee directory, daily laborers, machinery fleet, operational logs & role permissions',
-                icon: <Users className="w-4 h-4 text-purple-400" />,
-                keywords: ['system', 'employees', 'workers', 'fleet', 'tractors', 'machinery', 'staff', 'management', 'workforce', 'roles']
-            },
-            {
-                mode: 'founders',
-                title: 'HR & Company Vaults',
-                subtitle: 'Organizations, Human Resources, Daily Attendance, Teams & Units, Privileges, TeamHub & subscriptions',
-                icon: <Building2 className="w-4 h-4 text-amber-500" />,
-                keywords: ['founders', 'vault', 'hr', 'human resources', 'attendance', 'daily', 'teams', 'units', 'privileges', 'roles', 'teamhub', 'plantations', 'ticket', 'subscription', 'license', 'farms', 'enterprise', 'billing']
+                keywords: ['მოსავალი', 'მოსავლის', 'კრეფა', 'აწონვა', 'სასწორი', 'მაცივარი', 'ყუთი', 'პალეტი', 'harvest', 'harvesting', 'berry', 'fruit', 'picking', 'weight', 'yield', 'scale', 'refrigerator', 'storage', 'sales', 'boxes', 'crates', 'crop']
             },
             {
                 mode: 'marketplace',
-                title: 'Agro-Marketplace & B2B Trading Hub',
-                subtitle: 'Fresh produce trading, wholesale buyers, agrochemical suppliers & equipment listings',
+                title: isKa ? 'მარკეტი და აგრო-გაყიდვები' : 'Agro-Marketplace & B2B Trading Hub',
+                subtitle: isKa ? 'პროდუქციის გაყიდვა, მყიდველები, მომწოდებლები და განცხადებები' : 'Fresh produce trading, wholesale buyers, agrochemical suppliers & listings',
                 icon: <TrendingUp className="w-4 h-4 text-rose-400" />,
-                keywords: ['marketplace', 'market', 'trade', 'b2b', 'sell', 'buy', 'listings', 'produce', 'buyer', 'seller', 'shop']
+                keywords: ['მარკეტი', 'ბაზარი', 'გაყიდვა', 'ყიდვა', 'მყიდველი', 'ვაჭრობა', 'marketplace', 'market', 'trade', 'b2b', 'sell', 'buy', 'listings', 'produce', 'buyer', 'seller', 'shop']
+            },
+            {
+                mode: 'dashboard',
+                title: isKa ? 'მთავარი დაფა (Dashboard)' : 'Operational Dashboard',
+                subtitle: isKa ? 'მთავარი მაჩვენებლები, ამინდი, პლანტაციის მიმოხილვა და სიახლეები' : 'Overview KPIs, active field alerts, live weather & operational feed',
+                icon: <Activity className="w-4 h-4 text-emerald-400" />,
+                keywords: ['მთავარი', 'დაფა', 'სტატისტიკა', 'მიმოხილვა', 'home', 'kpi', 'metrics', 'weather', 'summary', 'overview', 'dashboard', 'analytics', 'feed']
+            },
+            {
+                mode: 'design',
+                title: isKa ? 'რუკა და ნაკვეთების დაგეგმვა (GIS)' : 'Map Design & GIS Land Planning',
+                subtitle: isKa ? 'ნაკვეთების ხაზვა, GPS სექტორები, სარწყავი მილები, ნერგები და დრონი' : 'Draw parcels, GPS field polygons, irrigation lines, seedling grids & aerial layers',
+                icon: <MapPin className="w-4 h-4 text-blue-400" />,
+                keywords: ['რუკა', 'ნაკვეთი', 'სექტორი', 'პლანტაცია', 'სარწყავი', 'ნერგი', 'დრონი', 'map', 'gis', 'polygon', 'field', 'parcel', 'draw', 'satellite', 'design', 'cad', 'boundary', 'drone', 'gps']
+            },
+            {
+                mode: 'ai',
+                title: isKa ? 'AI აგრო ანალიტიკოსი' : 'AI Agro Analyst',
+                subtitle: isKa ? 'AI დიაგნოსტიკა, მართვის ცენტრი, ამინდის სადგური, ფენოლოგია და ანალიტიკა' : 'AI diagnostics, Control Center, weather station, phenology & market intel',
+                icon: <Sparkles className="w-4 h-4 text-emerald-400" />,
+                keywords: ['ai', 'ანალიტიკა', 'ანალიტიკოსი', 'ხელოვნური ინტელექტი', 'ინტელექტი', 'დიაგნოსტიკა', 'ამინდი', 'ფენოლოგია', 'analyst', 'intelligence', 'weather', 'diagnostics']
+            },
+            {
+                mode: 'stock',
+                title: isKa ? 'საწყობი და მარაგები' : 'Stock, Warehouse & Inventory Control',
+                subtitle: isKa ? 'სასუქები, ქიმიკატები, ნერგები, ტარა, მასალები და შესყიდვები' : 'Fertilizers, agrochemicals, seedlings, irrigation parts, stock & reorders',
+                icon: <Package className="w-4 h-4 text-indigo-400" />,
+                keywords: ['საწყობი', 'მარაგი', 'მარაგები', 'სასუქი', 'ქიმიკატი', 'პრეპარატი', 'ინვენტარი', 'inventory', 'stock', 'warehouse', 'fertilizer', 'pesticide', 'chemical', 'seedling', 'supplies', 'parts', 'reorder', 'purchase']
+            },
+            {
+                mode: 'agronomy',
+                title: isKa ? 'აგრონომია და კვების გეგმები' : 'Agronomy & AI Crop Protection',
+                subtitle: isKa ? 'კვების კალენდარი, დანიშნულებები, კლინიკური ლაბორატორია და წამლობა' : 'Nutrition planning, calendar executions, clinical lab, spray schedules & soil',
+                icon: <Sprout className="w-4 h-4 text-teal-400" />,
+                keywords: ['აგრონომია', 'კვება', 'კვების გეგმა', 'კალენდარი', 'წამლობა', 'რეცეპტი', 'დანიშნულება', 'კლინიკა', 'სასუქი', 'ნიადაგი', 'agronomy', 'disease', 'spray', 'fertilization', 'soil', 'ph', 'crop', 'health', 'protection', 'nutrition', 'ndvi']
+            },
+            {
+                mode: 'accounting',
+                title: isKa ? 'ბუღალტერია და ფინანსები (ERP)' : 'Accounting, Payroll & Financial Ledger',
+                subtitle: isKa ? 'ხელფასები, OPEX ხარჯები, შემოსავლები, მოგება/ზარალი და ბალანსი' : 'Worker payroll, operational expenses, profit/loss balance & revenue',
+                icon: <DollarSign className="w-4 h-4 text-emerald-400" />,
+                keywords: ['ბუღალტერია', 'ფინანსები', 'ხელფასი', 'ხარჯი', 'შემოსავალი', 'ბალანსი', 'opex', 'payroll', 'salary', 'finance', 'ledger', 'accounting', 'money', 'wage', 'rate', 'cost', 'expense', 'income', 'profit', 'balance']
+            },
+            {
+                mode: 'tasks',
+                title: isKa ? 'დავალებები და სამუშაოები' : 'Tasks, Reminders & Work Orders',
+                subtitle: isKa ? 'საველე სამუშაოები, ბრიგადირის დავალებები, შეხსენებები და გეგმები' : 'Field operations, work assignments, foreman duties, pruning & daily logs',
+                icon: <CheckSquare className="w-4 h-4 text-orange-400" />,
+                keywords: ['დავალება', 'დავალებები', 'სამუშაო', 'სამუშაოები', 'ბრიგადირი', 'შეხსენება', 'გასხვლა', 'tasks', 'works', 'assignments', 'todos', 'reminders', 'schedule', 'foreman', 'pruning', 'spray', 'jobs']
+            },
+            {
+                mode: 'system',
+                title: isKa ? 'პერსონალი და ტექნიკა' : 'System Workforce & Fleet Management',
+                subtitle: isKa ? 'თანამშრომლები, მუშაკები, ტრაქტორები, ტექნიკა და სამუშაო ჟურნალები' : 'Employee directory, daily laborers, machinery fleet & role permissions',
+                icon: <Users className="w-4 h-4 text-purple-400" />,
+                keywords: ['მუშაკი', 'მუშაკები', 'პერსონალი', 'თანამშრომელი', 'ტექნიკა', 'ტრაქტორი', 'მანქანა', 'system', 'employees', 'workers', 'fleet', 'tractors', 'machinery', 'staff', 'management', 'workforce', 'roles']
+            },
+            {
+                mode: 'founders',
+                title: isKa ? 'HR & კომპანიის სეიფი (Vault)' : 'HR & Company Vault',
+                subtitle: isKa ? 'კომპანიები, HR, ყოველდღიური დასწრება, გუნდები, უფლებები, TeamHub და აუდიტი' : 'Organizations, Human Resources, Daily Attendance, Teams & Units, Privileges & Audit',
+                icon: <Building2 className="w-4 h-4 text-amber-500" />,
+                keywords: ['კომპანია', 'დამფუძნებელი', 'სეიფი', 'დასწრება', 'გუნდები', 'უფლებები', 'აუდიტი', 'კადრები', 'founders', 'vault', 'hr', 'human resources', 'attendance', 'daily', 'teams', 'units', 'privileges', 'roles', 'teamhub', 'plantations', 'ticket', 'subscription', 'enterprise']
+            },
+            {
+                mode: 'my_work',
+                title: isKa ? 'ჩემი საქმე და გამომუშავება' : 'My Work & Earnings',
+                subtitle: isKa ? 'პირადი დავალებები, სამუშაო საათები და გამომუშავებული ანაზღაურება' : 'Personal assignments, work schedule & earned wages',
+                icon: <CheckSquare className="w-4 h-4 text-emerald-400" />,
+                keywords: ['ჩემი საქმე', 'მუშაობა', 'გამომუშავება', 'ანაზღაურება', 'my work', 'schedule', 'earnings', 'worker']
             },
             {
                 mode: 'tools',
-                title: 'GIS Diagnostic Tools & Geocoding',
-                subtitle: 'Walk GPS tracking, parcel area calculator, tree density estimator & QR scanner',
+                title: isKa ? 'ხელსაწყოები და უტილიტები' : 'GIS Diagnostic Tools & Utilities',
+                subtitle: isKa ? 'GPS სიარული, ფართობის კალკულატორი, QR გენერატორი და დიაგნოსტიკა' : 'Walk GPS tracking, parcel area calculator, tree density & QR scanner',
                 icon: <Compass className="w-4 h-4 text-cyan-400" />,
-                keywords: ['tools', 'gps', 'walk', 'distance', 'area', 'qr', 'density', 'calculator', 'diagnostic']
+                keywords: ['ხელსაწყო', 'ხელსაწყოები', 'კალკულატორი', 'qr', 'gps', 'tools', 'walk', 'distance', 'area', 'density', 'calculator', 'diagnostic']
             },
             {
                 mode: 'labs',
-                title: 'Labs & Hardware Sandbox',
-                subtitle: 'Hardware sensors, IoT fleet map, intelligence analytics & Dark/Light mode toggle',
-                icon: <Palette className="w-4 h-4 text-pink-400" />,
-                keywords: ['labs', 'hardware', 'iot', 'dark', 'light', 'theme', 'mode', 'devices', 'analytics']
-            },
-            {
-                mode: 'guide',
-                title: 'Help, SOPs & Architecture Guide',
-                subtitle: 'Standard Operating Procedures, user manuals, system architecture & video workflows',
-                icon: <BookOpen className="w-4 h-4 text-blue-400" />,
-                keywords: ['help', 'guide', 'sop', 'manual', 'documentation', 'architecture', 'instructions', 'faq', 'support']
-            },
-            {
-                mode: 'profile',
-                title: 'User Profile & Identity KYC',
-                subtitle: 'Master identity credentials, security settings, password update & verification badges',
-                icon: <Shield className="w-4 h-4 text-emerald-400" />,
-                keywords: ['profile', 'user', 'account', 'kyc', 'identity', 'password', 'security', 'email', 'settings']
-            },
-            {
-                mode: 'admin',
-                title: 'Administration & Role Security Matrix',
-                subtitle: 'Granular role-based access control, security policies & membership manager',
-                icon: <Lock className="w-4 h-4 text-red-400" />,
-                keywords: ['admin', 'roles', 'permissions', 'security', 'access', 'rbac', 'users', 'privileges']
-            },
-            {
-                mode: 'logs',
-                title: 'System Telemetry & Audit Logs',
-                subtitle: 'Cloud synchronization traces, system errors, database writes & audit trails',
-                icon: <Activity className="w-4 h-4 text-slate-400" />,
-                keywords: ['logs', 'audit', 'telemetry', 'trace', 'errors', 'debug', 'history', 'sync']
+                title: isKa ? 'ლაბორატორია და აპარატურა (IoT)' : 'Labs & Hardware Sandbox',
+                subtitle: isKa ? 'სენსორები, კამერები, დრონი, GPS ტრეკერი, 3D სტუდია და ამინდის სადგური' : 'Hardware sensors, cameras, drone, GPS tracker, 3D studio & weather lab',
+                icon: <Cpu className="w-4 h-4 text-pink-400" />,
+                keywords: ['ლაბორატორია', 'აპარატურა', 'სენსორი', 'კამერა', 'დრონი', '3d', 'ტრეკერი', 'labs', 'hardware', 'iot', 'devices', 'analytics', 'vision', 'drone', 'gps']
             },
             {
                 mode: 'community',
-                title: 'Farmer Community & Agro-Agent Network',
-                subtitle: 'Agronomist forum, community discussions, regional knowledge sharing & Q&A',
+                title: isKa ? 'კომუნიკატორი და ფორუმი' : 'Farmer Community & Communicator',
+                subtitle: isKa ? 'აგრონომების ფორუმი, გუნდური ჩატი, შეტყობინებები და კითხვა-პასუხი' : 'Agronomist forum, community discussions, team chat & Q&A',
                 icon: <Globe className="w-4 h-4 text-emerald-400" />,
-                keywords: ['community', 'forum', 'agents', 'growers', 'chat', 'network', 'discussion']
+                keywords: ['კომუნიკატორი', 'ფორუმი', 'ჩატი', 'მესიჯი', 'შეტყობინება', 'community', 'forum', 'agents', 'growers', 'chat', 'network', 'discussion']
+            },
+            {
+                mode: 'guide',
+                title: isKa ? 'დახმარება და SOP გზამკვლევი' : 'Help, SOPs & Architecture Guide',
+                subtitle: isKa ? 'ინსტრუქციები, სტანდარტული პროცედურები და გამოყენების სახელმძღვანელო' : 'Standard Operating Procedures, user manuals & system guides',
+                icon: <BookOpen className="w-4 h-4 text-blue-400" />,
+                keywords: ['დახმარება', 'ინსტრუქცია', 'გზამკვლევი', 'სახელმძღვანელო', 'sop', 'help', 'guide', 'manual', 'documentation', 'faq', 'support']
+            },
+            {
+                mode: 'profile',
+                title: isKa ? 'პროფილი და ვერიფიკაცია (KYC)' : 'User Profile & Identity KYC',
+                subtitle: isKa ? 'პირადი მონაცემები, უსაფრთხოება, პაროლი და ვერიფიკაციის სტატუსი' : 'Master identity credentials, security settings, password & verification',
+                icon: <Shield className="w-4 h-4 text-emerald-400" />,
+                keywords: ['პროფილი', 'ანგარიში', 'პაროლი', 'ვერიფიკაცია', 'მომხმარებელი', 'profile', 'user', 'account', 'kyc', 'identity', 'password', 'security', 'email', 'settings']
+            },
+            {
+                mode: 'admin',
+                title: isKa ? 'სუპერ ადმინისტრაცია (Root Control)' : 'Root Administration & Security Matrix',
+                subtitle: isKa ? 'როლების მატრიცა, გარე ძრავების მართვა და გლობალური კონტროლი' : 'Granular RBAC security matrix, standalone engines & global controls',
+                icon: <Lock className="w-4 h-4 text-red-400" />,
+                keywords: ['ადმინი', 'სუპერ ადმინი', 'ადმინისტრაცია', 'root', 'მართვა', 'admin', 'roles', 'permissions', 'security', 'access', 'rbac', 'users', 'privileges']
+            },
+            {
+                mode: 'logs',
+                title: isKa ? 'სისტემის აუდიტი და ლოგები' : 'System Telemetry & Audit Logs',
+                subtitle: isKa ? 'სინქრონიზაციის ისტორია, მოქმედებების ჟურნალი და აუდიტის ჩანაწერები' : 'Cloud sync traces, activity history, database writes & audit trails',
+                icon: <Activity className="w-4 h-4 text-slate-400" />,
+                keywords: ['ლოგი', 'ლოგები', 'აუდიტი', 'ისტორია', 'ჟურნალი', 'logs', 'audit', 'telemetry', 'trace', 'errors', 'debug', 'history', 'sync']
             }
         ];
 
@@ -373,13 +411,173 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                 subtitle: p.subtitle,
                 category: 'pages',
                 icon: p.icon,
-                badge: 'PAGE',
+                badge: isKa ? 'მოდული' : 'MODULE',
                 badgeColor: 'bg-slate-800 text-slate-300 border-slate-700',
                 keywords: [...p.keywords, p.title.toLowerCase(), p.subtitle.toLowerCase(), p.mode],
                 action: () => {
                     onSetAppMode(p.mode);
                     recordSearch(p.title);
-                    toast.success(`Navigated to ${p.title}`);
+                    onClose();
+                }
+            });
+        });
+
+        // -------------------------------------------------------------
+        // 1.5 MODULE SUB-COMPONENTS (Direct jump to any inner component)
+        // -------------------------------------------------------------
+        const subComponents: Array<{
+            id: string;
+            title: string;
+            subtitle: string;
+            badge: string;
+            icon: React.ReactNode;
+            keywords: string[];
+            onSelect: () => void;
+        }> = [
+            {
+                id: 'comp-ai-control-center',
+                title: isKa ? 'AI ინტელექტი & მართვის ცენტრი (AI Intelligence & Control Center)' : 'AI Intelligence & Control Center',
+                subtitle: isKa ? 'AI Agro Analyst → მოდელები, ფასების რეგულატორი, შენიშვნების სწავლება და დიაგნოსტიკა' : 'AI Agro Analyst → AI models, pricing regulator, notes learning & diagnostics',
+                badge: 'AI',
+                icon: <Brain className="w-4 h-4 text-violet-400" />,
+                keywords: ['ai intelligence', 'control center', 'მართვის ცენტრი', 'ინტელექტი', 'ai', 'ფასების რეგულატორი', 'მოდელები', 'analytics', 'advanced'],
+                onSelect: () => {
+                    if (onOpenAiTab) onOpenAiTab('intelligence_center');
+                    else onSetAppMode('ai');
+                }
+            },
+            {
+                id: 'comp-ai-agro-planner',
+                title: isKa ? 'აგრო დამგეგმავი & სექტორები (50 კმ AI)' : 'Agro Planner & Sectors (50 km AI)',
+                subtitle: isKa ? 'AI Agro Analyst → კულტურის შერჩევა და სივრცითი ანალიზი' : 'AI Agro Analyst → 50 km crop suitability & spatial analysis',
+                badge: 'AI',
+                icon: <Compass className="w-4 h-4 text-emerald-400" />,
+                keywords: ['აგრო დამგეგმავი', 'სექტორები', 'კულტურა', 'agro planner', 'suitability', '50 km'],
+                onSelect: () => (onOpenAiTab ? onOpenAiTab('agro') : onSetAppMode('ai'))
+            },
+            {
+                id: 'comp-ai-diagnostics',
+                title: isKa ? 'AI დიაგნოსტიკა & აგრონომი' : 'Diagnostics & Agronomist AI',
+                subtitle: isKa ? 'AI Agro Analyst → დაავადების, ლაბ-დოკუმენტის და ფოტოს ანალიზი' : 'AI Agro Analyst → Disease, lab documents & photo inspection',
+                badge: 'AI',
+                icon: <Sparkles className="w-4 h-4 text-teal-400" />,
+                keywords: ['დიაგნოსტიკა', 'დაავადება', 'ფოტო', 'აგრონომი', 'diagnostics', 'disease', 'photo'],
+                onSelect: () => (onOpenAiTab ? onOpenAiTab('diagnostics') : onSetAppMode('ai'))
+            },
+            {
+                id: 'comp-ai-weather',
+                title: isKa ? 'AI ამინდის სადგური და მიკროკლიმატი' : 'AI Weather Station & Microclimate',
+                subtitle: isKa ? 'AI Agro Analyst → 7-დღიანი პროგნოზი, ყინვის რისკი და წამლობის ფანჯარა' : 'AI Agro Analyst → 7-day forecast, frost risk & spray windows',
+                badge: isKa ? 'ამინდი' : 'WEATHER',
+                icon: <Cloud className="w-4 h-4 text-sky-400" />,
+                keywords: ['ამინდი', 'ამინდის სადგური', 'ყინვა', 'მიკროკლიმატი', 'წვიმა', 'weather', 'frost', 'forecast', 'microclimate'],
+                onSelect: () => (onOpenAiTab ? onOpenAiTab('weather') : onSetAppMode('ai'))
+            },
+            {
+                id: 'comp-ai-phenology',
+                title: isKa ? '4-სეზონიანი ფენოლოგია & ქსოვილის AI' : '4-Season Phenology & Plant Tissue AI',
+                subtitle: isKa ? 'AI Agro Analyst → სეზონური ეტაპები და მცენარის ქსოვილის ანალიზი' : 'AI Agro Analyst → Seasonal stages & plant tissue vision',
+                badge: 'AI',
+                icon: <Sprout className="w-4 h-4 text-emerald-400" />,
+                keywords: ['ფენოლოგია', 'ქსოვილი', 'სეზონი', 'phenology', 'tissue', '4-season'],
+                onSelect: () => (onOpenAiTab ? onOpenAiTab('phenology') : onSetAppMode('ai'))
+            },
+            {
+                id: 'comp-ai-cross-module',
+                title: isKa ? 'ოპერაციული ანალიზატორი & ანომალიები' : 'Operational Analyzer & Anomalies',
+                subtitle: isKa ? 'AI Agro Analyst → 12 მოდულის ავტომატური აუდიტი' : 'AI Agro Analyst → 12-module cross-audit & anomaly alerts',
+                badge: 'AI',
+                icon: <Activity className="w-4 h-4 text-indigo-400" />,
+                keywords: ['ანომალია', 'ანალიზატორი', 'ოპერაციული', 'cross module', 'anomalies', 'audit'],
+                onSelect: () => (onOpenAiTab ? onOpenAiTab('cross_module') : onSetAppMode('ai'))
+            },
+            {
+                id: 'comp-ai-market',
+                title: isKa ? 'ბაზრისა და საექსპორტო ანალიტიკა' : 'Market & Export Intelligence',
+                subtitle: isKa ? 'AI Agro Analyst → ფასები, ექსპორტი და რეგიონული პლანტაციების რუკა' : 'AI Agro Analyst → Export trends, pricing & plantation map',
+                badge: 'AI',
+                icon: <TrendingUp className="w-4 h-4 text-sky-400" />,
+                keywords: ['ბაზრის ანალიტიკა', 'ექსპორტი', 'ფასები', 'market intel', 'export'],
+                onSelect: () => (onOpenAiTab ? onOpenAiTab('market') : onSetAppMode('ai'))
+            },
+            {
+                id: 'comp-vault-hr',
+                title: isKa ? 'ადამიანური რესურსები (Human Resources)' : 'Human Resources (HR)',
+                subtitle: isKa ? 'HR & Company Vault → თანამშრომლების ბაზა, ხელშეკრულებები და ბარათები' : 'HR & Company Vault → Staff directory, contracts & ID cards',
+                badge: 'HR',
+                icon: <Users className="w-4 h-4 text-emerald-400" />,
+                keywords: ['კადრები', 'თანამშრომლები', 'hr', 'human resources', 'staff', 'employees'],
+                onSelect: () => (onOpenVaultTab ? onOpenVaultTab('employees') : onSetAppMode('founders'))
+            },
+            {
+                id: 'comp-vault-attendance',
+                title: isKa ? 'ყოველდღიური დასწრება (Daily Attendance)' : 'Daily Attendance',
+                subtitle: isKa ? 'HR & Company Vault → სამუშაო დროის აღრიცხვა და ტაბელი' : 'HR & Company Vault → Daily check-ins & attendance logs',
+                badge: 'HR',
+                icon: <CheckSquare className="w-4 h-4 text-sky-400" />,
+                keywords: ['დასწრება', 'ტაბელი', 'დღიური', 'attendance', 'daily', 'check-in'],
+                onSelect: () => (onOpenVaultTab ? onOpenVaultTab('attendance') : onSetAppMode('founders'))
+            },
+            {
+                id: 'comp-vault-teams',
+                title: isKa ? 'გუნდები და ქვედანაყოფები (Teams & Units)' : 'Teams & Units',
+                subtitle: isKa ? 'HR & Company Vault → ბრიგადები, დეპარტამენტები და ჯგუფები' : 'HR & Company Vault → Field crews, departments & units',
+                badge: 'HR',
+                icon: <Users className="w-4 h-4 text-indigo-400" />,
+                keywords: ['გუნდები', 'ბრიგადა', 'ჯგუფები', 'teams', 'units', 'groups'],
+                onSelect: () => (onOpenVaultTab ? onOpenVaultTab('groups') : onSetAppMode('founders'))
+            },
+            {
+                id: 'comp-vault-privileges',
+                title: isKa ? 'როლები და პრივილეგიები (Privileges)' : 'Roles & Privileges',
+                subtitle: isKa ? 'HR & Company Vault → წვდომის უფლებების მატრიცა' : 'HR & Company Vault → Module visibility & role permissions',
+                badge: 'HR',
+                icon: <Shield className="w-4 h-4 text-amber-400" />,
+                keywords: ['პრივილეგიები', 'უფლებები', 'როლები', 'privileges', 'roles', 'permissions'],
+                onSelect: () => (onOpenVaultTab ? onOpenVaultTab('roles') : onSetAppMode('founders'))
+            },
+            {
+                id: 'comp-vault-teamhub',
+                title: isKa ? 'TeamHub — გუნდის ცენტრი' : 'TeamHub Workspace',
+                subtitle: isKa ? 'HR & Company Vault → გუნდის კოორდინაცია და განცხადებები' : 'HR & Company Vault → Team hub coordination & board',
+                badge: 'HR',
+                icon: <Building2 className="w-4 h-4 text-teal-400" />,
+                keywords: ['teamhub', 'თიმჰაბი', 'გუნდის ცენტრი'],
+                onSelect: () => (onOpenVaultTab ? onOpenVaultTab('teamhub') : onSetAppMode('founders'))
+            },
+            {
+                id: 'comp-vault-audit',
+                title: isKa ? 'აუდიტი და კონტროლი (Audit & Control)' : 'Audit & Control (ERP)',
+                subtitle: isKa ? 'HR & Company Vault → ERP კონტროლი და ფინანსური აუდიტი' : 'HR & Company Vault → ERP compliance & financial audit',
+                badge: 'AUDIT',
+                icon: <Lock className="w-4 h-4 text-rose-400" />,
+                keywords: ['აუდიტი', 'კონტროლი', 'erp', 'audit', 'control'],
+                onSelect: () => (onOpenVaultTab ? onOpenVaultTab('audit') : onSetAppMode('founders'))
+            },
+            {
+                id: 'comp-labs-external',
+                title: isKa ? 'გარე ძრავები: GPS / დრონი / 3D / კამერები (NVR)' : 'External Engines: GPS / Drone / 3D / Vision NVR',
+                subtitle: isKa ? 'Labs → /gps.html, /drone.html, /3d.html, /vision.html, /hardware.html' : 'Labs → Decoupled GPS Tracker, Drone, 3D Relief, Vision & Hardware engines',
+                badge: 'LABS',
+                icon: <Cpu className="w-4 h-4 text-rose-400" />,
+                keywords: ['დრონი', 'gps', '3d', 'კამერა', 'კამერები', 'რელიეფი', 'ტრეკერი', 'drone', 'vision', 'nvr', 'hardware', 'tracker'],
+                onSelect: () => (onOpenLabTab ? onOpenLabTab('devices_map') : onSetAppMode('labs'))
+            }
+        ];
+
+        subComponents.forEach(c => {
+            items.push({
+                id: c.id,
+                title: c.title,
+                subtitle: c.subtitle,
+                category: 'components',
+                icon: c.icon,
+                badge: c.badge,
+                badgeColor: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+                keywords: [...c.keywords, c.title.toLowerCase(), c.subtitle.toLowerCase()],
+                action: () => {
+                    c.onSelect();
+                    recordSearch(c.title);
                     onClose();
                 }
             });
@@ -1244,23 +1442,106 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
             });
         }
 
+        // -------------------------------------------------------------
+        // 9. HARVEST SESSIONS, NUTRITION PLANS & CROPS
+        // -------------------------------------------------------------
+        if (Array.isArray(harvestEvents)) {
+            harvestEvents.forEach(ev => {
+                if (!ev) return;
+                const evId = String(ev.id || Math.random());
+                const evName = typeof ev.name === 'string' ? ev.name : String((ev.name as any)?.name || 'Harvest Session');
+                const status = String(ev.status || 'active').toUpperCase();
+                const dateStr = ev.plannedStartDate ? new Date(ev.plannedStartDate).toLocaleDateString() : '';
+
+                items.push({
+                    id: `harvest-${evId}`,
+                    title: evName,
+                    subtitle: `${isKa ? 'მოსავლის სესია' : 'Harvest Session'} • ${status}${dateStr ? ` • ${dateStr}` : ''}`,
+                    category: 'tasks',
+                    icon: <Wheat className="w-4 h-4 text-amber-400" />,
+                    badge: isKa ? 'მოსავალი' : 'HARVEST',
+                    badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+                    keywords: [evName.toLowerCase(), status.toLowerCase(), 'მოსავალი', 'კრეფა', 'harvest', 'session'].filter(Boolean),
+                    action: () => {
+                        onSetAppMode('harvesting');
+                        recordSearch(evName);
+                        onClose();
+                    }
+                });
+            });
+        }
+
+        if (Array.isArray(nutritionPlans)) {
+            nutritionPlans.forEach(plan => {
+                if (!plan) return;
+                const planId = String(plan.id || Math.random());
+                const planName = String(plan.name || 'Nutrition Plan');
+                const desc = String((plan as any).notes || (plan as any).targetCrop || (plan as any).category || '');
+                items.push({
+                    id: `plan-${planId}`,
+                    title: planName,
+                    subtitle: desc || (isKa ? 'აგრონომიის კვების დანიშნულება' : 'Agronomy Nutrition Recipe'),
+                    category: 'components',
+                    icon: <Sprout className="w-4 h-4 text-teal-400" />,
+                    badge: isKa ? 'დანიშნულება' : 'RECIPE',
+                    badgeColor: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
+                    keywords: [planName.toLowerCase(), desc.toLowerCase(), 'კვება', 'დანიშნულება', 'რეცეპტი', 'აგრონომია', 'nutrition', 'recipe'].filter(Boolean),
+                    action: () => {
+                        onSetAppMode('agronomy');
+                        recordSearch(planName);
+                        onClose();
+                    }
+                });
+            });
+        }
+
+        if (Array.isArray(crops)) {
+            crops.forEach(crop => {
+                if (!crop) return;
+                const cropName = String(crop.name || 'Crop');
+                const vars = Array.isArray(crop.varieties) ? crop.varieties.join(', ') : '';
+                items.push({
+                    id: `crop-${crop.id || cropName}`,
+                    title: cropName,
+                    subtitle: vars ? `${isKa ? 'ჯიშები' : 'Varieties'}: ${vars}` : (isKa ? 'კულტურა' : 'Registered Crop'),
+                    category: 'map',
+                    icon: <Sprout className="w-4 h-4 text-emerald-400" />,
+                    badge: isKa ? 'კულტურა' : 'CROP',
+                    badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+                    keywords: [cropName.toLowerCase(), vars.toLowerCase(), 'კულტურა', 'ჯიში', 'crop', 'variety'].filter(Boolean),
+                    action: () => {
+                        onSetAppMode('design');
+                        recordSearch(cropName);
+                        onClose();
+                    }
+                });
+            });
+        }
+
         return items;
     }, [
         plantationFeatures,
         employees,
         workAssignments,
         inventoryItems,
+        harvestEvents,
+        nutritionPlans,
+        crops,
         organizations,
         machinery,
         language,
+        isKa,
         currency,
         isDark,
         currentTheme,
         isManualOffline,
-        pendingSyncCount
+        pendingSyncCount,
+        onOpenAiTab,
+        onOpenVaultTab,
+        onOpenLabTab
     ]);
 
-    // Live Instant Filtering (Works from 1 single letter, Mac/iOS Spotlight style)
+    // Live Instant 1-Character + Multi-Word Filtering (Updates dynamically on every keystroke)
     const filteredResults = useMemo(() => {
         const q = query.trim().toLowerCase();
         
@@ -1270,43 +1551,54 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
         }
 
         if (!q) {
-            // If empty, return pool limited to top relevant recommendations
-            return pool.slice(0, 30);
+            return pool.slice(0, 32);
         }
 
-        // Scoring algorithm for character-by-character instant lookup
+        const tokens = q.split(/\s+/).filter(Boolean);
+
         const scored = pool.map(item => {
-            let score = 0;
             const titleLower = String(item.title || '').toLowerCase();
             const subLower = String(item.subtitle || '').toLowerCase();
+            const badgeLower = String(item.badge || '').toLowerCase();
+            const keywordsLower = (Array.isArray(item.keywords) ? item.keywords : [])
+                .filter((k): k is string => typeof k === 'string' && k.length > 1)
+                .map(k => k.toLowerCase());
+            const titleWords = titleLower.split(/[\s/&(),-]+/).filter(Boolean);
+            const subWords = subLower.split(/[\s/&(),-]+/).filter(Boolean);
 
-            // 1. Exact title match
-            if (titleLower === q) score += 1000;
-            // 2. Title starts with query
-            else if (titleLower.startsWith(q)) score += 500;
-            // 3. Word in title starts with query
-            else if (titleLower.split(/\s+/).some(w => w.startsWith(q))) score += 300;
-            // 4. Substring in title
-            else if (titleLower.includes(q)) score += 200;
-            // 5. Query matches badge/category
-            else if (String(item.category || '').includes(q) || (item.badge && String(item.badge).toLowerCase().includes(q))) score += 150;
-            // 6. Keywords match
-            else if (Array.isArray(item.keywords) && item.keywords.some(k => typeof k === 'string' && k.startsWith(q))) score += 100;
-            else if (Array.isArray(item.keywords) && item.keywords.some(k => typeof k === 'string' && k.includes(q))) score += 50;
-            // 7. Subtitle match
-            else if (subLower.includes(q)) score += 30;
+            let totalScore = 0;
 
-            return { item, score };
+            for (const tok of tokens) {
+                let tokScore = 0;
+                if (titleLower === tok) tokScore = 1500;
+                else if (titleLower.startsWith(tok)) tokScore = 1000;
+                else if (titleWords.some(w => w.startsWith(tok))) tokScore = 700;
+                else if (keywordsLower.some(k => k.startsWith(tok))) tokScore = 520;
+                else if (titleLower.includes(tok)) tokScore = 300;
+                else if (badgeLower.startsWith(tok)) tokScore = 240;
+                else if (keywordsLower.some(k => k.includes(tok))) tokScore = 160;
+                else if (subWords.some(w => w.startsWith(tok))) tokScore = 120;
+                else if (subLower.includes(tok)) tokScore = 60;
+
+                if (tokScore === 0) return { item, score: 0 };
+                totalScore += tokScore;
+            }
+
+            // Priority boost for core modules & sub-components so typing "მ" immediately leads with მოსავალი / მარკეტი
+            if (item.category === 'pages') totalScore += 180;
+            else if (item.category === 'components') totalScore += 120;
+
+            return { item, score: totalScore };
         });
 
         return scored
             .filter(res => res.score > 0)
             .sort((a, b) => b.score - a.score)
             .map(res => res.item)
-            .slice(0, 40);
+            .slice(0, 45);
     }, [allSearchItems, query, selectedCategory]);
 
-    // Keyboard navigation (Arrow Up / Down / Enter / Esc / Tab)
+    // Keyboard navigation (Arrow Up / Down / Enter / Esc)
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (!isOpen) return;
@@ -1347,7 +1639,7 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
         setSelectedIndex(0);
     }, [query, selectedCategory]);
 
-    // Categories list for chips
+    // Categories list for interactive filter tabs
     const categories: { key: SearchCategory; label: string; count: number }[] = useMemo(() => {
         const getCount = (cat: SearchCategory) => {
             if (cat === 'all') return allSearchItems.length;
@@ -1355,44 +1647,45 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
         };
 
         return [
-            { key: 'all', label: 'All Items', count: getCount('all') },
-            { key: 'pages', label: 'Pages', count: getCount('pages') },
-            { key: 'settings', label: 'Settings', count: getCount('settings') },
-            { key: 'map', label: 'Map & GIS', count: getCount('map') },
-            { key: 'employees', label: 'Team', count: getCount('employees') },
-            { key: 'tasks', label: 'Tasks', count: getCount('tasks') },
-            { key: 'stock', label: 'Inventory', count: getCount('stock') },
-            { key: 'orgs', label: 'Farms', count: getCount('orgs') },
-            { key: 'actions', label: 'Actions', count: getCount('actions') }
+            { key: 'all', label: isKa ? 'ყველა' : 'All', count: getCount('all') },
+            { key: 'pages', label: isKa ? 'მოდულები' : 'Modules', count: getCount('pages') },
+            { key: 'components', label: isKa ? 'კომპონენტები' : 'Components', count: getCount('components') },
+            { key: 'map', label: isKa ? 'რუკა & ნაკვეთები' : 'Map & Fields', count: getCount('map') },
+            { key: 'stock', label: isKa ? 'საწყობი' : 'Stock', count: getCount('stock') },
+            { key: 'employees', label: isKa ? 'პერსონალი' : 'Team', count: getCount('employees') },
+            { key: 'tasks', label: isKa ? 'მოსავალი & დავალებები' : 'Harvest & Tasks', count: getCount('tasks') },
+            { key: 'orgs', label: isKa ? 'კომპანიები' : 'Farms', count: getCount('orgs') },
+            { key: 'settings', label: isKa ? 'პარამეტრები' : 'Settings', count: getCount('settings') },
+            { key: 'actions', label: isKa ? 'მოქმედებები' : 'Actions', count: getCount('actions') }
         ];
-    }, [allSearchItems]);
+    }, [allSearchItems, isKa]);
 
     if (!isOpen) return null;
 
     return (
         <AnimatePresence>
-            <div className="fixed inset-0 z-[9999] flex items-start justify-center pt-12 sm:pt-20 px-3 sm:px-6">
+            <div className="fixed inset-0 z-[9999] flex items-start justify-center pt-10 sm:pt-16 px-3 sm:px-6">
                 {/* Backdrop */}
                 <motion.div 
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     onClick={onClose}
-                    className="fixed inset-0 bg-slate-950/80 backdrop-blur-md transition-all"
+                    className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm transition-all"
                 />
 
                 {/* Spotlight Command Modal */}
                 <motion.div 
-                    initial={{ opacity: 0, scale: 0.96, y: -20 }}
+                    initial={{ opacity: 0, scale: 0.97, y: -14 }}
                     animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.96, y: -20 }}
-                    transition={{ duration: 0.15, ease: 'easeOut' }}
-                    className="relative w-full max-w-3xl bg-[#0b1222] border border-slate-700/80 rounded-3xl shadow-2xl overflow-hidden z-10 flex flex-col max-h-[82vh]"
+                    exit={{ opacity: 0, scale: 0.97, y: -14 }}
+                    transition={{ duration: 0.14, ease: 'easeOut' }}
+                    className="relative w-full max-w-3xl bg-[#0b1222] border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden z-10 flex flex-col max-h-[84vh]"
                 >
-                    {/* Search Input Bar (Mac iOS / Spotlight Bar) */}
-                    <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-900/90 flex items-center gap-3.5 relative">
-                        <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex-shrink-0">
-                            <Search className="w-5 h-5 animate-pulse" />
+                    {/* Search Input Bar */}
+                    <div className="p-4 sm:p-5 border-b border-slate-800 bg-slate-900/90 flex items-center gap-3 relative">
+                        <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
+                            <Search className="w-5 h-5" />
                         </div>
 
                         <input 
@@ -1400,14 +1693,29 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                             type="text"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder="Type any letter to search pages, settings, parcels, workers, tasks..."
-                            className="flex-1 bg-transparent text-white placeholder-slate-400 text-sm sm:text-base font-semibold focus:outline-none tracking-tight"
+                            placeholder={
+                                isKa
+                                    ? 'ჩაწერეთ თუნდაც 1 ასო (მაგ: „მ“ — მოსავალი, მარკეტი, ნაკვეთები, კომპონენტები...)'
+                                    : 'Type even 1 letter to search modules, components, fields, stock, workers...'
+                            }
+                            className="flex-1 bg-transparent text-white placeholder-slate-400 text-sm sm:text-base font-medium focus:outline-none tracking-tight"
                         />
+
+                        {query && (
+                            <span className="text-[11px] font-mono tabular-nums text-emerald-400 shrink-0">
+                                {filteredResults.length}
+                            </span>
+                        )}
 
                         {query ? (
                             <button 
-                                onClick={() => setQuery('')}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                                type="button"
+                                onClick={() => {
+                                    setQuery('');
+                                    inputRef.current?.focus();
+                                }}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                                aria-label={isKa ? 'გასუფთავება' : 'Clear'}
                             >
                                 <X className="w-4 h-4" />
                             </button>
@@ -1418,22 +1726,23 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                         )}
                     </div>
 
-                    {/* Category Filter Chips */}
+                    {/* Category Filter Tabs */}
                     <div className="flex items-center gap-1.5 px-4 py-2.5 bg-slate-900/50 border-b border-slate-800/80 overflow-x-auto custom-scrollbar-hide flex-nowrap">
                         {categories.map(cat => {
                             const isSelected = selectedCategory === cat.key;
                             return (
                                 <button
                                     key={cat.key}
+                                    type="button"
                                     onClick={() => setSelectedCategory(cat.key)}
-                                    className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 flex-shrink-0 ${
+                                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 shrink-0 cursor-pointer ${
                                         isSelected 
-                                            ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/30' 
+                                            ? 'bg-emerald-600 text-white' 
                                             : 'bg-slate-800/70 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
                                     }`}
                                 >
                                     <span>{cat.label}</span>
-                                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isSelected ? 'bg-emerald-700 text-white' : 'bg-slate-700/60 text-slate-400'}`}>
+                                    <span className="text-[10px] font-mono tabular-nums opacity-75">
                                         {cat.count}
                                     </span>
                                 </button>
@@ -1442,7 +1751,7 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                     </div>
 
                     {/* Search Results List */}
-                    <div ref={listRef} className="flex-1 overflow-y-auto p-3 space-y-1.5 custom-scrollbar max-h-[50vh]">
+                    <div ref={listRef} className="flex-1 overflow-y-auto p-3 space-y-1.5 custom-scrollbar max-h-[54vh]">
                         {filteredResults.length > 0 ? (
                             filteredResults.map((item, idx) => {
                                 const isSelected = idx === selectedIndex;
@@ -1452,14 +1761,14 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                                         data-index={idx}
                                         onClick={item.action}
                                         onMouseEnter={() => setSelectedIndex(idx)}
-                                        className={`p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition-all border ${
+                                        className={`p-3 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors border ${
                                             isSelected 
-                                                ? 'bg-emerald-600/15 border-emerald-500/40 text-white shadow-md' 
-                                                : 'bg-slate-900/40 border-slate-800/50 hover:bg-slate-800/50 text-slate-300'
+                                                ? 'bg-emerald-600/15 border-emerald-500/40 text-white' 
+                                                : 'bg-slate-900/40 border-slate-800/60 hover:bg-slate-800/50 text-slate-300'
                                         }`}
                                     >
-                                        <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                                            <div className={`p-2.5 rounded-xl border flex-shrink-0 ${
+                                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                                            <div className={`p-2 rounded-lg border shrink-0 ${
                                                 isSelected 
                                                     ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-400' 
                                                     : 'bg-slate-800 border-slate-700 text-slate-400'
@@ -1468,15 +1777,13 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                                             </div>
 
                                             <div className="flex flex-col min-w-0 flex-1">
-                                                <div className="flex items-center gap-2">
-                                                    <span className="font-bold text-sm truncate text-white">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span className="font-semibold text-sm truncate text-white">
                                                         <HighlightMatch text={item.title} query={query} />
                                                     </span>
                                                     {item.badge && (
-                                                        <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md border flex-shrink-0 ${
-                                                            item.badgeColor || 'bg-slate-800 text-slate-400 border-slate-700'
-                                                        }`}>
-                                                            {item.badge}
+                                                        <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                                                            · {item.badge}
                                                         </span>
                                                     )}
                                                 </div>
@@ -1486,10 +1793,10 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                                             </div>
                                         </div>
 
-                                        <div className="flex items-center gap-2 flex-shrink-0">
+                                        <div className="flex items-center gap-2 shrink-0">
                                             {isSelected && (
-                                                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/20">
-                                                    <span>Press Enter</span>
+                                                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-emerald-400 font-semibold">
+                                                    <span>Enter</span>
                                                     <CornerDownLeft className="w-3 h-3" />
                                                 </span>
                                             )}
@@ -1500,12 +1807,16 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                             })
                         ) : (
                             <div className="py-12 px-4 text-center">
-                                <div className="w-14 h-14 bg-slate-800/80 rounded-2xl flex items-center justify-center mx-auto mb-3 text-slate-400 border border-slate-700">
-                                    <Search className="w-6 h-6" />
+                                <div className="w-12 h-12 bg-slate-800/80 rounded-xl flex items-center justify-center mx-auto mb-3 text-slate-400 border border-slate-700">
+                                    <Search className="w-5 h-5" />
                                 </div>
-                                <h4 className="text-base font-bold text-white mb-1">No matches found for "{query}"</h4>
+                                <h4 className="text-sm font-bold text-white mb-1">
+                                    {isKa ? `„${query}“ — შედეგი ვერ მოიძებნა` : `No matches found for "${query}"`}
+                                </h4>
                                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                                    Try searching by partial word, setting name (e.g. "theme", "currency", "offline"), worker name, or parcel crop.
+                                    {isKa
+                                        ? 'სცადეთ მოდულის, კომპონენტის, სექტორის, მუშაკის ან საწყობის დასახელების პირველი ასო.'
+                                        : 'Try typing the first letter of any module, component, parcel, worker, or stock item.'}
                                 </p>
                             </div>
                         )}
@@ -1515,14 +1826,15 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                     <div className="p-3 bg-slate-900/90 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-400">
                         {recentSearches.length > 0 && !query && (
                             <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar-hide max-w-full">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1 flex-shrink-0">
-                                    <History className="w-3 h-3 text-slate-500" /> Recent:
+                                <span className="text-[11px] font-medium text-slate-500 flex items-center gap-1 shrink-0">
+                                    <History className="w-3 h-3 text-slate-500" /> {isKa ? 'ბოლო:' : 'Recent:'}
                                 </span>
                                 {recentSearches.map((rec, i) => (
                                     <button
                                         key={i}
+                                        type="button"
                                         onClick={() => setQuery(rec)}
-                                        className="text-[10px] bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-300 px-2 py-0.5 rounded-lg border border-slate-700 whitespace-nowrap transition-colors"
+                                        className="text-[11px] bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-300 px-2 py-0.5 rounded-md border border-slate-700 whitespace-nowrap transition-colors cursor-pointer"
                                     >
                                         {rec}
                                     </button>
@@ -1530,19 +1842,19 @@ export const GlobalSpotlightSearch: React.FC<GlobalSpotlightSearchProps> = ({
                             </div>
                         )}
 
-                        <div className="flex items-center gap-3 text-[10px] font-mono text-slate-400 ml-auto flex-shrink-0">
+                        <div className="flex items-center gap-3 text-[10px] font-mono text-slate-400 ml-auto shrink-0">
                             <span className="flex items-center gap-1">
                                 <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">↑</kbd>
                                 <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">↓</kbd>
-                                <span>Navigate</span>
+                                <span>{isKa ? 'გადაადგილება' : 'Navigate'}</span>
                             </span>
                             <span className="flex items-center gap-1">
                                 <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">↵</kbd>
-                                <span>Select</span>
+                                <span>{isKa ? 'გახსნა' : 'Open'}</span>
                             </span>
                             <span className="flex items-center gap-1">
                                 <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">ESC</kbd>
-                                <span>Close</span>
+                                <span>{isKa ? 'დახურვა' : 'Close'}</span>
                             </span>
                         </div>
                     </div>

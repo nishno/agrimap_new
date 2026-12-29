@@ -219,6 +219,10 @@ interface WorkerSearchBlockProps {
     processScanCode: (code: string) => void;
     videoRefCallback: (node: HTMLVideoElement | null) => void;
     isScanning: boolean;
+    cameraReady?: boolean;
+    cameraError?: string | null;
+    onRetryCamera?: () => void;
+    onSwitchCamera?: () => void;
     allEmployees?: Employee[];
     onSetEmployees?: (employees: Employee[]) => void;
     onSetHarvestEvents?: (events: HarvestEvent[]) => void;
@@ -240,6 +244,10 @@ const WorkerSearchBlock: React.FC<WorkerSearchBlockProps> = React.memo(({
     processScanCode,
     videoRefCallback,
     isScanning,
+    cameraReady = false,
+    cameraError = null,
+    onRetryCamera,
+    onSwitchCamera,
     allEmployees = [],
     onSetEmployees,
     onSetHarvestEvents,
@@ -787,53 +795,89 @@ const WorkerSearchBlock: React.FC<WorkerSearchBlockProps> = React.memo(({
                     exit={{ opacity: 0, scale: 0.95 }}
                     className="mt-4 bg-slate-900 text-white rounded-[2rem] p-5 border border-slate-800 shadow-2xl overflow-hidden flex flex-col relative"
                 >
-                    <div className="flex justify-between items-center mb-3">
+                    <div className="flex justify-between items-center mb-3 gap-2">
                         <div>
                             <h3 className="text-xs font-black uppercase tracking-wider text-indigo-400">
                                 {isKa ? 'ცოცხალი კამერა' : 'Live Camera QR Feed'}
                             </h3>
-                            <p className="text-[8px] uppercase font-bold tracking-widest text-slate-400 mt-0.5">
-                                {isKa ? 'მიუშვირეთ QR კოდს' : 'Hold badge QR code inside the guidelines'}
+                            <p className="text-[9px] font-semibold text-slate-400 mt-0.5">
+                                {isKa ? 'მიუშვირეთ მუშის ბარათის ან ყუთის QR კოდს' : 'Hold worker badge or crate QR code inside the frame'}
                             </p>
                         </div>
-                        <button
-                            type="button"
-                            onClick={() => setScannerType('manual')}
-                            className="text-[9px] font-black uppercase tracking-wider text-slate-400 hover:text-white px-2 py-1 bg-slate-800 rounded-lg border border-slate-700 transition-colors cursor-pointer"
-                        >
-                            {isKa ? 'გამორთვა' : 'Close'}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                            {onSwitchCamera && (
+                                <button
+                                    type="button"
+                                    onClick={onSwitchCamera}
+                                    className="text-[10px] font-bold text-slate-300 hover:text-white px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                                    title={isKa ? 'კამერის გადართვა' : 'Switch front/back camera'}
+                                >
+                                    {isKa ? 'კამერის შეცვლა' : 'Flip'}
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setScannerType('manual')}
+                                className="text-[10px] font-bold text-slate-300 hover:text-white px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors cursor-pointer"
+                            >
+                                {isKa ? 'გამორთვა' : 'Close'}
+                            </button>
+                        </div>
                     </div>
 
                     <div className="relative aspect-[4/3] bg-black rounded-2xl overflow-hidden border border-slate-800">
-                        {isScanning ? (
+                        <video
+                            ref={videoRefCallback}
+                            autoPlay
+                            playsInline
+                            muted
+                            className={`w-full h-full object-cover transition-opacity duration-200 ${cameraReady && !cameraError ? 'opacity-100' : 'opacity-0'}`}
+                        />
+                        {cameraReady && !cameraError && (
                             <>
-                                <video
-                                    ref={videoRefCallback}
-                                    autoPlay
-                                    playsInline
-                                    muted
-                                    className="w-full h-full object-cover"
-                                />
                                 {/* Scanning Overlay effect */}
-                                <div className="absolute inset-0 border-[30px] border-black/40 pointer-events-none">
+                                <div className="absolute inset-0 border-[26px] border-black/40 pointer-events-none">
                                     <div className="absolute inset-0 border-2 border-emerald-500 rounded-xl relative overflow-hidden">
-                                        <div className="absolute top-0 left-0 w-full h-0.5 bg-emerald-500/50 animate-scan pointer-events-none shadow-[0_0_12px_3px_rgba(16,185,129,0.5)]"></div>
+                                        <div className="absolute top-0 left-0 w-full h-0.5 bg-emerald-500/70 animate-scan pointer-events-none shadow-[0_0_12px_3px_rgba(16,185,129,0.5)]"></div>
                                     </div>
                                 </div>
-                                {/* Center target crosshair */}
                                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                                    <div className="w-16 h-16 border-2 border-emerald-400/30 rounded-full animate-pulse flex items-center justify-center">
-                                        <div className="w-2.5 h-2.5 bg-emerald-500 rounded-full" />
+                                    <div className="w-16 h-16 border-2 border-emerald-400/40 rounded-full flex items-center justify-center">
+                                        <div className="w-2 h-2 bg-emerald-400 rounded-full" />
                                     </div>
                                 </div>
                             </>
-                        ) : (
-                            <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-400 gap-3 p-4">
-                                <Camera className="w-8 h-8 animate-pulse text-indigo-400" />
-                                <p className="text-[10px] font-extrabold uppercase tracking-widest text-center text-slate-400">
-                                    {isKa ? 'კამერა ირთვება...' : 'Initializing Camera stream...'}
+                        )}
+                        {(!cameraReady || cameraError) && (
+                            <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-300 gap-3 p-4 bg-slate-950/90 text-center">
+                                <Camera className={`w-8 h-8 ${cameraError ? 'text-amber-400' : 'text-indigo-400'}`} />
+                                <p className="text-xs font-semibold max-w-xs leading-relaxed text-slate-200">
+                                    {cameraError
+                                        ? cameraError
+                                        : isScanning
+                                            ? (isKa ? 'კამერა ირთვება...' : 'Initializing Camera stream...')
+                                            : (isKa ? 'კამერა მზადაა ჩასართავად' : 'Camera paused')}
                                 </p>
+                                <div className="flex flex-wrap items-center justify-center gap-2">
+                                    {onRetryCamera && (
+                                        <button
+                                            type="button"
+                                            onClick={onRetryCamera}
+                                            className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                                        >
+                                            {isKa ? 'კამერის ჩართვა / ცდა' : 'Retry Camera'}
+                                        </button>
+                                    )}
+                                    {onOpenScannerModal && (
+                                        <button
+                                            type="button"
+                                            onClick={onOpenScannerModal}
+                                            className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold border border-slate-700 transition-colors cursor-pointer"
+                                        >
+                                            {isKa ? 'სრული სკანერის გახსნა' : 'Open Full Scanner'}
+                                        </button>
+                                    )}
+                                </div>
                             </div>
                         )}
                     </div>
@@ -1565,7 +1609,14 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
     const streamRef = useRef<MediaStream | null>(null);
     const animationFrameRef = useRef<number | null>(null);
     const [isScanning, setIsScanning] = useState(false);
+    const [cameraReady, setCameraReady] = useState(false);
+    const [cameraError, setCameraError] = useState<string | null>(null);
+    const [cameraFacingMode, setCameraFacingMode] = useState<'environment' | 'user'>('environment');
+    const [cameraRetryNonce, setCameraRetryNonce] = useState(0);
+    const [hardwareDirectInput, setHardwareDirectInput] = useState('');
     const isScanningRef = useRef(false);
+    const barcodeDetectorRef = useRef<any>(null);
+    const detectorBusyRef = useRef(false);
     const scanBuffer = useRef<string>('');
     const scannedQRCodesRef = useRef<Set<string>>(new Set());
     const [isScannerModalOpen, setIsScannerModalOpen] = useState(false);
@@ -2274,7 +2325,8 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
         };
 
         const handleHardwareScan = (e: any) => {
-            // Prioritize raw code so unstripped full JSON payloads and strings remain intact
+            if (!isOpen || isScannerModalOpen) return;
+            // Prioritize raw code (already layout-normalized by hardwareScannerBus when OS keyboard is KA/RU)
             const code = e.detail?.raw || e.detail?.code;
             if (code) {
                 processScanCode(code);
@@ -2290,32 +2342,66 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
                 clearTimeout(kbTimeoutRef.current);
             }
         };
-    }, [isOpen, isScanning, scannerType, processScanCode, isSectorPopupOpen, operatingMode, commitGroupWeighing, triggerSave]);
+    }, [isOpen, isScannerModalOpen, isScanning, scannerType, processScanCode, isSectorPopupOpen, operatingMode, commitGroupWeighing, triggerSave]);
 
-    const stopScanner = () => {
+    const stopScanner = useCallback(() => {
         isScanningRef.current = false;
+        detectorBusyRef.current = false;
         setIsScanning(false);
+        setCameraReady(false);
         if (streamRef.current) {
             streamRef.current.getTracks().forEach(track => track.stop());
             streamRef.current = null;
+        }
+        if (videoRef.current) {
+            try {
+                videoRef.current.pause();
+                videoRef.current.srcObject = null;
+            } catch {}
         }
         if (animationFrameRef.current) {
             clearTimeout(animationFrameRef.current as any);
             cancelAnimationFrame(animationFrameRef.current as any);
             animationFrameRef.current = null;
         }
-    };
+    }, []);
 
     const scanStateRef = useRef({ operatingMode, protocol, pickers, groupItems, processScanCode });
     useEffect(() => {
         scanStateRef.current = { operatingMode, protocol, pickers, groupItems, processScanCode };
     }, [operatingMode, protocol, pickers, groupItems, processScanCode]);
 
+    const handleDetectedCode = useCallback((c: string) => {
+        if (!c) return;
+        const {
+            operatingMode: currentMode,
+            protocol: currentProtocol,
+            pickers: currentPickers,
+            groupItems: currentGroupItems,
+            processScanCode: currentProcessScanCode
+        } = scanStateRef.current;
+
+        const picker = currentPickers.find(
+            p => p.id === c || p.barcode === c || p.idNumber === c || (p.employeeCodeOverride && p.employeeCodeOverride === c)
+        );
+        const isAlreadyScanned = picker && currentGroupItems.some(item => item.employeeId === picker.id);
+
+        if (!isAlreadyScanned) {
+            currentProcessScanCode(c);
+        }
+
+        if (currentMode !== 'group' && currentProtocol !== 8) {
+            stopScanner();
+            setScannerType('manual');
+        }
+    }, [stopScanner]);
+
     const handleScanLoop = useCallback(() => {
         if (!streamRef.current || !isScanningRef.current) {
             return;
         }
-        if (!videoRef.current || videoRef.current.readyState !== videoRef.current.HAVE_ENOUGH_DATA) {
+        const video = videoRef.current;
+        if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
             if (animationFrameRef.current) {
                 cancelAnimationFrame(animationFrameRef.current);
             }
@@ -2324,61 +2410,53 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
         }
 
         const now = Date.now();
-        // 60ms interval (approx 16 FPS decoding rate) for hyper-responsive real-time feedback
-        if (now - lastQrScanAttemptRef.current >= 60) {
+        // ~11 FPS decoding rate at crisp 640px resolution + native BarcodeDetector
+        if (now - lastQrScanAttemptRef.current >= 90) {
             lastQrScanAttemptRef.current = now;
 
-            const video = videoRef.current;
+            // 1. Hardware-accelerated BarcodeDetector when supported (QR + Code128 + Code39 + EAN13)
+            if (barcodeDetectorRef.current && !detectorBusyRef.current) {
+                detectorBusyRef.current = true;
+                barcodeDetectorRef.current.detect(video).then((barcodes: any[]) => {
+                    detectorBusyRef.current = false;
+                    if (isScanningRef.current && barcodes && barcodes.length > 0 && barcodes[0]?.rawValue) {
+                        handleDetectedCode(barcodes[0].rawValue);
+                    }
+                }).catch(() => {
+                    detectorBusyRef.current = false;
+                    barcodeDetectorRef.current = null;
+                });
+            }
+
+            // 2. Crisp 640px jsQR pass with inversionAttempts: 'attemptBoth'
             if (!qrCanvasRef.current) {
                 qrCanvasRef.current = document.createElement('canvas');
             }
             const canvas = qrCanvasRef.current;
-
-            // Downscale to 320px width to decrease pixel count 4x and make decoding ~1.5ms on low-end tablets
-            const targetWidth = 320;
+            const maxDim = 640;
             const videoW = video.videoWidth || 640;
             const videoH = video.videoHeight || 480;
-            const ratio = targetWidth / videoW;
-            const scanWidth = targetWidth;
-            const scanHeight = Math.round(videoH * ratio);
+            const ratio = videoW > maxDim ? maxDim / videoW : 1;
+            const scanWidth = Math.max(1, Math.round(videoW * ratio));
+            const scanHeight = Math.max(1, Math.round(videoH * ratio));
 
             if (canvas.width !== scanWidth || canvas.height !== scanHeight) {
                 canvas.width = scanWidth;
                 canvas.height = scanHeight;
             }
 
-            const ctx = canvas.getContext('2d');
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (ctx) {
                 ctx.drawImage(video, 0, 0, scanWidth, scanHeight);
-                
-                const foundCodes: string[] = [];
                 try {
                     const imgData = ctx.getImageData(0, 0, scanWidth, scanHeight);
-                    const res = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: "dontInvert" });
+                    const res = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'attemptBoth' });
                     if (res?.data) {
-                        foundCodes.push(res.data);
+                        handleDetectedCode(res.data);
+                        if (!isScanningRef.current) return;
                     }
-                } catch (e) {
-                    // ignore errors
-                }
-
-                if (foundCodes.length > 0) {
-                    const { operatingMode: currentMode, protocol: currentProtocol, pickers: currentPickers, groupItems: currentGroupItems, processScanCode: currentProcessScanCode } = scanStateRef.current;
-                    foundCodes.forEach(c => {
-                        // Check if already scanned to avoid rescanning in group mode
-                        const picker = currentPickers.find(p => p.id === c || p.barcode === c || p.idNumber === c || (p.employeeCodeOverride && p.employeeCodeOverride === c));
-                        const isAlreadyScanned = picker && currentGroupItems.some(item => item.employeeId === picker.id);
-                        
-                        if (!isAlreadyScanned) {
-                            currentProcessScanCode(c);
-                        }
-                    });
-
-                    // If we are in standard single-scan modes, we stop the scanner
-                    if (currentMode !== 'group' && currentProtocol !== 8) {
-                        stopScanner();
-                        return;
-                    }
+                } catch {
+                    // ignore transient frame errors
                 }
             }
         }
@@ -2386,80 +2464,168 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
             cancelAnimationFrame(animationFrameRef.current);
         }
         animationFrameRef.current = requestAnimationFrame(handleScanLoop);
-    }, []);
+    }, [handleDetectedCode]);
+
+    const attachStreamToVideo = useCallback((node: HTMLVideoElement, stream: MediaStream) => {
+        node.srcObject = stream;
+        node.setAttribute('playsinline', 'true');
+        node.setAttribute('muted', 'true');
+        node.muted = true;
+        node.playsInline = true;
+
+        const beginPlayback = () => {
+            if (!isScanningRef.current) return;
+            node.play().then(() => {
+                if (!isScanningRef.current) return;
+                setCameraReady(true);
+                setCameraError(null);
+                if (animationFrameRef.current) {
+                    cancelAnimationFrame(animationFrameRef.current);
+                }
+                animationFrameRef.current = requestAnimationFrame(handleScanLoop);
+            }).catch(err => {
+                console.error('Video play failed:', err);
+                if (isScanningRef.current) {
+                    setCameraError(isKa ? 'კამერის ვიდეო ვერ გაეშვა. დააჭირეთ თავიდან ცდას.' : 'Camera playback blocked. Tap Retry Camera.');
+                }
+            });
+        };
+
+        if (node.readyState >= 1) {
+            beginPlayback();
+        } else {
+            node.onloadedmetadata = beginPlayback;
+            // Fallback trigger in case loadedmetadata already fired right before assignment
+            setTimeout(() => {
+                if (isScanningRef.current && node.readyState >= 1 && node.paused) {
+                    beginPlayback();
+                }
+            }, 250);
+        }
+    }, [handleScanLoop, isKa]);
 
     const videoRefCallback = useCallback((node: HTMLVideoElement | null) => {
         (videoRef as any).current = node;
-        if (node && streamRef.current) {
-            node.srcObject = streamRef.current;
-            node.onloadedmetadata = () => {
-                node.play().then(() => {
-                    if (animationFrameRef.current) {
-                        cancelAnimationFrame(animationFrameRef.current);
-                    }
-                    animationFrameRef.current = requestAnimationFrame(handleScanLoop);
-                }).catch(err => {
-                    console.error("Video play failed on callback ref:", err);
-                });
-            };
+        if (node && streamRef.current && isScanningRef.current) {
+            attachStreamToVideo(node, streamRef.current);
         }
-    }, [handleScanLoop]);
-
-    const startScanner = async () => {
-        try {
-            isScanningRef.current = true;
-            setIsScanning(true);
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                throw new Error("Secure Context Required: Browsers block camera access on insecure HTTP local connections. Access via HTTPS or localhost to enable, or adjust browser flags.");
-            }
-            let stream: MediaStream;
-            try {
-                stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-            } catch (envErr) {
-                console.warn("Environment camera not found or locked, falling back to default.", envErr);
-                stream = await navigator.mediaDevices.getUserMedia({ video: true });
-            }
-            streamRef.current = stream;
-            if (videoRef.current) {
-                videoRef.current.srcObject = stream;
-                videoRef.current.onloadedmetadata = () => {
-                    videoRef.current!.play().then(() => {
-                        if (animationFrameRef.current) {
-                            cancelAnimationFrame(animationFrameRef.current);
-                        }
-                        animationFrameRef.current = requestAnimationFrame(handleScanLoop);
-                    }).catch(err => {
-                        console.error("Video play failed inside startScanner:", err);
-                    });
-                };
-            }
-        } catch (err) {
-            console.error("Camera access failed:", err);
-            isScanningRef.current = false;
-            setIsScanning(false);
-            const errorMsg = err instanceof Error ? err.message : String(err);
-            toast.error("Camera Access Failed", {
-                description: errorMsg.includes("Secure Context") 
-                    ? `${errorMsg} (Tip: In Chrome on your tablet, go to chrome://flags/#unsafely-treat-insecure-origin-as-secure, add "http://${window.location.hostname}:${window.location.port || '3000'}" and enable it to bypass this block!)`
-                    : `${errorMsg}. If you are in an iframe, try opening the app in a new tab.`,
-                duration: 12000,
-            });
-        }
-    };
+    }, [attachStreamToVideo]);
 
     useEffect(() => {
-        if (isOpen) {
-            localStorage.setItem('weigh-scanner-type', scannerType);
-            if (scannerType === 'camera') {
-                startScanner();
-            } else {
-                stopScanner();
-            }
-        } else {
+        if (!isOpen) {
             stopScanner();
+            return;
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, scannerType]);
+        localStorage.setItem('weigh-scanner-type', scannerType);
+
+        // Pause inline camera whenever full QrScannerModal is open so devices don't lock the camera hardware!
+        if (scannerType !== 'camera' || isScannerModalOpen) {
+            stopScanner();
+            return;
+        }
+
+        let cancelled = false;
+        // Initialize native BarcodeDetector if available
+        if (typeof window !== 'undefined' && 'BarcodeDetector' in window && !barcodeDetectorRef.current) {
+            try {
+                const BD = (window as any).BarcodeDetector;
+                barcodeDetectorRef.current = new BD({
+                    formats: ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'data_matrix']
+                });
+            } catch {
+                try {
+                    barcodeDetectorRef.current = new (window as any).BarcodeDetector({ formats: ['qr_code'] });
+                } catch {
+                    barcodeDetectorRef.current = null;
+                }
+            }
+        }
+
+        const startScanner = async () => {
+            try {
+                setCameraError(null);
+                setCameraReady(false);
+                isScanningRef.current = true;
+                setIsScanning(true);
+
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error(
+                        isKa
+                            ? 'ბრაუზერი ბლოკავს კამერას არადაცულ HTTP კავშირზე (საჭიროა HTTPS) ან კამერის API მიუწვდომელია.'
+                            : 'Secure Context Required: Browsers block camera access on insecure HTTP connections. Access via HTTPS or localhost.'
+                    );
+                }
+
+                let stream: MediaStream;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: {
+                            facingMode: { ideal: cameraFacingMode },
+                            width: { ideal: 1280 },
+                            height: { ideal: 720 }
+                        },
+                        audio: false
+                    });
+                } catch {
+                    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                }
+
+                if (cancelled) {
+                    stream.getTracks().forEach(t => t.stop());
+                    return;
+                }
+
+                streamRef.current = stream;
+
+                // Wait one animation frame if <video> hasn't attached its ref yet
+                let node = videoRef.current;
+                if (!node) {
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                    node = videoRef.current;
+                }
+
+                if (cancelled) {
+                    stream.getTracks().forEach(t => t.stop());
+                    streamRef.current = null;
+                    return;
+                }
+
+                if (node) {
+                    attachStreamToVideo(node, stream);
+                } else {
+                    // Worker Search block might be hidden in customizer; auto-open full QrScannerModal!
+                    stopScanner();
+                    setIsScannerModalOpen(true);
+                }
+            } catch (err: any) {
+                if (cancelled) return;
+                console.error('Camera access failed:', err);
+                isScanningRef.current = false;
+                setIsScanning(false);
+                setCameraReady(false);
+                const rawName = err?.name || '';
+                const friendlyMsg = rawName === 'NotAllowedError'
+                    ? (isKa ? 'კამერის წვდომა აკრძალულია. დაუშვით კამერა ბრაუზერში და დააჭირეთ თავიდან ცდას.' : 'Camera permission denied. Allow camera access in browser settings and retry.')
+                    : rawName === 'NotFoundError'
+                        ? (isKa ? 'მოწყობილობაზე კამერა ვერ მოიძებნა. გამოიყენეთ USB სკანერი ან ფოტოს ატვირთვა.' : 'No camera detected. Use USB/Bluetooth scanner or Upload Photo.')
+                        : rawName === 'NotReadableError'
+                            ? (isKa ? 'კამერა დაკავებულია სხვა აპლიკაციის მიერ. დახურეთ სხვა კამერა და სცადეთ თავიდან.' : 'Camera is in use by another app or tab. Close it and retry.')
+                            : (err instanceof Error ? err.message : String(err));
+                setCameraError(friendlyMsg);
+                toast.error(isKa ? 'კამერა ვერ გაიხსნა' : 'Camera Access Failed', {
+                    description: friendlyMsg,
+                    duration: 7000,
+                });
+            }
+        };
+
+        startScanner();
+
+        return () => {
+            cancelled = true;
+            stopScanner();
+        };
+    }, [isOpen, scannerType, isScannerModalOpen, cameraFacingMode, cameraRetryNonce, attachStreamToVideo, stopScanner, isKa]);
 
     if (!isOpen) return null;
 
@@ -3006,53 +3172,65 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
                                                     initial={{ opacity: 0, y: -5 }}
                                                     animate={{ opacity: 1, y: 0 }}
                                                     exit={{ opacity: 0, y: -5 }}
-                                                    className="bg-indigo-50/50 border border-indigo-100 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left"
+                                                    className="bg-indigo-50/70 border border-indigo-200/80 rounded-2xl p-3 space-y-2.5 text-left"
                                                 >
-                                                    <div className="flex items-start gap-2.5">
-                                                        <div className="p-1.5 bg-indigo-100 text-indigo-600 rounded-xl shrink-0 relative">
-                                                            <QrCodeIcon className="w-3.5 h-3.5" />
-                                                            <span className="absolute top-0 right-0 w-1.5 h-1.5 bg-indigo-500 rounded-full animate-ping" />
+                                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                                        <div className="flex items-start gap-2.5">
+                                                            <div className="p-1.5 bg-indigo-100 text-indigo-600 rounded-xl shrink-0">
+                                                                <QrCodeIcon className="w-3.5 h-3.5" />
+                                                            </div>
+                                                            <div>
+                                                                <h5 className="font-bold text-slate-800 text-xs">
+                                                                    {isKa ? 'ფიზიკური USB / Bluetooth QR სკანერი აქტიურია' : 'USB / Bluetooth Hardware Scanner Listening'}
+                                                                </h5>
+                                                                <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
+                                                                    {isKa ? 'დაასკანერეთ პირდაპირ სკანერით (მუშაობს ქართულ კლავიატურაზეც) ან გახსენით სრული სკანერის ფანჯარა.' : 'Scan directly with USB/Bluetooth gun (auto-converts keyboard layouts) or open full scanner modal.'}
+                                                                </p>
+                                                            </div>
                                                         </div>
-                                                        <div>
-                                                            <h5 className="font-black text-slate-700 text-[10px] uppercase tracking-wider">
-                                                                {isKa ? 'ფიზიკური QR სკანერი აქტიურია' : 'External Hardware Scanner Listening'}
-                                                            </h5>
-                                                            <p className="text-[8px] text-slate-500 font-bold uppercase mt-0.5 leading-normal">
-                                                                {isKa ? 'დააკავშირეთ ფიზიკური სკანერი USB/Bluetooth-ით. ის ავტომატურად ჩაწერს QR-ს.' : 'Connect a physical scanner via USB/Bluetooth. Keyboard wedge is fully supported.'}
-                                                            </p>
-                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setIsScannerModalOpen(true)}
+                                                            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl text-[10px] font-bold shadow-sm flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                                                        >
+                                                            <ScanLine size={13} />
+                                                            <span>{isKa ? 'სკანერის ფანჯარა' : 'Open Scanner'}</span>
+                                                        </button>
                                                     </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            if (activeScanReceipt) {
-                                                                setIsScanReceiptOpen(true);
-                                                            } else {
-                                                                const currentEvent = (harvestEvents || []).find(e => e.id === eventId);
-                                                                const currentSector = (sectors || []).find(s => s.id === selectedSectorId);
-                                                                const activeEmp = (pickers || []).find(p => p.id === employeeId) || (allEmployees || []).find(e => e.id === employeeId);
-                                                                const readyReceipt: AutoScanReceipt = {
-                                                                    id: `manual-${Date.now()}`,
-                                                                    rawCode: activeEmp?.barcode || activeEmp?.idNumber || 'SCAN-READY',
-                                                                    timestamp: new Date().toLocaleTimeString(),
-                                                                    worker: activeEmp || null,
-                                                                    workerName: activeEmp?.name || (isKa ? 'მზადაა სკანირებისთვის' : 'Ready for Scan'),
-                                                                    workerId: activeEmp?.id || '',
-                                                                    workerBadge: activeEmp?.barcode || activeEmp?.idNumber || '122',
-                                                                    crateCode: crateCode || undefined,
-                                                                    eventName: currentEvent?.name || (isKa ? 'ივლისის მოსავალი' : 'July Harvesting'),
-                                                                    sectorName: currentSector?.name,
-                                                                    actionDescription: isKa ? 'Bluetooth / USB სკანერი აქტიურია' : 'Bluetooth / USB Scanner Active'
-                                                                };
-                                                                setActiveScanReceipt(readyReceipt);
-                                                                setIsScanReceiptOpen(true);
-                                                            }
-                                                        }}
-                                                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl text-[9px] font-black uppercase tracking-wider shadow-sm flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-                                                    >
-                                                        <ScanLine size={13} />
-                                                        <span>{isKa ? 'სკანერის ფანჯარა' : 'Scanner Pop-up'}</span>
-                                                    </button>
+                                                    <div className="flex items-center gap-2">
+                                                        <input
+                                                            type="text"
+                                                            data-scanner-input="true"
+                                                            value={hardwareDirectInput}
+                                                            onChange={(e) => setHardwareDirectInput(e.target.value)}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Enter') {
+                                                                    e.preventDefault();
+                                                                    e.stopPropagation();
+                                                                    const val = hardwareDirectInput.trim();
+                                                                    if (val) {
+                                                                        processScanCode(val);
+                                                                        setHardwareDirectInput('');
+                                                                    }
+                                                                }
+                                                            }}
+                                                            placeholder={isKa ? '[ მზადაა სკანირებისთვის ] დაასკანერეთ ან ჩაწერეთ კოდი + Enter' : '[ SCAN READY ] Scan barcode/QR or type code + Enter'}
+                                                            className="flex-1 px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs font-mono font-semibold text-slate-800 outline-none focus:border-indigo-500"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const val = hardwareDirectInput.trim();
+                                                                if (val) {
+                                                                    processScanCode(val);
+                                                                    setHardwareDirectInput('');
+                                                                }
+                                                            }}
+                                                            className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[11px] font-bold shrink-0 cursor-pointer"
+                                                        >
+                                                            {isKa ? 'მიღება' : 'Apply'}
+                                                        </button>
+                                                    </div>
                                                 </motion.div>
                                             )}
                                             {scannerType === 'camera' && (
@@ -3203,35 +3381,16 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
                                         processScanCode={processScanCode}
                                         videoRefCallback={videoRefCallback}
                                         isScanning={isScanning}
+                                        cameraReady={cameraReady}
+                                        cameraError={cameraError}
+                                        onRetryCamera={() => setCameraRetryNonce(n => n + 1)}
+                                        onSwitchCamera={() => setCameraFacingMode(prev => prev === 'environment' ? 'user' : 'environment')}
                                         allEmployees={allEmployees}
                                         onSetEmployees={onSetEmployees}
                                         onSetHarvestEvents={onSetHarvestEvents}
                                         harvestEvents={harvestEvents}
                                         eventId={eventId}
-                                        onOpenScannerModal={() => {
-                                            if (activeScanReceipt) {
-                                                setIsScanReceiptOpen(true);
-                                            } else {
-                                                const currentEvent = (harvestEvents || []).find(e => e.id === eventId);
-                                                const currentSector = (sectors || []).find(s => s.id === selectedSectorId);
-                                                const activeEmp = (pickers || []).find(p => p.id === employeeId) || (allEmployees || []).find(e => e.id === employeeId);
-                                                const readyReceipt: AutoScanReceipt = {
-                                                    id: `manual-${Date.now()}`,
-                                                    rawCode: activeEmp?.barcode || activeEmp?.idNumber || 'SCAN-READY',
-                                                    timestamp: new Date().toLocaleTimeString(),
-                                                    worker: activeEmp || null,
-                                                    workerName: activeEmp?.name || (isKa ? 'მზადაა სკანირებისთვის' : 'Ready for Scan'),
-                                                    workerId: activeEmp?.id || '',
-                                                    workerBadge: activeEmp?.barcode || activeEmp?.idNumber || '122',
-                                                    crateCode: crateCode || undefined,
-                                                    eventName: currentEvent?.name || (isKa ? 'ივლისის მოსავალი' : 'July Harvesting'),
-                                                    sectorName: currentSector?.name,
-                                                    actionDescription: isKa ? 'Bluetooth / USB სკანერი აქტიურია' : 'Bluetooth / USB Scanner Active'
-                                                };
-                                                setActiveScanReceipt(readyReceipt);
-                                                setIsScanReceiptOpen(true);
-                                            }
-                                        }}
+                                        onOpenScannerModal={() => setIsScannerModalOpen(true)}
                                     />
                                 </InteractiveBlock>
                             );

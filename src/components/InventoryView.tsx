@@ -48,6 +48,7 @@ import {
     type ThematicQuickAction,
     type ThematicTone
 } from './common/ThematicWidgetHub';
+import { useRegisterModuleSubNav } from '../contexts/ModuleSubNavContext';
 
 
 export interface StockViewProps {
@@ -1059,6 +1060,23 @@ const StockView: React.FC<StockViewProps> = (props) => {
         return warehouseWidgets[0];
     }, [warehouseWidgets, activeHubWidget]);
 
+    useRegisterModuleSubNav({
+        moduleTitle: isKa ? 'საწყობი' : 'Stock & Warehouse',
+        activeId: activeHubWidget === 'hub' ? null : activeHubWidget,
+        hubLabel: isKa ? 'საწყობის ჰაბი' : 'Warehouse Hub',
+        onBackToHub: () => setActiveHubWidget('hub'),
+        items: warehouseWidgets.map((w) => ({
+            id: w.id,
+            title: w.title,
+            subtitle: w.subtitle,
+            icon: w.icon,
+            metric: w.metric,
+            tone: w.tone,
+            locked: w.locked,
+            onSelect: w.onClick
+        }))
+    });
+
     const workspaceUtilityButtons = (
         <div className="flex items-center flex-wrap gap-1.5">
             {mainSection === 'main_stock' && (
@@ -1133,7 +1151,7 @@ const StockView: React.FC<StockViewProps> = (props) => {
     );
 
     return (
-        <div className="flex-grow flex flex-col min-h-0">
+        <div className="flex-1 flex flex-col min-h-0 h-full overflow-hidden">
             {activeHubWidget === 'hub' ? (
                 <ThematicWidgetHub
                     title={isKa ? 'საწყობი და ლოგისტიკა' : 'Warehouse & Logistics Hub'}
@@ -1167,8 +1185,8 @@ const StockView: React.FC<StockViewProps> = (props) => {
                     quickActions={warehouseQuickActions}
                 />
             ) : (
-                <div className="flex-grow space-y-5">
-                    {/* Clean Focused Workspace Header Bar */}
+                <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                    {/* Clean Focused Workspace Header Bar — Always Pinned */}
                     <ThematicWorkspaceBar
                         backLabel={isKa ? 'საწყობის ჰაბი' : 'Warehouse Hub'}
                         onBack={() => setActiveHubWidget('hub')}
@@ -1177,8 +1195,8 @@ const StockView: React.FC<StockViewProps> = (props) => {
                         icon={activeWidgetMeta.icon}
                         tone={activeWidgetMeta.tone as ThematicTone}
                         rightActions={workspaceUtilityButtons}
-                        className="rounded-2xl border"
                     />
+                    <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
 
             {/* SECTION 1: STOCK & MATERIALS (Strictly operational materials & agro-inputs) */}
             {mainSection === 'main_stock' && (
@@ -1546,6 +1564,7 @@ const StockView: React.FC<StockViewProps> = (props) => {
                     />
                 </div>
             )}
+                    </div>
                 </div>
             )}
 

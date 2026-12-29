@@ -17,6 +17,13 @@ export type RolePopupCapabilities = {
     canSeeTechnicalSettings: boolean;
 };
 
+const SYSTEM_ADMIN_EMAILS = new Set([
+    'admin@agrimap.io',
+    'nishno@agrimap.pro',
+    'giorgi.nishno@gmail.com',
+    'giorgi@agrimap.pro'
+]);
+
 const EXECUTIVE_ROLES: Set<string> = new Set([
     'ROOT_SUPER_ADMIN',
     'Founder',
@@ -24,6 +31,68 @@ const EXECUTIVE_ROLES: Set<string> = new Set([
     'Admin',
     'company'
 ]);
+
+export const ROLE_HIERARCHY_PRIORITY: UserRole[] = [
+    'ROOT_SUPER_ADMIN',
+    'Founder',
+    'Co-Founder',
+    'Admin',
+    'company',
+    'Field Manager',
+    'Agronomist',
+    'Accountant',
+    'Foreman',
+    'Agro-Agent',
+    'Agro-Shop',
+    'Buyer',
+    'Employee',
+    'worker',
+    'Daily Worker',
+    'Independent',
+    'Guest'
+];
+
+/**
+ * Tier 1: Platform Root / System Admin / Super User.
+ * Always supersedes any secondary/legacy role tags (such as Guest or worker)
+ * and holds strictly expanded system-wide privileges beyond Founder/Admin/Manager.
+ */
+export function isRootOrSystemAdmin(user?: User | null): boolean {
+    if (!user) return false;
+    if ((user as any)?.isSystemAdmin === true) return true;
+
+    const emailLower = String(user.email || '').trim().toLowerCase();
+    if (
+        emailLower &&
+        (SYSTEM_ADMIN_EMAILS.has(emailLower) ||
+            emailLower.endsWith('@agrimap.pro') ||
+            emailLower.endsWith('.agrimap.pro') ||
+            emailLower.endsWith('@agrimap.io'))
+    ) {
+        return true;
+    }
+
+    const singleRole = String((user as any).role || '').trim().toLowerCase();
+    if (
+        singleRole === 'root_super_admin' ||
+        singleRole === 'root' ||
+        singleRole === 'super_admin' ||
+        singleRole === 'system_admin'
+    ) {
+        return true;
+    }
+
+    const rolesList = Array.isArray(user.roles) ? user.roles : [];
+    return rolesList.some(r => {
+        const lower = String(r || '').trim().toLowerCase();
+        return (
+            lower === 'root_super_admin' ||
+            lower === 'root' ||
+            lower === 'super_admin' ||
+            lower === 'system_admin'
+        );
+    });
+}
 
 /**
  * Company roles configurable by a Founder/Admin inside the Role Module Visibility Matrix.
@@ -64,8 +133,10 @@ export function resolveEffectiveRole(
     activeOrg?: Organization | null,
     memberships?: Membership[]
 ): UserRole {
-    if (!user || user.isGuest) return 'Guest';
-    if ((user.roles || []).includes('ROOT_SUPER_ADMIN')) return 'ROOT_SUPER_ADMIN';
+    if (!user) return 'Guest';
+    // Tier 1 precedence: Root / System Admin is never downgraded by legacy Guest or worker tags
+    if (isRootOrSystemAdmin(user)) return 'ROOT_SUPER_ADMIN';
+    if (user.isGuest) return 'Guest';
 
     const activeMemberships = Array.isArray(memberships)
         ? memberships.filter(m => m.userId === user.id && (m.status === 'active' || !m.status))
@@ -74,31 +145,20 @@ export function resolveEffectiveRole(
     if (activeOrg?.id && activeOrg.id !== 'ALL') {
         const current = activeMemberships.find(m => m.organizationId === activeOrg.id);
         if (current?.role) return current.role;
+        if (activeOrg.createdBy && activeOrg.createdBy === user.id) return 'Founder';
     }
 
     if (activeMemberships.length > 0) {
-        const priority: UserRole[] = [
-            'Founder',
-            'Co-Founder',
-            'Admin',
-            'company',
-            'Field Manager',
-            'Agronomist',
-            'Accountant',
-            'Foreman',
-            'Agro-Agent',
-            'Buyer',
-            'Employee',
-            'worker',
-            'Daily Worker'
-        ];
-        for (const p of priority) {
+        for (const p of ROLE_HIERARCHY_PRIORITY) {
             if (activeMemberships.some(m => m.role === p)) return p;
         }
         return activeMemberships[0].role;
     }
 
     if (user.roles && user.roles.length > 0) {
+        for (const p of ROLE_HIERARCHY_PRIORITY) {
+            if (user.roles.includes(p)) return p;
+        }
         return user.roles[0];
     }
 
@@ -107,6 +167,28 @@ export function resolveEffectiveRole(
 
 export function isExecutiveRole(role: UserRole): boolean {
     return EXECUTIVE_ROLES.has(role);
+}
+
+/**
+ * Strict Harvest Live Monitoring & Financials gate:
+ * ONLY Tier 1 (Root / System Admin / Super User) and Tier 2 (Founder / Co-Founder / Admin / company)
+ * can view Harvest Live Monitoring dashboards, OPEX, payroll, and revenue totals.
+ * Field Managers, Foremen, Weighers, Workers, Daily Workers, and Guests are strictly limited to Weigh Station operations.
+ */
+export function canAccessHarvestLiveMonitoringAndFinancials(
+    user?: User | null,
+    activeOrg?: Organization | null,
+    memberships?: Membership[]
+): boolean {
+    if (!user) return false;
+    if (isRootOrSystemAdmin(user)) return true;
+    if (user.isGuest) return false;
+
+    const effective = resolveEffectiveRole(user, activeOrg, memberships);
+    if (EXECUTIVE_ROLES.has(effective)) return true;
+
+    if (activeOrg?.createdBy && activeOrg.createdBy === user.id) return true;
+    return false;
 }
 
 export function isSpecialistRole(role: UserRole): boolean {
@@ -294,25 +376,27 @@ export function getRoleAllowedDashboardWidgets(role: UserRole): DashboardWidgetT
  * Technical controls (Local Server, Data Auditor, Labs, Logs) are gated strictly inside Founder/Root Settings.
  */
 export function getRolePopupCapabilities(role: UserRole, user?: User | null): RolePopupCapabilities {
-    const executive = isExecutiveRole(role);
-    const isRoot = Boolean(user?.roles?.includes('ROOT_SUPER_ADMIN') || role === 'ROOT_SUPER_ADMIN');
-    const isGuest = role === 'Guest' || !user || Boolean(user.isGuest);
+    const isRoot = isRootOrSystemAdmin(user) || role === 'ROOT_SUPER_ADMIN';
+    const executive = isRoot || isExecutiveRole(role);
+    const isGuest = !isRoot && (role === 'Guest' || !user || Boolean(user.isGuest));
 
     return {
         canSeeLabsSwitcher: false,
-        canSeeLocalServerModal: executive || isRoot,
-        canSeeDataAuditor: executive || isRoot,
+        // Tier 1 exclusive platform infrastructure controls (strictly expanded beyond Founder/Admin/Manager)
+        canSeeLocalServerModal: isRoot,
+        canSeeDataAuditor: isRoot,
         canSeeFloatingWeatherBadge: false,
         canSeeIntercomPopup: false,
+        // Tier 1 & Tier 2 company executive / accountant controls
         canSeeFinancialWidgets: executive || role === 'Accountant',
-        canSeeAdminBilling: executive || isRoot,
+        canSeeAdminBilling: executive,
         canSeeGlobalAssistant: !isGuest,
         canSeeFloatingAssistantLauncher: false,
         canSeeCommunicationHub: !isGuest,
         canSeeAiCrossModuleTab: executive || role === 'Agronomist' || role === 'Field Manager',
         canSeeAiMarketTab: executive || role === 'Buyer' || role === 'Agro-Agent' || role === 'Independent',
         canSeeMapToolsOnDashboard: false,
-        canSeeTechnicalSettings: executive || isRoot
+        canSeeTechnicalSettings: executive
     };
 }
 

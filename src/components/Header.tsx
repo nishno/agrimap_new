@@ -1,11 +1,38 @@
-import React, { useState, useRef, useEffect } from 'react';
-import type { User, LocalServerConfig, AppMode } from '../types';
-import { BellIcon, FolderIcon, SaveIcon, NetworkIcon, CloudIcon } from './Icons';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import {
+  canUseDraftPlanner,
+  canUseManagementTools,
+  type User,
+  type LocalServerConfig,
+  type AppMode,
+  type Organization,
+  type Membership
+} from '../types';
+import {
+  BellIcon,
+  FolderIcon,
+  SaveIcon,
+  NetworkIcon,
+  CloudIcon,
+  HomeIcon,
+  AcademicCapIcon,
+  PencilIcon,
+  BriefcaseIcon,
+  ArchiveBoxIcon,
+  RectangleStackIcon,
+  BanknotesIcon,
+  BeakerIcon,
+  BuildingStorefrontIcon,
+  ShieldCheckIcon,
+  ChatBubbleLeftRightIcon
+} from './Icons';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAppTheme } from '../contexts/ThemeContext';
+import { useRuntimeConfig } from '../contexts/RuntimeConfigContext';
 import {
   ChevronDown,
   ChevronRight,
+  Check,
   BookOpen,
   Search,
   Sparkles,
@@ -34,7 +61,10 @@ import {
   WifiOff,
   CornerDownRight,
   CornerUpLeft,
-  Coins
+  Coins,
+  Wallet,
+  SlidersHorizontal,
+  Shield
 } from 'lucide-react';
 import { getEffectiveUserAiQuota, isUnlimitedPrivilegeUser } from '../services/geminiService';
 
@@ -67,12 +97,17 @@ interface HeaderProps {
   onOpenNotes?: () => void;
   notesCount?: number;
   onOpenThemeStudio?: () => void;
-  onOpenGlobalSearch?: () => void;
+  onOpenGlobalSearch?: (initialQuery?: string) => void;
   onOpenAiTopUp?: () => void;
   canGoBack?: boolean;
   previousScreenLabel?: string;
   onGoBack?: () => void;
   activeModuleTitle?: string;
+  appMode?: AppMode;
+  onSetAppMode?: (mode: AppMode) => void;
+  checkPermission?: (mode: AppMode) => boolean;
+  activeOrg?: Organization | null;
+  memberships?: Membership[];
   canSeeTechnicalSettings?: boolean;
   onOpenTechnicalMode?: (mode: AppMode) => void;
   onOpenGodAi?: () => void;
@@ -82,6 +117,12 @@ interface HeaderProps {
   canSeeGodAi?: boolean;
   isCornerDockPinned?: boolean;
   onToggleCornerDock?: () => void;
+}
+
+interface HeaderModuleNavItem {
+  mode: AppMode;
+  icon: React.ReactNode;
+  label: React.ReactNode;
 }
 
 const Header: React.FC<HeaderProps> = ({
@@ -119,6 +160,11 @@ const Header: React.FC<HeaderProps> = ({
   previousScreenLabel,
   onGoBack,
   activeModuleTitle,
+  appMode = 'dashboard',
+  onSetAppMode,
+  checkPermission,
+  activeOrg = null,
+  memberships = [],
   canSeeTechnicalSettings = false,
   onOpenTechnicalMode,
   onOpenGodAi,
@@ -132,16 +178,123 @@ const Header: React.FC<HeaderProps> = ({
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
   const [isAssistantHubOpen, setIsAssistantHubOpen] = useState(false);
   const [isQuickMenuOpen, setIsQuickMenuOpen] = useState(false);
+  const [isModuleMenuOpen, setIsModuleMenuOpen] = useState(false);
   const [isTechSectionOpen, setIsTechSectionOpen] = useState(false);
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const assistantHubRef = useRef<HTMLDivElement>(null);
   const quickMenuRef = useRef<HTMLDivElement>(null);
+  const moduleMenuDesktopRef = useRef<HTMLDivElement>(null);
+  const moduleMenuMobileRef = useRef<HTMLDivElement>(null);
 
-  const { language, setLanguage, setCurrency } = useLanguage();
+  const { t, language, setLanguage, setCurrency } = useLanguage();
   const { isDark } = useAppTheme();
+  const { isMenuVisible, getMenuOrderIndex, getUiText } = useRuntimeConfig();
   const isKa = language === 'ka';
+
+  const hasManagementTools = canUseManagementTools(currentUser, activeOrg?.id ?? null, memberships);
+  const isDraftPlannerUser = canUseDraftPlanner(currentUser, memberships);
+
+  const moduleSections = useMemo(() => {
+    const allow = (mode: AppMode) => (checkPermission ? checkPermission(mode) : true);
+    const applyOverrides = (items: HeaderModuleNavItem[]): HeaderModuleNavItem[] =>
+      items
+        .filter(item => isMenuVisible(item.mode))
+        .map(item => {
+          const overrideLabel = getUiText(`nav.${item.mode}`, '');
+          return overrideLabel ? { ...item, label: overrideLabel } : item;
+        })
+        .sort((a, b) => getMenuOrderIndex(a.mode) - getMenuOrderIndex(b.mode));
+
+    const aiLabel = isKa ? (
+      <>
+        <span translate="no" className="notranslate">AI</span> აგრონომი
+      </>
+    ) : (
+      t('nav.ai_analyst')
+    );
+
+    const coreRaw: HeaderModuleNavItem[] = hasManagementTools
+      ? [
+          { mode: 'dashboard', icon: <HomeIcon className="w-4 h-4" />, label: isKa ? 'მთავარი' : t('nav.dashboard') },
+          { mode: 'ai', icon: <AcademicCapIcon className="w-4 h-4" />, label: aiLabel },
+          { mode: 'community', icon: <ChatBubbleLeftRightIcon className="w-4 h-4" />, label: isKa ? 'კომუნიკატორი' : t('nav.communicator') },
+          { mode: 'marketplace', icon: <BuildingStorefrontIcon className="w-4 h-4" />, label: isKa ? 'მარკეტი' : t('nav.market') },
+          ...(currentUser && !currentUser.isGuest
+            ? [{ mode: 'my_work' as AppMode, icon: <Wallet className="w-4 h-4" />, label: isKa ? 'ჩემი საქმე' : 'My Work' }]
+            : [])
+        ]
+      : [
+          { mode: 'dashboard', icon: <HomeIcon className="w-4 h-4" />, label: isKa ? 'მთავარი' : t('nav.dashboard') },
+          ...(currentUser && !currentUser.isGuest
+            ? [{ mode: 'my_work' as AppMode, icon: <Wallet className="w-4 h-4" />, label: isKa ? 'ჩემი საქმე' : 'My Work' }]
+            : []),
+          { mode: 'community', icon: <ChatBubbleLeftRightIcon className="w-4 h-4" />, label: isKa ? 'კომუნიკატორი' : 'Communicator' },
+          { mode: 'ai', icon: <AcademicCapIcon className="w-4 h-4" />, label: aiLabel },
+          { mode: 'marketplace', icon: <BuildingStorefrontIcon className="w-4 h-4" />, label: isKa ? 'მარკეტი' : t('nav.market') },
+          ...(isDraftPlannerUser
+            ? [{ mode: 'design' as AppMode, icon: <PencilIcon className="w-4 h-4" />, label: isKa ? 'რუკა' : 'Map Planner' }]
+            : [])
+        ];
+
+    const opsRaw: HeaderModuleNavItem[] = [
+      { mode: 'design', icon: <PencilIcon className="w-4 h-4" />, label: isKa ? 'რუკა' : t('nav.map_planner') },
+      { mode: 'agronomy', icon: <BeakerIcon className="w-4 h-4" />, label: isKa ? 'აგრონომია' : t('nav.agronomy') },
+      { mode: 'tasks', icon: <BellIcon className="w-4 h-4" />, label: isKa ? 'დავალებები' : t('nav.tasks') },
+      { mode: 'harvesting', icon: <ArchiveBoxIcon className="w-4 h-4" />, label: isKa ? 'მოსავალი' : t('nav.harvest') },
+      { mode: 'stock', icon: <RectangleStackIcon className="w-4 h-4" />, label: isKa ? 'საწყობი' : t('nav.stock') },
+      { mode: 'accounting', icon: <BanknotesIcon className="w-4 h-4" />, label: isKa ? 'ბუღალტერია' : t('nav.accounts') },
+      { mode: 'system', icon: <BriefcaseIcon className="w-4 h-4" />, label: isKa ? 'ველი' : t('nav.field_manager') },
+      { mode: 'founders', icon: <ShieldCheckIcon className="w-4 h-4" />, label: isKa ? 'კომპანია' : t('nav.founders') }
+    ];
+
+    const toolsRaw: HeaderModuleNavItem[] = [
+      { mode: 'tools', icon: <Wrench className="w-4 h-4" />, label: isKa ? 'ხელსაწყოები' : 'Tools' },
+      { mode: 'labs', icon: <Cpu className="w-4 h-4" />, label: isKa ? 'ლაბორატორია' : 'Hardware Labs' },
+      { mode: 'personalization', icon: <SlidersHorizontal className="w-4 h-4" />, label: isKa ? 'თემები' : 'Personalization' },
+      { mode: 'logs', icon: <FileText className="w-4 h-4" />, label: isKa ? 'ლოგები' : 'System Logs' },
+      { mode: 'admin', icon: <Shield className="w-4 h-4" />, label: isKa ? 'ადმინი' : 'Super Admin' },
+      { mode: 'guide', icon: <BookOpen className="w-4 h-4" />, label: isKa ? 'გზამკვლევი' : 'Help & Guide' }
+    ];
+
+    const visibleCore = applyOverrides(coreRaw.filter(item => allow(item.mode)));
+    const coreModes = new Set(visibleCore.map(i => i.mode));
+    const visibleOps = applyOverrides(opsRaw.filter(item => !coreModes.has(item.mode) && allow(item.mode)));
+    const usedModes = new Set([...coreModes, ...visibleOps.map(i => i.mode)]);
+    const visibleTools = applyOverrides(toolsRaw.filter(item => !usedModes.has(item.mode) && allow(item.mode)));
+
+    return [
+      { key: 'workspace', title: isKa ? 'ძირითადი' : 'Workspace', items: visibleCore },
+      { key: 'operations', title: isKa ? 'ოპერაციები' : 'Operations', items: visibleOps },
+      { key: 'tools', title: isKa ? 'ინსტრუმენტები' : 'Tools', items: visibleTools }
+    ].filter(section => section.items.length > 0);
+  }, [
+    checkPermission,
+    isMenuVisible,
+    getMenuOrderIndex,
+    getUiText,
+    hasManagementTools,
+    isDraftPlannerUser,
+    currentUser,
+    isKa,
+    t
+  ]);
+
+  const handleSelectModule = (mode: AppMode) => {
+    setIsModuleMenuOpen(false);
+    if (onSetAppMode) {
+      onSetAppMode(mode);
+    } else {
+      window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: mode }));
+    }
+  };
+
+  const isModuleModeActive = (mode: AppMode) => {
+    if (mode === 'my_work') return appMode === 'my_work' || appMode === 'profile';
+    if (mode === 'founders') return appMode === 'founders' || appMode === 'invitations';
+    return appMode === mode;
+  };
 
   const aiQuota = getEffectiveUserAiQuota(currentUser);
   const dailyFreeLeft = Math.max(0, (aiQuota.dailyFreeLimit ?? 0) - (aiQuota.dailyFreeUsed ?? 0));
@@ -166,6 +319,10 @@ const Header: React.FC<HeaderProps> = ({
   };
 
   useEffect(() => {
+    setIsModuleMenuOpen(false);
+  }, [activeModuleTitle, appMode]);
+
+  useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
         setIsAccountMenuOpen(false);
@@ -176,12 +333,18 @@ const Header: React.FC<HeaderProps> = ({
       if (quickMenuRef.current && !quickMenuRef.current.contains(event.target as Node)) {
         setIsQuickMenuOpen(false);
       }
+      const clickedInsideDesktopMod = moduleMenuDesktopRef.current?.contains(event.target as Node);
+      const clickedInsideMobileMod = moduleMenuMobileRef.current?.contains(event.target as Node);
+      if (!clickedInsideDesktopMod && !clickedInsideMobileMod) {
+        setIsModuleMenuOpen(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setIsAccountMenuOpen(false);
         setIsAssistantHubOpen(false);
         setIsQuickMenuOpen(false);
+        setIsModuleMenuOpen(false);
         setIsMobileSheetOpen(false);
       }
     };
@@ -235,10 +398,28 @@ const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold truncate leading-tight">
-              {activeModuleTitle || activeOrgName || 'AgriMap Pro'}
-            </p>
+          <div className="min-w-0 flex-1 relative" ref={moduleMenuMobileRef}>
+            {moduleSections.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setIsModuleMenuOpen(v => !v)}
+                aria-expanded={isModuleMenuOpen}
+                className="flex items-center gap-1 max-w-full text-left cursor-pointer group"
+              >
+                <span className="text-sm font-semibold truncate leading-tight">
+                  {activeModuleTitle || activeOrgName || 'AgriMap Pro'}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 transition-transform duration-150 ${
+                    isModuleMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            ) : (
+              <p className="text-sm font-semibold truncate leading-tight">
+                {activeModuleTitle || activeOrgName || 'AgriMap Pro'}
+              </p>
+            )}
             {activeOrgName && !isGuest && activeModuleTitle && (
               <button
                 type="button"
@@ -249,10 +430,87 @@ const Header: React.FC<HeaderProps> = ({
                 <ChevronDown className="w-3 h-3 shrink-0" />
               </button>
             )}
+
+            {moduleSections.length > 0 && isModuleMenuOpen && (
+              <div
+                className={`absolute left-0 top-full mt-2 w-72 max-w-[85vw] rounded-2xl border shadow-2xl p-1.5 z-[2700] ${
+                  isDark
+                    ? 'bg-[#11231B] border-[#264638] text-[#ECF4F0]'
+                    : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
+                <div className={`px-2.5 py-1.5 mb-1 border-b ${isDark ? 'border-[#234033]' : 'border-slate-100'}`}>
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-[#8CA89A] truncate">
+                    {isKa ? 'მოდულები' : 'Modules'}
+                  </span>
+                </div>
+                <div className="max-h-[62vh] overflow-y-auto space-y-2 py-0.5">
+                  {moduleSections.map(section => (
+                    <div key={section.key}>
+                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-[#7DA08E]">
+                        {section.title}
+                      </div>
+                      <div className="space-y-0.5">
+                        {section.items.map(item => {
+                          const isActive = isModuleModeActive(item.mode);
+                          return (
+                            <button
+                              key={item.mode}
+                              type="button"
+                              onClick={() => handleSelectModule(item.mode)}
+                              className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                                isActive
+                                  ? isDark
+                                    ? 'bg-[#193528] text-emerald-300'
+                                    : 'bg-emerald-50 text-emerald-800'
+                                  : isDark
+                                    ? 'hover:bg-[#173025] text-[#DCECE4]'
+                                    : 'hover:bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
+                                    isActive
+                                      ? isDark
+                                        ? 'bg-[#132920] border-emerald-500/50 text-emerald-300'
+                                        : 'bg-white border-emerald-200 text-emerald-700'
+                                      : isDark
+                                        ? 'bg-[#152921] border-[#264638] text-[#A9C9BA]'
+                                        : 'bg-slate-50 border-slate-200/80 text-slate-500'
+                                  }`}
+                                >
+                                  {item.icon}
+                                </span>
+                                <span className="text-xs font-semibold truncate">{item.label}</span>
+                              </div>
+                              {isActive && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          {onOpenGlobalSearch && (
+            <button
+              type="button"
+              onClick={() => onOpenGlobalSearch('')}
+              className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl cursor-pointer transition-colors ${
+                isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+              aria-label={isKa ? 'ძიება' : 'Search'}
+              title={isKa ? 'სწრაფი ძიება (⌘K)' : 'Quick Search (⌘K)'}
+            >
+              <Search className="w-5 h-5" />
+            </button>
+          )}
           {isGuest ? (
             <button
               type="button"
@@ -423,7 +681,7 @@ const Header: React.FC<HeaderProps> = ({
                   type="button"
                   onClick={() => {
                     setIsMobileSheetOpen(false);
-                    onOpenGlobalSearch();
+                    onOpenGlobalSearch('');
                   }}
                   className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs font-medium cursor-pointer"
                 >
@@ -616,25 +874,116 @@ const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Clickable Module / Dashboard Button */}
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenHomepage) onOpenHomepage();
-              else window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'dashboard' }));
-            }}
-            title={isKa ? 'მთავარ დაფაზე გადასვლა' : 'Go to Dashboard'}
-            className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              isDark
-                ? 'bg-[#152921] border-[#264638] text-[#EFF7F3] hover:border-[#34D399] hover:bg-[#1B352B]'
-                : 'bg-[#F4F7F5] border-[#D6E3DC] text-[#14261E] hover:border-emerald-500 hover:bg-emerald-50/60'
-            }`}
-          >
-            <Leaf className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span className="truncate max-w-[180px]">
-              {activeModuleTitle || (isKa ? 'დაფა' : 'Dashboard')}
-            </span>
-          </button>
+          {/* Top-level Module Switcher Dropdown — switch directly to any permitted module */}
+          <div className="relative" ref={moduleMenuDesktopRef}>
+            <button
+              type="button"
+              onClick={() => {
+                if (moduleSections.length > 0) {
+                  setIsModuleMenuOpen(v => !v);
+                  setIsQuickMenuOpen(false);
+                  setIsAssistantHubOpen(false);
+                  setIsAccountMenuOpen(false);
+                } else if (onOpenHomepage) {
+                  onOpenHomepage();
+                } else {
+                  window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'dashboard' }));
+                }
+              }}
+              aria-expanded={moduleSections.length > 0 ? isModuleMenuOpen : undefined}
+              title={isKa ? 'მოდულების ჩამონათვალი — სხვა მოდულზე გადასვლა' : 'Switch module'}
+              className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                isModuleMenuOpen
+                  ? isDark
+                    ? 'bg-[#1B352B] border-[#34D399] text-white'
+                    : 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                  : isDark
+                    ? 'bg-[#152921] border-[#264638] text-[#EFF7F3] hover:border-[#34D399] hover:bg-[#1B352B]'
+                    : 'bg-[#F4F7F5] border-[#D6E3DC] text-[#14261E] hover:border-emerald-500 hover:bg-emerald-50/60'
+              }`}
+            >
+              <Leaf className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="truncate max-w-[180px]">
+                {activeModuleTitle || (isKa ? 'დაფა' : 'Dashboard')}
+              </span>
+              {moduleSections.length > 0 && (
+                <ChevronDown
+                  className={`w-3.5 h-3.5 opacity-75 shrink-0 transition-transform duration-150 ${
+                    isModuleMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              )}
+            </button>
+
+            {moduleSections.length > 0 && isModuleMenuOpen && (
+              <div
+                className={`absolute left-0 mt-2 w-72 rounded-2xl border shadow-2xl p-1.5 z-[2700] ${
+                  isDark
+                    ? 'bg-[#11231B] border-[#264638] text-[#ECF4F0]'
+                    : 'bg-white border-[#D6E3DC] text-slate-800'
+                }`}
+              >
+                <div
+                  className={`px-2.5 py-2 mb-1 border-b flex items-center justify-between gap-2 ${
+                    isDark ? 'border-[#234033]' : 'border-slate-100'
+                  }`}
+                >
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-[#8CA89A] truncate">
+                    {isKa ? 'მოდულების ჩამონათვალი' : 'All Modules'}
+                  </span>
+                </div>
+
+                <div className="max-h-[68vh] overflow-y-auto space-y-2 py-0.5">
+                  {moduleSections.map(section => (
+                    <div key={section.key}>
+                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-[#7DA08E]">
+                        {section.title}
+                      </div>
+                      <div className="space-y-0.5">
+                        {section.items.map(item => {
+                          const isActive = isModuleModeActive(item.mode);
+                          return (
+                            <button
+                              key={item.mode}
+                              type="button"
+                              onClick={() => handleSelectModule(item.mode)}
+                              className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                                isActive
+                                  ? isDark
+                                    ? 'bg-[#193528] text-emerald-300'
+                                    : 'bg-emerald-50 text-emerald-900'
+                                  : isDark
+                                    ? 'hover:bg-[#173025] text-[#DCECE4]'
+                                    : 'hover:bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
+                                    isActive
+                                      ? isDark
+                                        ? 'bg-[#132920] border-emerald-500/50 text-emerald-300'
+                                        : 'bg-white border-emerald-200 text-emerald-700'
+                                      : isDark
+                                        ? 'bg-[#152921] border-[#264638] text-[#A9C9BA]'
+                                        : 'bg-slate-50 border-slate-200/80 text-slate-600'
+                                  }`}
+                                >
+                                  {item.icon}
+                                </span>
+                                <span className="text-xs font-semibold truncate leading-snug">{item.label}</span>
+                              </div>
+                              {isActive && <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Distinct Visual Separation for Organization / Enterprise Switcher */}
           {!isGuest && activeOrgName && (
@@ -661,23 +1010,34 @@ const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Zone 2 (Center-Right): Quiet Search Bar Trigger */}
+        {/* Zone 2 (Center): Always-Visible Live Search Input (1-character instant trigger) */}
         {onOpenGlobalSearch && (
-          <button
-            type="button"
-            onClick={onOpenGlobalSearch}
-            className={`hidden xl:flex items-center gap-2 h-9 px-3.5 rounded-lg border text-xs w-64 transition-colors cursor-pointer ${
+          <div
+            onClick={() => onOpenGlobalSearch('')}
+            className={`flex items-center gap-2 h-9 px-3 rounded-lg border text-xs w-44 md:w-52 lg:w-60 xl:w-72 shrink min-w-[150px] transition-colors cursor-text ${
               isDark
-                ? 'bg-[#152921] border-[#264638] text-[#8CA89A] hover:border-[#34D399]'
-                : 'bg-[#F4F7F5] border-[#D6E3DC] text-slate-500 hover:border-emerald-500'
+                ? 'bg-[#152921] border-[#264638] text-[#DCECE4] hover:border-[#34D399] focus-within:border-[#34D399]'
+                : 'bg-[#F4F7F5] border-[#D6E3DC] text-slate-700 hover:border-emerald-500 focus-within:border-emerald-500 focus-within:bg-white'
             }`}
           >
-            <Search className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate flex-1 text-left">
-              {isKa ? 'ძიება მოდულებში...' : 'Search workspace...'}
-            </span>
-            <kbd className="text-[10px] font-mono opacity-75">⌘K</kbd>
-          </button>
+            <Search className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+            <input
+              type="text"
+              value=""
+              onChange={(e) => {
+                const val = e.target.value;
+                onOpenGlobalSearch(val);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenGlobalSearch('');
+              }}
+              placeholder={isKa ? 'ძიება სისტემაში...' : 'Search anything...'}
+              aria-label={isKa ? 'ძიება სისტემაში' : 'Search workspace'}
+              className="bg-transparent w-full min-w-0 outline-none text-xs placeholder:text-slate-400 dark:placeholder:text-[#8CA89A] cursor-text"
+            />
+            <kbd className="hidden xl:inline-block text-[10px] font-mono opacity-70 shrink-0">⌘K</kbd>
+          </div>
         )}
 
         {/* Zone 3 (Right): Quick Utilities Dropdown, AI Assistant Hub, AI Balance, Alerts, Profile */}

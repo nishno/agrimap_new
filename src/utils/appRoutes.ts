@@ -55,7 +55,12 @@ export function isReservedStandalonePath(pathname: string): boolean {
     normalized === '/drone' ||
     normalized === '/drone.html' ||
     normalized === '/gps' ||
-    normalized === '/gps.html'
+    normalized === '/gps.html' ||
+    normalized === '/hardware' ||
+    normalized === '/hardware.html' ||
+    normalized === '/admin.html' ||
+    normalized === '/3d' ||
+    normalized === '/3d.html'
   );
 }
 

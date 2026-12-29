@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Server, Globe, Wifi, RotateCcw, CheckCircle2, AlertCircle, Video, Plane, Navigation, RefreshCw, ShieldCheck } from 'lucide-react';
+import { X, Server, Globe, Wifi, RotateCcw, CheckCircle2, AlertCircle, Video, Plane, Navigation, Cpu, Mountain, RefreshCw, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   DEFAULT_EXTERNAL_MODULES_CONFIG,
@@ -20,6 +20,8 @@ const MODULE_META: Record<ExternalModuleId, { icon: React.ReactNode; defaultPort
   vision: { icon: <Video size={16} className="text-sky-600 dark:text-sky-400" />, defaultPort: 3005 },
   drone: { icon: <Plane size={16} className="text-emerald-600 dark:text-emerald-400" />, defaultPort: 3006 },
   gps_iot: { icon: <Navigation size={16} className="text-amber-600 dark:text-amber-400" />, defaultPort: 3007 },
+  hardware: { icon: <Cpu size={16} className="text-violet-600 dark:text-violet-400" />, defaultPort: 3008 },
+  studio_3d: { icon: <Mountain size={16} className="text-teal-600 dark:text-teal-400" />, defaultPort: 3009 },
 };
 
 export const ExternalBridgeSettingsModal: React.FC<ExternalBridgeSettingsModalProps> = ({
@@ -40,7 +42,7 @@ export const ExternalBridgeSettingsModal: React.FC<ExternalBridgeSettingsModalPr
 
   if (!isOpen) return null;
 
-  const moduleIds: ExternalModuleId[] = ['vision', 'drone', 'gps_iot'];
+  const moduleIds: ExternalModuleId[] = ['hardware', 'vision', 'drone', 'gps_iot', 'studio_3d'];
 
   const getValue = (id: ExternalModuleId, field: 'cloudUrl' | 'localUrl') => {
     return draft[id]?.[field] ?? DEFAULT_EXTERNAL_MODULES_CONFIG[id][field];

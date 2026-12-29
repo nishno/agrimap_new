@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import type { PlanExecution, NutritionPlan, AreaPlantationFeature, Employee, PlanExecutionElement, InventoryItem } from '../types';
 import { XCircleIcon, BeakerIcon, AlertTriangleIcon, ChartBarIcon } from './Icons';
 import { getSphericalPolygonArea } from '../services/geospatialService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getAgronomyEligibleEmployees } from '../utils/employeeFilters';
-import { getAgronomyInventoryItems } from '../utils/inventoryFilters';
-import { ScanLine } from 'lucide-react';
+import { getAgronomyInventoryItems, getConsumableInventoryItems, isAgronomyInputItem } from '../utils/inventoryFilters';
+import { ScanLine, Plus, Trash2, Link2, AlertCircle } from 'lucide-react';
 import QrScannerModal from './QrScannerModal';
 import { parseUniversalScan } from '../utils/universalScannerParser';
 import { findMatchingEmployee } from '../utils/employeeMatching';
@@ -22,11 +22,17 @@ interface PlanExecutionModalProps {
     inventoryItems: InventoryItem[];
 }
 
+const normalizeMaterialName = (val?: string | null): string =>
+    String(val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
 const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose, onSave, execution, plans, sectors, employees, inventoryItems }) => {
     const { formatCurrency, language } = useLanguage();
     const isKa = language === 'ka';
 
     const [isScannerOpen, setIsScannerOpen] = useState(false);
+
+    // Calendar date clicks pass `{ date: dateStr }` without an `id` — only treat as editing when `execution.id` exists!
+    const isEditingExisting = Boolean(execution && execution.id);
 
     const [formState, setFormState] = useState<Omit<PlanExecution, 'id'>>({
         planId: execution?.planId || '',
@@ -38,18 +44,74 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
         notes: execution?.notes || '',
     });
 
-    const agronomyItems = useMemo(() => getAgronomyInventoryItems(inventoryItems), [inventoryItems]);
+    // Prioritize agronomy inputs first, then include all other consumable warehouse supplies so feeding items are never lost
+    const selectableStockItems = useMemo(() => {
+        const consumables = getConsumableInventoryItems(inventoryItems);
+        const agroFirst = consumables.filter(isAgronomyInputItem);
+        const agroIds = new Set(agroFirst.map(i => i.id));
+        const otherSupplies = consumables.filter(i => !agroIds.has(i.id));
+        return [...agroFirst, ...otherSupplies];
+    }, [inventoryItems]);
+
+    const agronomyItems = useMemo(() => {
+        const strict = getAgronomyInventoryItems(inventoryItems);
+        return strict.length > 0 ? strict : selectableStockItems;
+    }, [inventoryItems, selectableStockItems]);
+
     const eligibleEmployees = useMemo(() => getAgronomyEligibleEmployees(employees), [employees]);
+
+    // Smart warehouse lookup: ID -> exact name -> partial normalized name match across all warehouse stock
+    const findWarehouseMaterial = useCallback(
+        (el: { inventoryItemId?: string; newItemName?: string }): InventoryItem | undefined => {
+            if (!inventoryItems || inventoryItems.length === 0) return undefined;
+            if (el.inventoryItemId) {
+                const byId = inventoryItems.find(i => i.id === el.inventoryItemId);
+                if (byId) return byId;
+            }
+            const targetName = normalizeMaterialName(el.newItemName);
+            if (!targetName) return undefined;
+            const exact = inventoryItems.find(i => normalizeMaterialName(i.name) === targetName);
+            if (exact) return exact;
+            return inventoryItems.find(i => {
+                const candidate = normalizeMaterialName(i.name);
+                return candidate && (candidate.includes(targetName) || targetName.includes(candidate));
+            });
+        },
+        [inventoryItems]
+    );
+
+    // Sync initial form state whenever the modal opens with a different execution / calendar date
+    useEffect(() => {
+        if (!isOpen) return;
+        const resolvedElements = (execution?.actualElements || []).map(el => {
+            const matched = findWarehouseMaterial(el);
+            return {
+                ...el,
+                inventoryItemId: matched?.id || el.inventoryItemId || '',
+                newItemName: el.newItemName || matched?.name || '',
+                actualQuantity: el.actualQuantity !== undefined ? el.actualQuantity : el.quantity,
+            };
+        });
+        setFormState({
+            planId: execution?.planId || '',
+            date: execution?.date ? new Date(execution.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+            sectorIds: execution?.sectorIds || [],
+            executedByEmployeeId: execution?.executedByEmployeeId || undefined,
+            actualElements: resolvedElements,
+            actualWaterLiters: execution?.actualWaterLiters || 0,
+            notes: execution?.notes || '',
+        });
+    }, [isOpen, execution, findWarehouseMaterial]);
 
     const handleScanResult = (result: string, category?: any, parsedData?: any) => {
         const code = result.trim();
         if (!code) return;
-        const parsed = parsedData || parseUniversalScan(code, eligibleEmployees, agronomyItems, 'supplies', 'charge');
+        const parsed = parsedData || parseUniversalScan(code, eligibleEmployees, selectableStockItems, 'supplies', 'charge');
         setIsScannerOpen(false);
 
-        // 1. Material detected (strictly agro-inputs)
+        // 1. Material detected
         if (parsed.detectedType === 'material' || parsed.material) {
-            const mat = parsed.material?.item || agronomyItems.find(i => 
+            const mat = parsed.material?.item || selectableStockItems.find(i => 
                 i.id === code || (i as any).sku === code || (i as any).barcode === code
             );
             if (mat) {
@@ -93,23 +155,33 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
         toast.warning(isKa ? `კოდი ვერ მოიძებნა: ${code}` : `Unrecognized scan code: ${code}`);
     };
 
+    // Populate prescribed materials & auto-link warehouse stock whenever a Recipe/Plan is selected
     useEffect(() => {
-        if (formState.planId && !execution) {
-            const selectedPlan = plans.find(p => p.id === formState.planId);
-            if (selectedPlan) {
-                setFormState(prev => ({
-                    ...prev,
-                    actualElements: (selectedPlan.elements || []).map(el => ({ 
-                        ...el, 
-                        actualQuantity: el.quantity,
-                        actualEC: selectedPlan.targetEC,
-                        actualPH: selectedPlan.targetPH,
-                     })),
-                    actualWaterLiters: selectedPlan.targetWaterLiters || 0,
-                }));
-            }
+        if (!formState.planId) return;
+        // Skip overwriting only when opening an existing saved execution with its original plan & already-recorded elements
+        if (isEditingExisting && formState.planId === execution?.planId && (execution?.actualElements?.length || 0) > 0) {
+            return;
         }
-    }, [formState.planId, execution, plans]);
+        const selectedPlan = plans.find(p => p.id === formState.planId);
+        if (selectedPlan) {
+            const mappedElements: PlanExecutionElement[] = (selectedPlan.elements || []).map(el => {
+                const matched = findWarehouseMaterial(el);
+                return {
+                    ...el,
+                    inventoryItemId: matched?.id || el.inventoryItemId || '',
+                    newItemName: matched?.name || el.newItemName || '',
+                    actualQuantity: el.quantity,
+                    actualEC: selectedPlan.targetEC,
+                    actualPH: selectedPlan.targetPH,
+                };
+            });
+            setFormState(prev => ({
+                ...prev,
+                actualElements: mappedElements,
+                actualWaterLiters: selectedPlan.targetWaterLiters || prev.actualWaterLiters || 0,
+            }));
+        }
+    }, [formState.planId, isEditingExisting, execution, plans, findWarehouseMaterial]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
         const { name, value, type } = e.currentTarget;
@@ -130,6 +202,40 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
         setFormState(prev => ({ ...prev, actualElements: newElements }));
     };
 
+    const handleLinkWarehouseItem = (index: number, itemId: string) => {
+        const matched = inventoryItems.find(i => i.id === itemId);
+        setFormState(prev => {
+            const next = [...(prev.actualElements || [])];
+            if (!next[index]) return prev;
+            next[index] = {
+                ...next[index],
+                inventoryItemId: itemId,
+                newItemName: matched ? matched.name : next[index].newItemName
+            };
+            return { ...prev, actualElements: next };
+        });
+    };
+
+    const handleAddManualElement = () => {
+        const firstStock = selectableStockItems[0];
+        const defaultUnit = firstStock && (firstStock.unitOfMeasure === 'L' || firstStock.unitOfMeasure === 'liter' || firstStock.unitOfMeasure === 'litre') ? 'L/ha' : 'kg/ha';
+        const newEl: PlanExecutionElement = {
+            inventoryItemId: firstStock?.id || '',
+            newItemName: firstStock?.name || '',
+            quantity: 1,
+            actualQuantity: 1,
+            unit: defaultUnit
+        };
+        setFormState(prev => ({ ...prev, actualElements: [...(prev.actualElements || []), newEl] }));
+    };
+
+    const handleRemoveElement = (index: number) => {
+        setFormState(prev => ({
+            ...prev,
+            actualElements: (prev.actualElements || []).filter((_, i) => i !== index)
+        }));
+    };
+
     const totalAreaHa = useMemo(() => {
         return formState.sectorIds.reduce((totalArea, sectorId) => {
             const sector = sectors.find(f => f.id === sectorId);
@@ -146,8 +252,8 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
 
     const calculationData = useMemo(() => {
         return (formState.actualElements || []).map(el => {
-            const material = inventoryItems.find(i => i.id === el.inventoryItemId);
-            const rate = el.actualQuantity || 0;
+            const material = findWarehouseMaterial(el);
+            const rate = el.actualQuantity ?? el.quantity ?? 0;
             const unit = el.unit || 'kg/ha';
             
             let totalConsumption = 0; 
@@ -174,7 +280,7 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
             let stockUnit = material?.unitOfMeasure || (isKa ? 'ერთეული' : 'unit');
             let warning = null;
 
-            const isContainer = (material?.packageContent && material.packageContent > 0) || ['bag', 'bags', 'box', 'boxes', 'sack', 'sacks', 'bottle', 'bottles', 'can', 'drum', 'drums', 'pallet', 'unit', 'pcs', 'pkg', 'pkgs', 'package', 'packages'].includes(stockUnit.toLowerCase());
+            const isContainer = (material?.packageContent && material.packageContent > 0) || ['bag', 'bags', 'box', 'boxes', 'sack', 'sacks', 'bottle', 'bottles', 'can', 'drum', 'drums', 'pallet', 'unit', 'pcs', 'pkg', 'pkgs', 'package', 'packages', 'ტომარა', 'ბოთლი', 'ყუთი', 'ცალი'].includes(stockUnit.toLowerCase());
 
             if (isContainer && material?.packageContent && material.packageContent > 0) {
                 let contentSize = material.packageContent;
@@ -192,14 +298,20 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
                 else stockDeduction = consumptionInBase;
             }
 
+            if (!material) {
+                warning = isKa ? 'საწყობის მარაგთან არ არის მიბმული — აირჩიეთ საწყობის ნივთი მარცხნივ ჩამოწერისთვის' : 'Not linked to a Warehouse SKU — select a stock item on the left to deduct';
+            }
+
             const currentStock = material?.currentStock || 0;
             const remainingStock = currentStock - stockDeduction;
-            const isInsufficient = remainingStock < 0;
+            const isInsufficient = Boolean(material && remainingStock < 0);
             const estimatedCost = stockDeduction * (material?.unitCost || 0);
 
             return {
+                materialId: material?.id || el.inventoryItemId || '',
                 name: material?.name || el.newItemName || (isKa ? 'უცნობი მასალა' : 'Unknown'),
-                stock: material ? `${material.currentStock.toFixed(2)} ${material.unitOfMeasure}` : 'N/A',
+                isLinked: Boolean(material),
+                stock: material ? `${material.currentStock.toFixed(2)} ${material.unitOfMeasure}` : (isKa ? 'არაა მიბმული' : 'Unlinked'),
                 dose: `${rate} ${unit}`,
                 basis,
                 totalConsumptionDisplay: `${totalConsumption.toFixed(2)} ${unit.split('/')[0]}`,
@@ -211,17 +323,22 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
                 estimatedCost
             };
         });
-    }, [formState.actualElements, inventoryItems, totalAreaHa, waterUsedTons, isKa]);
+    }, [formState.actualElements, findWarehouseMaterial, totalAreaHa, waterUsedTons, isKa]);
 
     const totalEstimatedCost = calculationData.reduce((sum, item) => sum + (item.estimatedCost || 0), 0);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        const finalElements = formState.actualElements.map((el, i) => ({
-            ...el,
-            stockDeduction: calculationData[i]?.stockDeduction || el.actualQuantity || el.quantity || 0
-        }));
-        onSave({ id: execution?.id || '', ...formState, actualElements: finalElements });
+        const finalElements = formState.actualElements.map((el, i) => {
+            const matched = findWarehouseMaterial(el);
+            return {
+                ...el,
+                inventoryItemId: matched?.id || el.inventoryItemId || '',
+                newItemName: matched?.name || el.newItemName || '',
+                stockDeduction: calculationData[i]?.stockDeduction ?? el.actualQuantity ?? el.quantity ?? 0
+            };
+        });
+        onSave({ id: isEditingExisting ? execution!.id : '', ...formState, actualElements: finalElements });
     };
 
     if (!isOpen) return null;
@@ -235,7 +352,7 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
                     </div>
                     <div>
                         <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                            {execution 
+                            {isEditingExisting 
                                 ? (isKa ? 'შესრულების ჟურნალის რედაქტირება' : 'Edit Execution Log') 
                                 : (isKa ? 'გეგმის შესრულების აღრიცხვა' : 'Log Plan Execution')}
                         </h2>
@@ -271,7 +388,7 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div>
                                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                                    {isKa ? 'აირჩიეთ რეცეპტი (გეგმა)' : 'Select Recipe (Plan)'} <span className="text-rose-500">*</span>
+                                    {isKa ? 'აირჩიეთ რეცეპტი (დანიშნულება / გეგმა)' : 'Select Recipe (Plan)'} <span className="text-rose-500">*</span>
                                 </label>
                                 <select name="planId" value={formState.planId} onChange={handleChange} className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-xs text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none cursor-pointer" required>
                                     <option value="">-- {isKa ? 'აირჩიეთ რეცეპტი' : 'Select Recipe'} --</option>
@@ -318,41 +435,109 @@ const PlanExecutionModal: React.FC<PlanExecutionModalProps> = ({ isOpen, onClose
                     </section>
 
                     <section>
-                        <div className="flex items-center justify-between mb-4 pb-2 border-b">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b">
                             <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">
-                                {isKa ? '2. დოზები და ინგრედიენტები' : '2. Doses & Ingredients'}
+                                {isKa ? '2. დოზები და საწყობის მარაგები' : '2. Doses & Warehouse Supplies'}
                             </h3>
-                            <button
-                                type="button"
-                                onClick={() => setIsScannerOpen(true)}
-                                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
-                                title={isKa ? "აგრო-ინპუტის QR / შტრიხკოდის სკანირება" : "Scan Agro-Input QR / Barcode"}
-                            >
-                                <ScanLine className="h-3.5 w-3.5 text-emerald-400" />
-                                <span>{isKa ? 'Scan Agro-Input QR / შტრიხკოდი' : 'Scan Agro-Input QR'}</span>
-                            </button>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={handleAddManualElement}
+                                    className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    <span>{isKa ? 'საწყობიდან დამატება' : 'Add from Stock'}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsScannerOpen(true)}
+                                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                                    title={isKa ? "აგრო-ინპუტის QR / შტრიხკოდის სკანირება" : "Scan Agro-Input QR / Barcode"}
+                                >
+                                    <ScanLine className="h-3.5 w-3.5 text-emerald-400" />
+                                    <span>{isKa ? 'QR სკანირება' : 'Scan QR'}</span>
+                                </button>
+                            </div>
                         </div>
-                        <div className="space-y-4">
+                        <div className="space-y-3">
                             {(formState.actualElements || []).map((el, index) => {
-                                const material = inventoryItems.find(i => i.id === el.inventoryItemId);
+                                const material = findWarehouseMaterial(el);
                                 return (
-                                    <div key={index} className="p-4 bg-slate-50 rounded-2xl border border-slate-200 flex flex-col md:flex-row items-center gap-4">
-                                        <div className="flex-1 w-full">
-                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">{isKa ? 'სასუქი / პრეპარატი' : 'Material'}</label>
-                                            <div className="font-black text-slate-900 text-sm">{material?.name || el.newItemName}</div>
-                                            <div className="text-xs text-slate-500 font-semibold">{material?.category}</div>
-                                        </div>
-                                        <div className="w-full md:w-36">
-                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">{isKa ? 'ფაქტობრივი დოზა' : 'Actual Dose'}</label>
-                                            <input type="number" step="0.01" value={el.actualQuantity} onChange={e => handleElementChange(index, 'actualQuantity', parseFloat(e.currentTarget.value) || 0)} className="w-full p-2 border border-slate-300 rounded-xl font-black text-center text-xs bg-white focus:ring-2 focus:ring-emerald-500" />
-                                        </div>
-                                        <div className="w-full md:w-44">
-                                            <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider">{isKa ? 'ერთეული / ბაზა' : 'Unit / Basis'}</label>
-                                            <div className="p-2 bg-slate-200/80 rounded-xl text-xs text-slate-700 font-mono font-bold text-center">{el.unit}</div>
+                                    <div key={index} className={`p-4 rounded-2xl border space-y-3 ${material ? 'bg-slate-50 border-slate-200' : 'bg-amber-50/50 border-amber-300'}`}>
+                                        <div className="flex flex-col md:flex-row items-start md:items-center gap-3">
+                                            <div className="flex-1 w-full min-w-0">
+                                                <div className="flex items-center justify-between gap-2 mb-1">
+                                                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                                                        {isKa ? 'სასუქი / საწყობის მარაგი' : 'Material / Warehouse SKU'}
+                                                    </label>
+                                                    <span className={`text-[10px] font-semibold flex items-center gap-1 ${material ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                                        {material ? <Link2 className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+                                                        {material
+                                                            ? (isKa ? `ნაშთი: ${material.currentStock} ${material.unitOfMeasure}` : `Stock: ${material.currentStock} ${material.unitOfMeasure}`)
+                                                            : (isKa ? 'მიაბით საწყობის მარაგს' : 'Link to Warehouse SKU')}
+                                                    </span>
+                                                </div>
+                                                <select
+                                                    value={material?.id || el.inventoryItemId || ''}
+                                                    onChange={e => handleLinkWarehouseItem(index, e.target.value)}
+                                                    className="w-full p-2 bg-white border border-slate-300 rounded-xl font-bold text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none cursor-pointer"
+                                                >
+                                                    <option value="">
+                                                        {el.newItemName
+                                                            ? `${el.newItemName} (${isKa ? 'აირჩიეთ საწყობიდან' : 'Link Warehouse Item'})`
+                                                            : (isKa ? '-- აირჩიეთ საწყობის მარაგი --' : '-- Select Warehouse Stock --')}
+                                                    </option>
+                                                    {selectableStockItems.map(item => (
+                                                        <option key={item.id} value={item.id}>
+                                                            {item.name} · {item.currentStock} {item.unitOfMeasure} ({item.category})
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div className="w-full md:w-32">
+                                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">{isKa ? 'ფაქტობრივი დოზა' : 'Actual Dose'}</label>
+                                                <input type="number" step="0.01" value={el.actualQuantity ?? el.quantity ?? 0} onChange={e => handleElementChange(index, 'actualQuantity', parseFloat(e.currentTarget.value) || 0)} className="w-full p-2 border border-slate-300 rounded-xl font-black text-center text-xs bg-white focus:ring-2 focus:ring-emerald-500 tabular-nums" />
+                                            </div>
+                                            <div className="w-full md:w-36">
+                                                <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">{isKa ? 'ერთეული / ბაზა' : 'Unit / Basis'}</label>
+                                                <select
+                                                    value={el.unit || 'kg/ha'}
+                                                    onChange={e => handleElementChange(index, 'unit', e.target.value)}
+                                                    className="w-full p-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-700 font-mono font-bold text-center cursor-pointer"
+                                                >
+                                                    <option value="kg/ha">kg/ha</option>
+                                                    <option value="L/ha">L/ha</option>
+                                                    <option value="g/ha">g/ha</option>
+                                                    <option value="ml/ha">ml/ha</option>
+                                                    <option value="kg/1000L">kg/1000L</option>
+                                                    <option value="L/1000L">L/1000L</option>
+                                                    <option value="g/1000L">g/1000L</option>
+                                                    <option value="ml/1000L">ml/1000L</option>
+                                                    <option value="kg">kg (Total)</option>
+                                                    <option value="L">L (Total)</option>
+                                                </select>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRemoveElement(index)}
+                                                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer md:mt-5"
+                                                title={isKa ? 'წაშლა' : 'Remove'}
+                                            >
+                                                <Trash2 className="w-4 h-4" />
+                                            </button>
                                         </div>
                                     </div>
-                                )
+                                );
                             })}
+                            {(formState.actualElements || []).length === 0 && (
+                                <div className="p-5 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 text-center space-y-2">
+                                    <p className="text-xs font-semibold text-slate-600">
+                                        {formState.planId
+                                            ? (isKa ? 'არჩეულ რეცეპტში მასალები არ არის დამატებული — დაამატეთ საწყობიდან ქვემოთ.' : 'Selected recipe has no ingredients yet — add supplies from Warehouse below.')
+                                            : (isKa ? 'აირჩიეთ რეცეპტი ზემოთ, რათა დანიშნული კვების მარაგები ავტომატურად ჩაიტვირთოს საწყობიდან.' : 'Select a recipe above to automatically load prescribed supplies from Warehouse.')}
+                                    </p>
+                                </div>
+                            )}
                         </div>
                     </section>
 

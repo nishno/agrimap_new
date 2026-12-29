@@ -45,6 +45,7 @@ import {
 } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAppTheme } from '../contexts/ThemeContext';
+import { useRuntimeConfig } from '../contexts/RuntimeConfigContext';
 import { getRoleLabelKa, resolveEffectiveRole } from '../utils/roleAccessPolicy';
 
 interface SidebarProps {
@@ -302,20 +303,36 @@ const Sidebar: React.FC<SidebarProps> = ({
     [isKa]
   );
 
+  const { isMenuVisible, getMenuOrderIndex, getUiText } = useRuntimeConfig();
+
+  const applyRuntimeOverrides = (items: SidebarNavItem[]): SidebarNavItem[] =>
+    items
+      .filter(item => isMenuVisible(item.mode))
+      .map(item => {
+        const overrideLabel = getUiText(`nav.${item.mode}`, '');
+        return overrideLabel ? { ...item, label: overrideLabel } : item;
+      })
+      .sort((a, b) => getMenuOrderIndex(a.mode) - getMenuOrderIndex(b.mode));
+
   const visibleCore = useMemo(
-    () => coreWorkspaceItems.filter(item => checkPermission(item.mode)),
-    [coreWorkspaceItems, checkPermission]
+    () => applyRuntimeOverrides(coreWorkspaceItems.filter(item => checkPermission(item.mode))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [coreWorkspaceItems, checkPermission, isMenuVisible, getMenuOrderIndex, getUiText]
   );
 
   const visibleOperations = useMemo(() => {
     const coreModes = new Set(visibleCore.map(i => i.mode));
-    return operationsItems.filter(item => !coreModes.has(item.mode) && checkPermission(item.mode));
-  }, [operationsItems, visibleCore, checkPermission]);
+    return applyRuntimeOverrides(operationsItems.filter(item => !coreModes.has(item.mode) && checkPermission(item.mode)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [operationsItems, visibleCore, checkPermission, isMenuVisible, getMenuOrderIndex, getUiText]);
 
   const visibleIndividual = useMemo(() => {
     const usedModes = new Set([...visibleCore.map(i => i.mode), ...visibleOperations.map(i => i.mode)]);
-    return individualToolsItems.filter(item => !usedModes.has(item.mode) && checkPermission(item.mode));
-  }, [individualToolsItems, visibleCore, visibleOperations, checkPermission]);
+    return applyRuntimeOverrides(individualToolsItems.filter(item => !usedModes.has(item.mode) && checkPermission(item.mode)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [individualToolsItems, visibleCore, visibleOperations, checkPermission, isMenuVisible, getMenuOrderIndex, getUiText]);
+
+  const customBrandTitle = getUiText('brand.title', '');
 
   const resolveOwnerSection = (mode: AppMode): SidebarSectionKey | null => {
     const normalizedMode: AppMode = mode === 'profile' ? 'my_work' : mode === 'invitations' ? 'founders' : mode;
@@ -443,7 +460,13 @@ const Sidebar: React.FC<SidebarProps> = ({
             className="text-left cursor-pointer group min-w-0 flex-1"
           >
             <span translate="no" className={`notranslate text-lg font-bold tracking-tight whitespace-nowrap ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              AgriMap <span className="text-emerald-600 dark:text-emerald-400">Pro</span>
+              {customBrandTitle ? (
+                customBrandTitle
+              ) : (
+                <>
+                  AgriMap <span className="text-emerald-600 dark:text-emerald-400">Pro</span>
+                </>
+              )}
             </span>
           </button>
           <button
@@ -572,26 +595,32 @@ const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       {/* Quiet footer actions — Guide + Support */}
-      <div
-        className={`px-3 py-3 border-t space-y-0.5 ${
-          isDark ? 'border-slate-800' : 'border-slate-100'
-        }`}
-      >
-        <NavRow
-          icon={<BookOpen className="h-[18px] w-[18px]" />}
-          label={isKa ? 'გზამკვლევი' : 'Help & Guide'}
-          active={appMode === 'guide'}
-          onClick={() => handleNavClick('guide')}
-          isDark={isDark}
-        />
-        <NavRow
-          icon={<Headphones className="h-[18px] w-[18px]" />}
-          label={isKa ? 'მხარდაჭერა' : 'Support'}
-          active={false}
-          onClick={() => setIsContactOpen(true)}
-          isDark={isDark}
-        />
-      </div>
+      {(isMenuVisible('guide') || isMenuVisible('support')) && (
+        <div
+          className={`px-3 py-3 border-t space-y-0.5 ${
+            isDark ? 'border-slate-800' : 'border-slate-100'
+          }`}
+        >
+          {isMenuVisible('guide') && (
+            <NavRow
+              icon={<BookOpen className="h-[18px] w-[18px]" />}
+              label={getUiText('nav.guide', isKa ? 'გზამკვლევი' : 'Help & Guide')}
+              active={appMode === 'guide'}
+              onClick={() => handleNavClick('guide')}
+              isDark={isDark}
+            />
+          )}
+          {isMenuVisible('support') && (
+            <NavRow
+              icon={<Headphones className="h-[18px] w-[18px]" />}
+              label={getUiText('nav.support', isKa ? 'მხარდაჭერა' : 'Support')}
+              active={false}
+              onClick={() => setIsContactOpen(true)}
+              isDark={isDark}
+            />
+          )}
+        </div>
+      )}
 
       {isContactOpen && (
         <div

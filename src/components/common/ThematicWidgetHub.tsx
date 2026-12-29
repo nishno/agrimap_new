@@ -1,5 +1,6 @@
-import React from 'react';
-import { ArrowLeft, ChevronRight, Lock } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Check, ChevronDown, ChevronRight, LayoutGrid, Lock } from 'lucide-react';
+import { useModuleSubNav } from '../../contexts/ModuleSubNavContext';
 
 export type ThematicTone =
     | 'emerald'
@@ -341,36 +342,162 @@ export const ThematicWorkspaceBar: React.FC<ThematicWorkspaceBarProps> = ({
     className = ''
 }) => {
     const styles = THEMATIC_TONE_STYLES[tone];
+    const moduleSubNav = useModuleSubNav();
+    const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
+    const switcherRef = useRef<HTMLDivElement>(null);
+
+    const hasSiblingSwitcher = Boolean(moduleSubNav && moduleSubNav.items.length > 1);
+
+    useEffect(() => {
+        if (!isSwitcherOpen) return;
+        const onDown = (e: MouseEvent) => {
+            if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+                setIsSwitcherOpen(false);
+            }
+        };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsSwitcherOpen(false);
+        };
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [isSwitcherOpen]);
+
     return (
         <div
-            className={`shrink-0 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200/85 dark:border-slate-800 px-3 sm:px-5 py-2.5 flex items-center justify-between gap-3 flex-wrap ${className}`}
+            className={`sticky top-0 z-[1200] shrink-0 bg-white/95 dark:bg-[#11231B]/95 backdrop-blur-md border-b border-slate-200/85 dark:border-[#234033] shadow-[0_1px_3px_rgba(15,23,42,0.05)] px-3 sm:px-5 py-2.5 flex items-center justify-between gap-3 flex-wrap ${className}`}
         >
             <div className="flex items-center gap-2.5 min-w-0">
                 <button
                     type="button"
                     onClick={onBack}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100/90 hover:bg-slate-200/90 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100/90 hover:bg-slate-200/90 dark:bg-[#152921] dark:hover:bg-[#1B352B] text-slate-700 dark:text-[#C8E4D6] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>{backLabel}</span>
                 </button>
-                <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block shrink-0" />
-                <div className="flex items-center gap-2.5 min-w-0">
-                    {icon && (
-                        <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${styles.workspaceBadge}`}>
-                            {icon}
+                <div className="h-5 w-px bg-slate-200 dark:bg-[#264638] hidden sm:block shrink-0" />
+                <div className="relative min-w-0" ref={switcherRef}>
+                    {hasSiblingSwitcher && moduleSubNav ? (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setIsSwitcherOpen(v => !v)}
+                                aria-expanded={isSwitcherOpen}
+                                className="flex items-center gap-2.5 min-w-0 px-2 py-1 -mx-2 -my-1 rounded-xl hover:bg-slate-100/80 dark:hover:bg-[#173025] transition-colors cursor-pointer text-left group"
+                            >
+                                {icon && (
+                                    <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${styles.workspaceBadge}`}>
+                                        {icon}
+                                    </div>
+                                )}
+                                <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                        <h2 className="text-sm font-bold text-slate-900 dark:text-[#ECF4F0] truncate leading-tight">
+                                            {title}
+                                        </h2>
+                                        <ChevronDown
+                                            className={`w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 shrink-0 transition-transform duration-150 ${
+                                                isSwitcherOpen ? 'rotate-180 text-emerald-600' : ''
+                                            }`}
+                                        />
+                                    </div>
+                                    {subtitle && (
+                                        <p className="text-[11px] text-slate-500 dark:text-[#8CA89A] truncate leading-tight hidden sm:block">
+                                            {subtitle}
+                                        </p>
+                                    )}
+                                </div>
+                            </button>
+
+                            {isSwitcherOpen && (
+                                <div className="absolute left-0 top-full mt-2 w-80 max-w-[85vw] rounded-2xl border border-slate-200 dark:border-[#264638] bg-white dark:bg-[#11231B] shadow-2xl p-1.5 z-[2650]">
+                                    <div className="px-2.5 py-1.5 mb-1 border-b border-slate-100 dark:border-[#234033] flex items-center justify-between gap-2">
+                                        <span className="text-[11px] font-bold text-slate-500 dark:text-[#8CA89A] truncate">
+                                            {moduleSubNav.moduleTitle}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsSwitcherOpen(false);
+                                                onBack();
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-[#193528] hover:bg-emerald-100 dark:hover:bg-[#214534] transition-colors cursor-pointer shrink-0"
+                                        >
+                                            <LayoutGrid className="w-3 h-3" />
+                                            <span>{backLabel}</span>
+                                        </button>
+                                    </div>
+                                    <div className="max-h-[60vh] overflow-y-auto space-y-0.5">
+                                        {moduleSubNav.items.map(item => {
+                                            const isActive = moduleSubNav.activeId === item.id;
+                                            return (
+                                                <button
+                                                    key={item.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setIsSwitcherOpen(false);
+                                                        item.onSelect();
+                                                    }}
+                                                    className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                                                        isActive
+                                                            ? 'bg-emerald-50 dark:bg-[#193528] text-emerald-900 dark:text-emerald-300'
+                                                            : 'hover:bg-slate-50 dark:hover:bg-[#173025] text-slate-700 dark:text-[#DCECE4]'
+                                                    }`}
+                                                >
+                                                    <div className="flex items-center gap-2.5 min-w-0">
+                                                        {item.icon && (
+                                                            <span className="w-7 h-7 rounded-lg border border-slate-200/80 dark:border-[#264638] bg-slate-50 dark:bg-[#152921] flex items-center justify-center shrink-0">
+                                                                {item.icon}
+                                                            </span>
+                                                        )}
+                                                        <div className="min-w-0">
+                                                            <div className="text-xs font-semibold truncate leading-snug">{item.title}</div>
+                                                            {item.subtitle && (
+                                                                <div className="text-[10px] text-slate-500 dark:text-[#8CA89A] truncate">
+                                                                    {item.subtitle}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                        {item.locked && <Lock className="w-3 h-3 text-slate-400" />}
+                                                        {item.metric !== undefined && item.metric !== '' && (
+                                                            <span className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-[#152921] text-slate-600 dark:text-[#9CC0AF] text-[10px] font-mono font-semibold tabular-nums">
+                                                                {item.metric}
+                                                            </span>
+                                                        )}
+                                                        {isActive && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />}
+                                                    </div>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+                        </>
+                    ) : (
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            {icon && (
+                                <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${styles.workspaceBadge}`}>
+                                    {icon}
+                                </div>
+                            )}
+                            <div className="min-w-0">
+                                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate leading-tight">
+                                    {title}
+                                </h2>
+                                {subtitle && (
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight hidden sm:block">
+                                        {subtitle}
+                                    </p>
+                                )}
+                            </div>
                         </div>
                     )}
-                    <div className="min-w-0">
-                        <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate leading-tight">
-                            {title}
-                        </h2>
-                        {subtitle && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight hidden sm:block">
-                                {subtitle}
-                            </p>
-                        )}
-                    </div>
                 </div>
             </div>
             {rightActions && (

@@ -2145,8 +2145,21 @@ export const getDefaultRoleModuleAccess = (role: UserRole, module: AppMode): Acc
 };
 
 export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?: Organization, memberships?: Membership[]): AccessLevel => {
-    // 1. Super Admin Override
-    if (user?.roles?.includes('ROOT_SUPER_ADMIN')) return 'full';
+    // 1. Tier 1 Root / System Admin Override (highest & widest platform privileges)
+    const emailLower = String(user?.email || '').trim().toLowerCase();
+    const isRootAdmin = Boolean(
+        user &&
+        (
+            (user as any)?.isSystemAdmin === true ||
+            user.roles?.includes('ROOT_SUPER_ADMIN') ||
+            ['root_super_admin', 'root', 'super_admin', 'system_admin'].includes(String((user as any).role || '').toLowerCase()) ||
+            ['admin@agrimap.io', 'nishno@agrimap.pro', 'giorgi.nishno@gmail.com', 'giorgi@agrimap.pro'].includes(emailLower) ||
+            emailLower.endsWith('@agrimap.pro') ||
+            emailLower.endsWith('.agrimap.pro') ||
+            emailLower.endsWith('@agrimap.io')
+        )
+    );
+    if (isRootAdmin) return 'full';
 
     // 2. Guest Handling
     if (!user || user.isGuest) {
@@ -2164,6 +2177,8 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
         );
         if (membership?.role) {
             resolvedOrgRole = membership.role === 'company' ? 'Founder' : membership.role;
+        } else if (activeOrg.createdBy && activeOrg.createdBy === user.id) {
+            resolvedOrgRole = 'Founder';
         }
     }
 
@@ -2218,8 +2233,17 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
         }
     }
 
-    // 4. Determine User's Role in Context
-    let userRole: UserRole = (user?.roles && user.roles.length > 0) ? user.roles[0] : 'Guest';
+    // 4. Determine User's Role in Context (highest-privilege precedence so legacy 'Guest'/'worker' tags never downgrade executives)
+    const rolePriority: UserRole[] = [
+        'ROOT_SUPER_ADMIN', 'Founder', 'Co-Founder', 'Admin', 'company',
+        'Field Manager', 'Agronomist', 'Accountant', 'Foreman',
+        'Agro-Agent', 'Agro-Shop', 'Buyer', 'Employee', 'worker', 'Daily Worker', 'Independent', 'Guest'
+    ];
+    let userRole: UserRole = 'Guest';
+    if (user?.roles && user.roles.length > 0) {
+        const matched = rolePriority.find(p => user.roles!.includes(p));
+        userRole = matched || user.roles[0];
+    }
     if (userRole === 'company') userRole = 'Founder';
     
     if (resolvedOrgRole) {
@@ -2228,7 +2252,7 @@ export const checkModuleAccess = (user: User | null, module: AppMode, activeOrg?
         let maxAccess: AccessLevel = 'none';
         for (const m of memberships) {
              if (m.status && m.status !== 'active') continue;
-             const role = m.role;
+             const role = m.role === 'company' ? 'Founder' : m.role;
              const access = permissionMatrix[module]?.[role] || 'none';
              if (access === 'full') return 'full';
              if (access === 'read') maxAccess = 'read';

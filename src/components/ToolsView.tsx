@@ -49,6 +49,7 @@ import {
     type ThematicWidgetItem,
     type ThematicTone
 } from './common/ThematicWidgetHub';
+import { useRegisterModuleSubNav } from '../contexts/ModuleSubNavContext';
 
 const WeatherStationLab = React.lazy(() =>
     import('./SystemManagement/HardwareLabs/WeatherStationLab').then((m) => ({ default: m.WeatherStationLab }))
@@ -312,10 +313,27 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
         return toolsWidgets.find(w => w.id === activeTab) || toolsWidgets[0];
     }, [toolsWidgets, activeTab]);
 
+    useRegisterModuleSubNav({
+        moduleTitle: isKa ? 'ხელსაწყოები' : 'Tools',
+        activeId: activeTab === 'hub' ? null : activeTab,
+        hubLabel: isKa ? 'ხელსაწყოების ჰაბი' : 'Tools Hub',
+        onBackToHub: () => setActiveTab('hub'),
+        items: toolsWidgets.map((w) => ({
+            id: w.id,
+            title: w.title,
+            subtitle: w.subtitle,
+            icon: w.icon,
+            metric: w.metric,
+            tone: w.tone,
+            locked: w.locked,
+            onSelect: w.onClick
+        }))
+    });
+
     const isWideTab = activeTab === 'logs' || activeTab === 'super_admin' || activeTab === 'weather_station';
 
     return (
-        <main className="flex-1 bg-slate-50/70 overflow-y-auto safe-area-bottom">
+        <main className="flex-1 flex flex-col min-h-0 h-full overflow-hidden bg-slate-50/70 safe-area-bottom">
             {activeTab === 'hub' ? (
                 <ThematicWidgetHub
                     title={isKa ? 'ინდივიდუალური ხელსაწყოები' : 'Individual Tools'}
@@ -327,47 +345,47 @@ const ToolsView: React.FC<ToolsViewProps> = (props) => {
                     widgets={toolsWidgets}
                 />
             ) : (
-                <div className="p-4 md:p-6">
-                    <div className={`${isWideTab ? 'max-w-7xl' : 'max-w-6xl'} mx-auto space-y-5 pb-20 transition-all`}>
-                        <ThematicWorkspaceBar
-                            backLabel={isKa ? 'ხელსაწყოების ჰაბი' : 'Tools Hub'}
-                            onBack={() => setActiveTab('hub')}
-                            title={activeToolMeta.title}
-                            subtitle={activeToolMeta.subtitle}
-                            icon={activeToolMeta.icon}
-                            tone={activeToolMeta.tone as ThematicTone}
-                            className="rounded-2xl border"
-                        />
-
-                        <div className="animate-fade-in">
-                            {activeTab === 'ai_tools' && <AiToolsManager {...props} />}
-                            {activeTab === 'weather_station' && (
-                                <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">{isKa ? 'იტვირთება ამინდის სადგური...' : 'Loading Weather Station...'}</div>}>
-                                    <WeatherStationLab
-                                        mapCenter={props.mapProps?.center || [41.9023, 44.5]}
-                                        plantationFeatures={props.plantationFeatures || []}
+                <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                    <ThematicWorkspaceBar
+                        backLabel={isKa ? 'ხელსაწყოების ჰაბი' : 'Tools Hub'}
+                        onBack={() => setActiveTab('hub')}
+                        title={activeToolMeta.title}
+                        subtitle={activeToolMeta.subtitle}
+                        icon={activeToolMeta.icon}
+                        tone={activeToolMeta.tone as ThematicTone}
+                    />
+                    <div className="flex-1 overflow-y-auto p-4 md:p-6">
+                        <div className={`${isWideTab ? 'max-w-7xl' : 'max-w-6xl'} mx-auto space-y-5 pb-20 transition-all`}>
+                            <div className="animate-fade-in">
+                                {activeTab === 'ai_tools' && <AiToolsManager {...props} />}
+                                {activeTab === 'weather_station' && (
+                                    <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">{isKa ? 'იტვირთება ამინდის სადგური...' : 'Loading Weather Station...'}</div>}>
+                                        <WeatherStationLab
+                                            mapCenter={props.mapProps?.center || [41.9023, 44.5]}
+                                            plantationFeatures={props.plantationFeatures || []}
+                                        />
+                                    </React.Suspense>
+                                )}
+                                {activeTab === 'system' && <SystemBackupManager onExport={onExportBackup} onImport={onImportBackup} onClearMap={props.onClearMap} onResetSystem={props.onResetSystem} isRoot={props.isRoot} />}
+                                {activeTab === 'logs' && renderLogsView && (
+                                    <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                                        {renderLogsView()}
+                                    </div>
+                                )}
+                                {activeTab === 'super_admin' && canSeeSuperAdmin && renderSuperAdminView && (
+                                    <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                                        {renderSuperAdminView()}
+                                    </div>
+                                )}
+                                {activeTab === 'feedback_agent' && canSeeFeedbackAgentHub && (
+                                    <FeedbackAiAgentHub
+                                        currentUser={props.currentUser}
+                                        onNavigateMode={props.onNavigateMode}
+                                        onOpenFeedbackModal={props.onOpenFeedbackAgent}
                                     />
-                                </React.Suspense>
-                            )}
-                            {activeTab === 'system' && <SystemBackupManager onExport={onExportBackup} onImport={onImportBackup} onClearMap={props.onClearMap} onResetSystem={props.onResetSystem} isRoot={props.isRoot} />}
-                            {activeTab === 'logs' && renderLogsView && (
-                                <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-                                    {renderLogsView()}
-                                </div>
-                            )}
-                            {activeTab === 'super_admin' && canSeeSuperAdmin && renderSuperAdminView && (
-                                <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-                                    {renderSuperAdminView()}
-                                </div>
-                            )}
-                            {activeTab === 'feedback_agent' && canSeeFeedbackAgentHub && (
-                                <FeedbackAiAgentHub
-                                    currentUser={props.currentUser}
-                                    onNavigateMode={props.onNavigateMode}
-                                    onOpenFeedbackModal={props.onOpenFeedbackAgent}
-                                />
-                            )}
-                            {activeTab === 'root' && props.isRoot && <RootAuthorityManager users={props.users} onSetUsers={props.onSetUsers} organizations={props.organizations} onSetOrganizations={props.onSetOrganizations} onDeleteOrganization={props.onDeleteOrganization} subscriptionRequests={props.subscriptionRequests} memberships={props.memberships} />}
+                                )}
+                                {activeTab === 'root' && props.isRoot && <RootAuthorityManager users={props.users} onSetUsers={props.onSetUsers} organizations={props.organizations} onSetOrganizations={props.onSetOrganizations} onDeleteOrganization={props.onDeleteOrganization} subscriptionRequests={props.subscriptionRequests} memberships={props.memberships} />}
+                            </div>
                         </div>
                     </div>
                 </div>

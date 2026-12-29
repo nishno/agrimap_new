@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import L from 'leaflet';
 import { Marker, Popup } from 'react-leaflet';
 import { ArrowRight, Sprout, Briefcase, UserCheck, Building2 } from 'lucide-react';
@@ -73,6 +73,10 @@ const CheckpointPinMarker: React.FC<{
             closeTimerRef.current = null;
         }
     };
+
+    useEffect(() => {
+        return () => cancelClose();
+    }, []);
 
     const scheduleClose = () => {
         if (isPinnedRef.current) return;

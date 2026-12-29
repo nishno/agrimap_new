@@ -1,5 +1,23 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+    Building2,
+    MessageSquare,
+    Users,
+    CalendarCheck2,
+    UsersRound,
+    ShieldCheck,
+    BarChart3,
+    Plus,
+    Trash2
+} from 'lucide-react';
+import {
+    ThematicWidgetHub,
+    ThematicWorkspaceBar,
+    type ThematicWidgetItem,
+    type ThematicQuickAction,
+    type ThematicTone
+} from './common/ThematicWidgetHub';
+import { useRegisterModuleSubNav } from '../contexts/ModuleSubNavContext';
 import type {
     InventoryItem, HarvestEvent, HarvestEntry, HarvestedProduce, WorkAssignment, DailyLogEntry,
     NutritionPlan, PlanExecution, PurchaseOrder, StockTransaction, InventoryTransaction,
@@ -312,38 +330,6 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
     const { t, formatCurrency, language } = useLanguage();
     const isKa = language === 'ka';
 
-    // Horizontal tab menu scroll state + arrow buttons
-    const vaultTabsRef = useRef<HTMLDivElement>(null);
-    const [canScrollTabsLeft, setCanScrollTabsLeft] = useState(false);
-    const [canScrollTabsRight, setCanScrollTabsRight] = useState(false);
-
-    const updateTabScrollState = useCallback(() => {
-        const el = vaultTabsRef.current;
-        if (!el) return;
-        setCanScrollTabsLeft(el.scrollLeft > 2);
-        setCanScrollTabsRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
-    }, []);
-
-    useEffect(() => {
-        const el = vaultTabsRef.current;
-        if (!el) return;
-        updateTabScrollState();
-        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTabScrollState) : null;
-        ro?.observe(el);
-        window.addEventListener('resize', updateTabScrollState);
-        return () => {
-            ro?.disconnect();
-            window.removeEventListener('resize', updateTabScrollState);
-        };
-    }, [updateTabScrollState, language, toolsProps]);
-
-    const scrollVaultTabs = useCallback((delta: number) => {
-        const el = vaultTabsRef.current;
-        if (!el) return;
-        el.scrollBy({ left: delta, behavior: 'smooth' });
-        window.setTimeout(updateTabScrollState, 220);
-    }, [updateTabScrollState]);
-
     // Root / Super Admin Check
     const isRootOrSuperAdmin = useMemo(() => {
         return currentUser?.roles?.includes('ROOT_SUPER_ADMIN') || 
@@ -382,10 +368,10 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
     const [managingOrg, setManagingOrg] = useState<Organization | null>(null);
     const [messageModal, setMessageModal] = useState<{ org: Organization; mode: 'coFounders' | 'broadcast' } | null>(null);
 
-    const [view, setView] = useState<VaultTab>(() => {
+    const [view, setView] = useState<'hub' | VaultTab>(() => {
         if (initialTab) return initialTab;
         if (toolsProps?.autoOpenHRModal) return 'hr';
-        return 'organizations';
+        return 'hub';
     });
 
     useEffect(() => {
@@ -895,171 +881,262 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
     const selectedCost = selectedHarvestId ? forensics[vaultItems.findIndex(i => i.id === selectedHarvestId)] : null;
 
 
+    const activeEmployeeCount = useMemo(() => {
+        return (toolsProps?.employees || employees || []).length;
+    }, [toolsProps?.employees, employees]);
+
+    const effectiveDailyLogsCount = useMemo(() => {
+        const logs = toolsProps?.dailyLogs || dailyLogs || [];
+        const today = new Date().toISOString().split('T')[0];
+        const todayCount = logs.filter(l => (l.date || '').startsWith(today)).length;
+        return { todayCount, totalCount: logs.length };
+    }, [toolsProps?.dailyLogs, dailyLogs]);
+
+    const employeeGroupsCount = (toolsProps?.employeeGroups || []).length;
+    const rolesCount = (toolsProps?.roles || []).length;
+
+    const vaultWidgets = useMemo<ThematicWidgetItem[]>(() => {
+        const items: ThematicWidgetItem[] = [
+            {
+                id: 'organizations',
+                title: isKa ? 'ორგანიზაციები და სეიფი' : 'Organizations & Vault',
+                subtitle: isKa
+                    ? 'კომპანიები, დამფუძნებლები, გამოწერები და სამუშაო სივრცეები'
+                    : 'Companies, founders, subscriptions & workspaces',
+                metric: userOrgs.length,
+                metricSub: isKa ? 'კომპანია' : 'orgs',
+                icon: <Building2 className="w-5 h-5" />,
+                tone: 'slate',
+                onClick: () => setView('organizations')
+            }
+        ];
+
+        if (toolsProps) {
+            items.push({
+                id: 'team_hub',
+                title: 'TeamHub',
+                subtitle: isKa
+                    ? 'შიდა გუნდური არხები, განცხადებები და პირდაპირი შეტყობინებები'
+                    : 'Internal team channels, announcements & direct messages',
+                metric: unreadTeamHubCount > 0 ? unreadTeamHubCount : undefined,
+                metricSub: unreadTeamHubCount > 0
+                    ? (isKa ? 'წაუკითხავი' : 'unread')
+                    : (isKa ? 'აქტიური არხი' : 'active comms'),
+                icon: <MessageSquare className="w-5 h-5" />,
+                tone: 'indigo',
+                onClick: () => setView('team_hub')
+            });
+        }
+
+        if (toolsProps && canEditEmployees) {
+            items.push(
+                {
+                    id: 'hr',
+                    title: isKa ? 'ადამიანური რესურსები (HR)' : 'Human Resources',
+                    subtitle: isKa
+                        ? 'თანამშრომელთა რეესტრი, მოწვევები, ტარიფები და QR ID ბარათები'
+                        : 'Employee registry, join requests, wage tariffs & QR ID cards',
+                    metric: activeEmployeeCount,
+                    metricSub: pendingHrRequestCount > 0
+                        ? (isKa ? `${pendingHrRequestCount} მოთხოვნა` : `${pendingHrRequestCount} pending`)
+                        : (isKa ? 'თანამშრომელი' : 'staff'),
+                    icon: <Users className="w-5 h-5" />,
+                    tone: 'emerald',
+                    onClick: () => setView('hr')
+                },
+                {
+                    id: 'daily',
+                    title: isKa ? 'ყოველდღიური დასწრება' : 'Daily Attendance',
+                    subtitle: isKa
+                        ? 'ცვლების დასწრების, სამუშაო საათებისა და ტაბელის აღრიცხვა'
+                        : 'Daily shift attendance, working hours & workforce logs',
+                    metric: effectiveDailyLogsCount.todayCount > 0
+                        ? effectiveDailyLogsCount.todayCount
+                        : effectiveDailyLogsCount.totalCount,
+                    metricSub: effectiveDailyLogsCount.todayCount > 0
+                        ? (isKa ? 'დღეს' : 'today')
+                        : (isKa ? 'ჩანაწერი' : 'logs'),
+                    icon: <CalendarCheck2 className="w-5 h-5" />,
+                    tone: 'sky',
+                    onClick: () => setView('daily')
+                },
+                {
+                    id: 'groups',
+                    title: isKa ? 'გუნდები და ერთეულები' : 'Teams & Units',
+                    subtitle: isKa
+                        ? 'ბრიგადების, საველე გუნდების და ქვედანაყოფების ორგანიზება'
+                        : 'Organize crews, field teams & operational units',
+                    metric: employeeGroupsCount,
+                    metricSub: isKa ? 'გუნდი' : 'units',
+                    icon: <UsersRound className="w-5 h-5" />,
+                    tone: 'amber',
+                    onClick: () => setView('groups')
+                }
+            );
+        }
+
+        if (toolsProps && canEditRoles) {
+            items.push({
+                id: 'roles',
+                title: isKa ? 'პრივილეგიები' : 'Privileges',
+                subtitle: isKa
+                    ? 'როლებისა და მოდულებზე წვდომის უფლებების მატრიცა'
+                    : 'Custom roles & module access permission matrix',
+                metric: rolesCount,
+                metricSub: isKa ? 'როლი' : 'roles',
+                icon: <ShieldCheck className="w-5 h-5" />,
+                tone: 'violet',
+                onClick: () => setView('roles')
+            });
+        }
+
+        items.push({
+            id: 'control',
+            title: isKa ? 'აუდიტი და კონტროლი' : 'Audit & Control',
+            subtitle: isKa
+                ? 'ერთიანი ERP — შემოსავლები, ხარჯები, კგ თვითღირებულება და ხელფასები'
+                : 'Unified Platform ERP — revenues, cost/kg unit economics & payroll',
+            metric: 'ERP',
+            metricSub: isKa ? 'კონტროლი' : 'analytics',
+            icon: <BarChart3 className="w-5 h-5" />,
+            tone: 'teal',
+            onClick: () => setView('control')
+        });
+
+        return items;
+    }, [
+        isKa,
+        userOrgs.length,
+        toolsProps,
+        unreadTeamHubCount,
+        canEditEmployees,
+        activeEmployeeCount,
+        pendingHrRequestCount,
+        effectiveDailyLogsCount.todayCount,
+        effectiveDailyLogsCount.totalCount,
+        employeeGroupsCount,
+        canEditRoles,
+        rolesCount
+    ]);
+
+    const vaultQuickActions = useMemo<ThematicQuickAction[]>(() => [
+        {
+            id: 'create_org',
+            title: isKa ? 'ახალი ორგანიზაციის რეგისტრაცია' : 'Register New Organization',
+            subtitle: isKa
+                ? 'შექმენით ახალი კომპანია, მეურნეობა ან ფილიალი'
+                : 'Create a new company vault, farm entity, or workspace',
+            icon: <Plus className="w-4 h-4" />,
+            tone: 'emerald',
+            onClick: () => setIsRegistrationOpen(true)
+        },
+        {
+            id: 'delete_profile',
+            title: isKa ? 'მომხმარებლის პროფილის წაშლა' : 'Delete User Profile',
+            subtitle: isKa
+                ? 'საკუთარი ანგარიშის უსაფრთხო წაშლა და გასუფთავება'
+                : 'Permanently remove your personal user account profile',
+            icon: <Trash2 className="w-4 h-4" />,
+            tone: 'rose',
+            onClick: () => setShowDeleteProfileModal(true)
+        }
+    ], [isKa]);
+
+    const activeWidgetMeta = useMemo(() => {
+        const found = vaultWidgets.find(w => w.id === view);
+        return found || vaultWidgets[0];
+    }, [vaultWidgets, view]);
+
+    useRegisterModuleSubNav({
+        moduleTitle: isKa ? 'HR და კომპანიის სეიფი' : 'HR & Company Vault',
+        activeId: view === 'hub' ? null : view,
+        hubLabel: isKa ? 'HR & სეიფის ჰაბი' : 'HR & Vault Hub',
+        onBackToHub: () => setView('hub'),
+        items: vaultWidgets.map(w => ({
+            id: w.id,
+            title: w.title,
+            subtitle: w.subtitle,
+            icon: w.icon,
+            metric: w.metric,
+            tone: w.tone,
+            onSelect: w.onClick
+        }))
+    });
+
     return (
-        <div className="min-h-screen bg-[#f8fafc] p-4 md:p-8">
-            <div className="max-w-7xl mx-auto space-y-8">
-                {/* Header */}
-                <div className="space-y-4">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div>
-                            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-black uppercase tracking-widest mb-2">
-                                <ShieldCheckIcon className="w-3.5 h-3.5" />
-                                <span>{isKa ? 'HR და კომპანიის სეიფი' : 'HR & Company Vaults'}</span>
-                            </div>
-                            <h1 className="text-3xl font-black tracking-tight text-slate-900 uppercase">
-                                {view === 'organizations' && (isKa ? 'ორგანიზაციები და კომპანიები' : 'Organizations & Company Vault')}
-                                {view === 'control' && (isKa ? 'აუდიტი და კონტროლი · ERP' : 'Audit & Control · Platform ERP')}
-                                {view === 'hr' && (isKa ? 'ადამიანური რესურსები (HR)' : 'Human Resources')}
-                                {view === 'daily' && (isKa ? 'ყოველდღიური დასწრება' : 'Daily Attendance')}
-                                {view === 'groups' && (isKa ? 'გუნდები და ერთეულები' : 'Teams & Units')}
-                                {view === 'roles' && (isKa ? 'პრივილეგიები და როლები' : 'Privileges & Roles')}
-                                {view === 'team_hub' && (isKa ? 'გუნდის ჰაბი (TeamHub)' : 'Team Hub')}
-                            </h1>
-                            <p className="text-slate-500 text-sm mt-1 font-medium">
-                                {view === 'organizations' && (isKa
-                                    ? 'მართეთ თქვენი კომპანიები, დამფუძნებლები და სამუშაო სივრცეები.'
-                                    : "Manage your organizations, founders, subscriptions, and team workspaces.")}
-                                {view === 'control' && (isKa
-                                    ? 'პლატფორმის ერთიანი ERP სისტემა — კრეფის, საველე სამუშაოების, აგრონომიის, შესყიდვების, ხელფასებისა და არაპირდაპირი ხარჯების ანალიტიკა.'
-                                    : "Unified platform ERP — cross-module revenues, expenses, cost/kg unit economics, payroll, and indirect overhead.")}
-                                {view === 'hr' && (isKa
-                                    ? 'თანამშრომელთა რეესტრი, მოწვევები, ტარიფები და ID ბარათები.'
-                                    : "Employee registry, join requests, wage tariffs, and QR ID cards.")}
-                                {view === 'daily' && (isKa
-                                    ? 'ყოველდღიური ცვლების დასწრებისა და სამუშაო საათების აღრიცხვა.'
-                                    : "Track daily shift attendance and automated workforce logs.")}
-                                {view === 'groups' && (isKa
-                                    ? 'ბრიგადების, გუნდების და საველე ქვედანაყოფების ორგანიზება.'
-                                    : "Organize crews, field teams, and operational units.")}
-                                {view === 'roles' && (isKa
-                                    ? 'მოდულების წვდომის უფლებებისა და პრივილეგიების მართვა.'
-                                    : "Configure custom roles and module access permissions.")}
-                                {view === 'team_hub' && (isKa
-                                    ? 'შიდა გუნდური კომუნიკაცია, განცხადებები და პირდაპირი შეტყობინებები.'
-                                    : "Internal team channels, announcements, and direct messages.")}
-                            </p>
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                            {/* Delete User Account Profile Button */}
-                            <button
-                                onClick={() => setShowDeleteProfileModal(true)}
-                                className="px-4 py-2.5 bg-red-50 hover:bg-red-600 hover:text-white text-red-600 border border-red-200 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 shadow-sm active:scale-95"
-                                title={isKa ? "საკუთარი მომხმარებლის პროფილის წაშლა" : "Delete your user account profile"}
-                            >
-                                <TrashIcon className="w-3.5 h-3.5" />
-                                {isKa ? 'პროფილის წაშლა' : 'Delete User Profile'}
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Unified Vault Navigation Tabs with Left/Right Scroll Arrows */}
-                    <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
-                        <button
-                            type="button"
-                            onClick={() => scrollVaultTabs(-220)}
-                            aria-label={isKa ? 'მენიუს მარცხნივ გასწევა' : 'Scroll menu left'}
-                            title={isKa ? 'მარცხნივ გასწევა' : 'Scroll left'}
-                            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                                canScrollTabsLeft
-                                    ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 shadow-xs active:scale-95'
-                                    : 'bg-slate-50/60 border-slate-100 text-slate-300 hover:text-slate-500'
-                            }`}
-                        >
-                            <ChevronLeft className="w-4 h-4" />
-                        </button>
-
-                        <div
-                            ref={vaultTabsRef}
-                            onScroll={updateTabScrollState}
-                            className="flex-1 flex items-center gap-1.5 overflow-x-auto scrollbar-hide scroll-smooth min-w-0"
-                        >
-                            <button 
-                                type="button"
-                                onClick={() => setView('organizations')}
-                                className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer ${view === 'organizations' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
-                            >
-                                {isKa ? 'ორგანიზაციები' : 'Organizations'}
-                            </button>
-                            {toolsProps && (
-                                <button 
-                                    type="button"
-                                    onClick={() => setView('team_hub')}
-                                    className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 relative cursor-pointer ${view === 'team_hub' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
-                                >
-                                    {isKa ? 'TeamHub' : 'TeamHub'}
-                                    {unreadTeamHubCount > 0 && (
-                                        <span className="ml-1.5 inline-flex items-center justify-center px-1.5 py-0.5 bg-red-500 text-white text-[9px] font-black rounded-full animate-pulse">
-                                            {unreadTeamHubCount}
-                                        </span>
-                                    )}
-                                </button>
-                            )}
-                            {toolsProps && canEditEmployees && (
+        <div className="flex-1 flex flex-col min-h-0 h-full overflow-hidden bg-slate-50/70 dark:bg-[#0D1A14]">
+            {view === 'hub' ? (
+                <ThematicWidgetHub
+                    title={isKa ? 'HR და კომპანიის სეიფი' : 'HR & Company Vault'}
+                    subtitle={
+                        isKa
+                            ? 'აირჩიეთ სასურველი მოდული — თითოეული იხსნება ცალკე სუფთა სამუშაო სივრცეში.'
+                            : 'Select any organization, HR, attendance, or audit module to open its focused workspace.'
+                    }
+                    headerRight={
+                        <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+                            <span className="tabular-nums">
+                                {isKa ? 'ორგანიზაციები:' : 'Orgs:'}{' '}
+                                <strong className="text-slate-900 dark:text-slate-100">{userOrgs.length}</strong>
+                            </span>
+                            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                            <span className="tabular-nums">
+                                {isKa ? 'თანამშრომლები:' : 'Staff:'}{' '}
+                                <strong className="text-slate-900 dark:text-slate-100">{activeEmployeeCount}</strong>
+                            </span>
+                            {pendingHrRequestCount > 0 && (
                                 <>
-                                    <button 
+                                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                                    <button
                                         type="button"
                                         onClick={() => setView('hr')}
-                                        className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 relative cursor-pointer ${view === 'hr' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                                        className="font-semibold text-amber-600 hover:text-amber-700 dark:text-amber-400 cursor-pointer whitespace-nowrap tabular-nums"
                                     >
-                                        {isKa ? 'ადამიანური რესურსები' : 'Human Resources'}
-                                        {pendingHrRequestCount > 0 && (
-                                            <span className="ml-1.5 inline-flex items-center justify-center px-1.5 py-0.5 bg-amber-500 text-white text-[9px] font-black rounded-full">
-                                                {pendingHrRequestCount}
-                                            </span>
-                                        )}
-                                    </button>
-                                    <button 
-                                        type="button"
-                                        onClick={() => setView('daily')}
-                                        className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer ${view === 'daily' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
-                                    >
-                                        {isKa ? 'ყოველდღიური დასწრება' : 'Daily Attendance'}
-                                    </button>
-                                    <button 
-                                        type="button"
-                                        onClick={() => setView('groups')}
-                                        className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer ${view === 'groups' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
-                                    >
-                                        {isKa ? 'გუნდები და ერთეულები' : 'Teams & Units'}
+                                        {isKa ? `${pendingHrRequestCount} ახალი მოთხოვნა` : `${pendingHrRequestCount} pending requests`}
                                     </button>
                                 </>
                             )}
-                            {toolsProps && canEditRoles && (
-                                <button 
+                        </div>
+                    }
+                    widgets={vaultWidgets}
+                    quickActionsTitle={isKa ? 'სწრაფი მოქმედებები' : 'Quick Actions'}
+                    quickActions={vaultQuickActions}
+                />
+            ) : (
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                <ThematicWorkspaceBar
+                    backLabel={isKa ? 'HR & სეიფის ჰაბი' : 'HR & Vault Hub'}
+                    onBack={() => setView('hub')}
+                    title={activeWidgetMeta.title}
+                    subtitle={activeWidgetMeta.subtitle}
+                    icon={activeWidgetMeta.icon}
+                    tone={activeWidgetMeta.tone as ThematicTone}
+                    rightActions={
+                        <div className="flex items-center gap-2 flex-wrap">
+                            {view === 'organizations' && (
+                                <button
                                     type="button"
-                                    onClick={() => setView('roles')}
-                                    className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer ${view === 'roles' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                                    onClick={() => setIsRegistrationOpen(true)}
+                                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                                 >
-                                    {isKa ? 'პრივილეგიები' : 'Privileges'}
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>{isKa ? 'ახალი კომპანია' : 'New Organization'}</span>
                                 </button>
                             )}
-                            <button 
+                            <button
                                 type="button"
-                                onClick={() => setView('control')}
-                                className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${view === 'control' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                                onClick={() => setShowDeleteProfileModal(true)}
+                                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-600 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white border border-rose-200 dark:border-rose-800/70 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                                title={isKa ? 'საკუთარი მომხმარებლის პროფილის წაშლა' : 'Delete your user account profile'}
                             >
-                                <span>{isKa ? 'აუდიტი და კონტროლი' : 'Audit & Control'}</span>
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black tracking-wider ${view === 'control' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-indigo-50 text-indigo-600'}`}>
-                                    ERP
-                                </span>
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">{isKa ? 'პროფილის წაშლა' : 'Delete Profile'}</span>
                             </button>
                         </div>
-
-                        <button
-                            type="button"
-                            onClick={() => scrollVaultTabs(220)}
-                            aria-label={isKa ? 'მენიუს მარჯვნივ გასწევა' : 'Scroll menu right'}
-                            title={isKa ? 'მარჯვნივ გასწევა' : 'Scroll right'}
-                            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                                canScrollTabsRight
-                                    ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 shadow-xs active:scale-95'
-                                    : 'bg-slate-50/60 border-slate-100 text-slate-300 hover:text-slate-500'
-                            }`}
-                        >
-                            <ChevronRight className="w-4 h-4" />
-                        </button>
-                    </div>
-                </div>
+                    }
+                />
+                <div className="flex-1 overflow-y-auto p-4 md:p-6">
+                <div className="max-w-7xl mx-auto space-y-6">
 
                 {view === 'organizations' && (
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 animate-slide-up">
@@ -1589,7 +1666,10 @@ const FoundersView: React.FC<FoundersViewProps> = (props) => {
                         <ToolsTeamHubWrapper {...toolsProps} />
                     </div>
                 )}
+                </div>
+                </div>
             </div>
+            )}
 
             {/* Registration Modal */}
             <CreateOrganizationModal

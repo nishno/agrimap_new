@@ -25,6 +25,7 @@ import { toast } from 'sonner';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { USE_FIREBASE } from '../config';
 import AiRouterAndGodModePanel from './AiRouterAndGodModePanel';
+import { Box, Camera, Cpu, ExternalLink, Navigation, Plane, SlidersHorizontal } from 'lucide-react';
 
 interface RootAdminViewProps {
     currentUser: User | null;
@@ -58,7 +59,7 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
     const [systemLogs, setSystemLogs] = useState<SystemLog[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
-    const [activeTab, setActiveTab] = useState<'users' | 'orgs' | 'handshakes' | 'plantations' | 'subscriptions' | 'logs' | 'roles' | 'stats' | 'registry' | 'ai_god_mode'>('users');
+    const [activeTab, setActiveTab] = useState<'users' | 'orgs' | 'handshakes' | 'plantations' | 'subscriptions' | 'logs' | 'roles' | 'stats' | 'registry' | 'ai_god_mode' | 'external_apps'>('users');
     const [editingUserId, setEditingUserId] = useState<string | null>(null);
     const [editingRoles, setEditingRoles] = useState<UserRole[]>([]);
 
@@ -1572,22 +1573,72 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
                     </h1>
                     <p className="text-xs font-bold text-slate-400 uppercase mt-1">Manage system users, organizations, and security</p>
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                     <a
                         href="/admin.html"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
                     >
-                        <ShieldCheckIcon size={16} className="text-emerald-400" />
-                        <span>Standalone Control Engine (/admin.html)</span>
+                        <ShieldCheckIcon size={15} className="text-emerald-400" />
+                        <span>Control Engine (/admin.html)</span>
+                    </a>
+                    <a
+                        href="/hardware.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-950 hover:bg-violet-800 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
+                        title="Unified Hardware Hub — IoT, Talgil Irrigation & Office Remote Print"
+                    >
+                        <Cpu className="w-3.5 h-3.5 text-violet-300" />
+                        <span>/hardware.html</span>
+                    </a>
+                    <a
+                        href="/vision.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-950 hover:bg-indigo-800 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
+                        title="Vision & NVR Engine — Cameras, WebRTC/HLS & FOV Planning"
+                    >
+                        <Camera className="w-3.5 h-3.5 text-indigo-300" />
+                        <span>/vision.html</span>
+                    </a>
+                    <a
+                        href="/drone.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-950 hover:bg-emerald-800 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
+                        title="Decoupled Drone Mission & Telemetry Engine"
+                    >
+                        <Plane className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>/drone.html</span>
+                    </a>
+                    <a
+                        href="/gps.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-950 hover:bg-amber-800 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
+                        title="Standalone-Ready GPS ID Tracker System (TrackerD)"
+                    >
+                        <Navigation className="w-3.5 h-3.5 text-amber-300" />
+                        <span>/gps.html</span>
+                    </a>
+                    <a
+                        href="/3d.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-950 hover:bg-cyan-800 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
+                        title="Standalone 3D Terrain & Slope Modeling Studio (Publishes to agrimap.pro)"
+                    >
+                        <Box className="w-3.5 h-3.5 text-cyan-300" />
+                        <span>/3d.html</span>
                     </a>
                     <div className="relative">
                         <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
                         <input 
                             type="text" 
                             placeholder="Search..." 
-                            className="pl-10 pr-4 py-2 bg-slate-100 border-none rounded-xl text-sm font-bold focus:ring-2 ring-indigo-500 transition-all w-64"
+                            className="pl-10 pr-4 py-2 bg-slate-100 border-none rounded-xl text-sm font-bold focus:ring-2 ring-indigo-500 transition-all w-56"
                             value={searchTerm}
                             onChange={e => setSearchTerm(e.target.value)}
                         />
@@ -1598,6 +1649,7 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
             <div className="flex flex-wrap gap-2 mb-8 bg-slate-100 p-1.5 rounded-2xl w-fit">
                 {[
                     { id: 'ai_god_mode', label: 'AI Router & God Mode', icon: ShieldCheckIcon },
+                    { id: 'external_apps', label: 'Standalone Engines', icon: MapIcon },
                     { id: 'users', label: 'Users', icon: UsersIcon },
                     { id: 'orgs', label: 'Organizations', icon: BuildingStorefrontIcon },
                     { id: 'handshakes', label: 'Handshake Links', icon: ShieldCheckIcon },
@@ -1633,6 +1685,140 @@ const RootAdminView: React.FC<RootAdminViewProps> = ({
                             isKa={typeof window !== 'undefined' && localStorage.getItem('agri-app-lang') === 'ka'}
                         />
                     )}
+                    {activeTab === 'external_apps' && (() => {
+                        const isKa = typeof window !== 'undefined' && localStorage.getItem('agri-app-lang') === 'ka';
+                        const engines = [
+                            {
+                                id: 'admin',
+                                href: '/admin.html',
+                                badge: 'Control Engine',
+                                title: isKa ? 'მთავარი კონტროლ პანელი (/admin.html)' : 'Standalone Control Engine (/admin.html)',
+                                desc: isKa
+                                    ? 'მენიუების, ტექსტების, პოპ-უპ ფანჯრების, თემების, ბილინგის და Live Runtime Config-ის ცენტრალიზებული მართვა.'
+                                    : 'Master control plane for menus, live UI texts, pop-ups, feature flags, billing, and bridge endpoints.',
+                                icon: SlidersHorizontal,
+                                accent: 'border-slate-300 bg-slate-50/70 hover:border-slate-500',
+                                badgeTone: 'bg-slate-900 text-emerald-400',
+                            },
+                            {
+                                id: 'hardware',
+                                href: '/hardware.html',
+                                badge: 'Hardware Hub',
+                                title: isKa ? 'აპარატურისა და IoT ჰაბი (/hardware.html)' : 'Unified Hardware Hub (/hardware.html)',
+                                desc: isKa
+                                    ? 'ნიადაგის IoT სენსორები, Talgil სარწყავი ავტომატიკა, ელექტრონული სასწორები და ოფისის Zebra დისტანციური ბეჭდვა.'
+                                    : 'Soil/IoT telemetry, Talgil irrigation controllers, electronic harvest scales, and office Zebra remote print queue.',
+                                icon: Cpu,
+                                accent: 'border-violet-200 bg-violet-50/50 hover:border-violet-400',
+                                badgeTone: 'bg-violet-900 text-violet-200',
+                            },
+                            {
+                                id: 'vision',
+                                href: '/vision.html',
+                                badge: 'Vision & NVR',
+                                title: isKa ? 'ვიდეო მეთვალყურეობა & NVR (/vision.html)' : 'Vision & NVR Engine (/vision.html)',
+                                desc: isKa
+                                    ? 'RTSP / WebRTC / HLS კამერების კედელი, FOV ხედვის სექტორების დაგეგმვა და PTZ მართვა ძირითადი სისტემის გადატვირთვის გარეშე.'
+                                    : 'Multi-channel RTSP/WebRTC/HLS camera wall, FOV sector planning, PTZ control, and AI snapshot pipeline.',
+                                icon: Camera,
+                                accent: 'border-indigo-200 bg-indigo-50/50 hover:border-indigo-400',
+                                badgeTone: 'bg-indigo-900 text-indigo-200',
+                            },
+                            {
+                                id: 'drone',
+                                href: '/drone.html',
+                                badge: 'Decoupled UAV',
+                                title: isKa ? 'დრონის მისიები და ტელემეტრია (/drone.html)' : 'Drone Mission & Telemetry Engine (/drone.html)',
+                                desc: isKa
+                                    ? 'დრონი სრულად გამიჯნულია როგორც აპარატურისგან, ისე GPS ტრეკერისგან — ფრენის დაგეგმვა, MAVLink/DJI ტელემეტრია და ნერგების სკანირება.'
+                                    : 'Strictly separated UAV engine decoupled from hardware & GPS tracker — autonomous flight waypoints, telemetry, and seedling inspection.',
+                                icon: Plane,
+                                accent: 'border-emerald-200 bg-emerald-50/50 hover:border-emerald-400',
+                                badgeTone: 'bg-emerald-900 text-emerald-200',
+                            },
+                            {
+                                id: 'gps',
+                                href: '/gps.html',
+                                badge: 'Standalone-Ready System',
+                                title: isKa ? 'GPS ID ტრეკერის სისტემა (/gps.html)' : 'GPS ID Tracker System (/gps.html)',
+                                desc: isKa
+                                    ? 'დამოუკიდებელ პლატფორმად განვითარებაზე გათვლილი GPS ID / IMEI / LoRaWAN TrackerD არქიტექტურა მუშახელისა და ტექნიკის მონიტორინგისთვის.'
+                                    : 'Independent, spin-off ready GPS ID / IMEI / LoRaWAN TrackerD tracking system for fleet, machinery, and field personnel.',
+                                icon: Navigation,
+                                accent: 'border-amber-200 bg-amber-50/50 hover:border-amber-400',
+                                badgeTone: 'bg-amber-900 text-amber-200',
+                            },
+                            {
+                                id: 'studio3d',
+                                href: '/3d.html',
+                                badge: 'Publish to agrimap.pro',
+                                title: isKa ? '3D რელიეფისა და ფერდების სტუდია (/3d.html)' : '3D Terrain & Slope Modeling Studio (/3d.html)',
+                                desc: isKa
+                                    ? 'რელიეფის, ფერდების და პლანტაციის 3D მოდელის აწყობა ცალკე სტუდიაში და გამზადებული მოდელის პირდაპირ agrimap.pro-ში გამოქვეყნება.'
+                                    : 'Build 3D terrain relief, slopes, and plantation meshes externally, then publish ready-to-render packages directly into agrimap.pro.',
+                                icon: Box,
+                                accent: 'border-cyan-200 bg-cyan-50/50 hover:border-cyan-400',
+                                badgeTone: 'bg-cyan-900 text-cyan-200',
+                            },
+                        ];
+
+                        return (
+                            <div className="space-y-6">
+                                <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+                                    <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                                        <div>
+                                            <h2 className="text-lg font-black text-slate-900 tracking-tight">
+                                                {isKa ? 'დამოუკიდებელი ძრავები და გარე მოდულები' : 'External Field & Fleet Telemetry Apps — Standalone Engines'}
+                                            </h2>
+                                            <p className="text-xs font-semibold text-slate-500 mt-1">
+                                                {isKa
+                                                    ? 'თითოეული მძიმე სისტემა მუშაობს საკუთარ მისამართზე (Core App-ის გადატვირთვის გარეშე) და სინქრონიზდება agrimap.pro-სთან.'
+                                                    : 'Each heavy subsystem runs on its own isolated entry point to keep Core agrimap.pro fast and modular.'}
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                                        {engines.map(engine => {
+                                            const Icon = engine.icon;
+                                            return (
+                                                <a
+                                                    key={engine.id}
+                                                    href={engine.href}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className={`group flex flex-col justify-between rounded-2xl border p-5 transition-all shadow-xs ${engine.accent}`}
+                                                >
+                                                    <div className="space-y-3">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider ${engine.badgeTone}`}>
+                                                                <Icon className="w-3.5 h-3.5" />
+                                                                {engine.badge}
+                                                            </span>
+                                                            <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-600 group-hover:text-slate-900">
+                                                                {engine.href}
+                                                                <ExternalLink className="w-3.5 h-3.5" />
+                                                            </span>
+                                                        </div>
+                                                        <h3 className="text-base font-black text-slate-900 tracking-tight">
+                                                            {engine.title}
+                                                        </h3>
+                                                        <p className="text-xs leading-relaxed text-slate-600 font-medium">
+                                                            {engine.desc}
+                                                        </p>
+                                                    </div>
+                                                    <div className="mt-4 pt-3 border-t border-slate-200/70 flex items-center justify-between text-xs font-black uppercase tracking-wider text-slate-800 group-hover:text-indigo-700">
+                                                        <span>{isKa ? 'გახსნა ცალკე ფანჯარაში' : 'Open Standalone Engine'}</span>
+                                                        <ExternalLink className="w-3.5 h-3.5" />
+                                                    </div>
+                                                </a>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
                     {activeTab === 'users' && renderUsersTab()}
                     {activeTab === 'orgs' && renderOrgsTab()}
                     {activeTab === 'handshakes' && renderHandshakesTab()}

@@ -9,6 +9,8 @@ import {
   Video,
   Plane,
   Navigation,
+  Cpu,
+  Mountain,
   Wifi,
   Globe,
 } from 'lucide-react';
@@ -33,6 +35,8 @@ const MODULE_ICONS: Record<ExternalModuleId, React.ReactNode> = {
   vision: <Video size={16} className="text-sky-600 dark:text-sky-400" />,
   drone: <Plane size={16} className="text-emerald-600 dark:text-emerald-400" />,
   gps_iot: <Navigation size={16} className="text-amber-600 dark:text-amber-400" />,
+  hardware: <Cpu size={16} className="text-violet-600 dark:text-violet-400" />,
+  studio_3d: <Mountain size={16} className="text-teal-600 dark:text-teal-400" />,
 };
 
 export const ExternalModuleModal: React.FC<ExternalModuleModalProps> = ({

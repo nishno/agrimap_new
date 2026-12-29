@@ -406,6 +406,126 @@ try {
                 }
             };
         }
+
+        // 4. Patch L.Layer.prototype Tooltip & Popup Focus / Lifecycle Bug (Leaflet 1.9.x)
+        // Fixes: "TypeError: Cannot set properties of null (setting '_source')"
+        // Root cause: Leaflet's _addFocusListenersOnLayer attaches an anonymous DOM 'focus'
+        // listener (`this._tooltip._source = layer`) that is never removed by unbindTooltip(),
+        // causing crashes whenever a focused/clicked marker/layer has its tooltip unbound or unmounted.
+        if (L.Layer && L.Layer.prototype) {
+            const LayerProto = L.Layer.prototype as any;
+
+            const removeFocusListenersFromLayer = (owner: any, layer: any) => {
+                try {
+                    const el = layer && typeof layer.getElement === 'function' && layer.getElement();
+                    if (el && layer._agrimapTooltipFocusHandler) {
+                        L.DomEvent.off(el, 'focus', layer._agrimapTooltipFocusHandler, owner);
+                    }
+                    if (el && layer._agrimapTooltipBlurHandler) {
+                        L.DomEvent.off(el, 'blur', layer._agrimapTooltipBlurHandler, owner);
+                    }
+                    if (layer) {
+                        delete layer._agrimapTooltipFocusHandler;
+                        delete layer._agrimapTooltipBlurHandler;
+                    }
+                } catch (_) {}
+            };
+
+            LayerProto._addFocusListenersOnLayer = function (layer: any) {
+                const el = layer && typeof layer.getElement === 'function' && layer.getElement();
+                if (!el) return;
+
+                removeFocusListenersFromLayer(this, layer);
+
+                const onFocus = function (this: any) {
+                    if (!this._tooltip || !this._map) return;
+                    try {
+                        this._tooltip._source = layer;
+                        this.openTooltip();
+                    } catch (_) {}
+                };
+
+                const onBlur = function (this: any) {
+                    if (!this._tooltip) return;
+                    try {
+                        this.closeTooltip();
+                    } catch (_) {}
+                };
+
+                layer._agrimapTooltipFocusHandler = onFocus;
+                layer._agrimapTooltipBlurHandler = onBlur;
+                L.DomEvent.on(el, 'focus', onFocus, this);
+                L.DomEvent.on(el, 'blur', onBlur, this);
+            };
+
+            const origUnbindTooltip = LayerProto.unbindTooltip;
+            if (origUnbindTooltip) {
+                LayerProto.unbindTooltip = function () {
+                    try {
+                        if (typeof this.getElement === 'function') {
+                            removeFocusListenersFromLayer(this, this);
+                        } else if (typeof this.eachLayer === 'function') {
+                            this.eachLayer((child: any) => removeFocusListenersFromLayer(this, child));
+                        }
+                    } catch (_) {}
+                    return origUnbindTooltip.call(this);
+                };
+            }
+
+            LayerProto._setAriaDescribedByOnLayer = function (layer: any) {
+                try {
+                    const el = layer && typeof layer.getElement === 'function' && layer.getElement();
+                    const tooltipId = this._tooltip?._container?.id;
+                    if (el && tooltipId) {
+                        el.setAttribute('aria-describedby', tooltipId);
+                    }
+                } catch (_) {}
+            };
+
+            LayerProto.isTooltipOpen = function () {
+                return Boolean(this._tooltip && typeof this._tooltip.isOpen === 'function' && this._tooltip.isOpen());
+            };
+
+            const origOpenTooltip = LayerProto._openTooltip;
+            if (origOpenTooltip) {
+                LayerProto._openTooltip = function (e: any) {
+                    if (!this._tooltip || !this._map) return;
+                    try {
+                        return origOpenTooltip.call(this, e);
+                    } catch (_) {}
+                };
+            }
+
+            const origMoveTooltip = LayerProto._moveTooltip;
+            if (origMoveTooltip) {
+                LayerProto._moveTooltip = function (e: any) {
+                    if (!this._tooltip || !this._map) return;
+                    try {
+                        return origMoveTooltip.call(this, e);
+                    } catch (_) {}
+                };
+            }
+
+            const origOpenPopupInternal = LayerProto._openPopup;
+            if (origOpenPopupInternal) {
+                LayerProto._openPopup = function (e: any) {
+                    if (!this._popup || !this._map) return;
+                    try {
+                        return origOpenPopupInternal.call(this, e);
+                    } catch (_) {}
+                };
+            }
+
+            const origMovePopup = LayerProto._movePopup;
+            if (origMovePopup) {
+                LayerProto._movePopup = function (e: any) {
+                    if (!this._popup || !this._map) return;
+                    try {
+                        return origMovePopup.call(this, e);
+                    } catch (_) {}
+                };
+            }
+        }
     }
 } catch (e) {
     console.warn('[Leaflet Safety Interceptor] Error initializing safety patches:', e);

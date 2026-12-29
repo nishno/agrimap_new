@@ -57,6 +57,10 @@ const DraftPlanner = lazyWithRetry(() => import('./worker/DraftPlanner'));
 const CreateOrganizationModal = lazyWithRetry(() => import('./components/CreateOrganizationModal').then(m => ({ default: m.CreateOrganizationModal })));
 import { useJoinRequests, approveJoinRequestTransactional, declineJoinRequest } from './worker/joinRequestsService';
 import { useLanguage } from './contexts/LanguageContext';
+import { RuntimeConfigProvider } from './contexts/RuntimeConfigContext';
+import { ModuleSubNavProvider, RegisterModuleSubNav } from './contexts/ModuleSubNavContext';
+import { RuntimePopupsOverlay } from './components/RuntimePopupsOverlay';
+import { subscribeToPublished3DTerrainModel } from './services/terrain3DModelService';
 import { Toaster, toast } from 'sonner';
 import { db, auth, doc, getDocFromServer, onSnapshot, collection, query, where, setDoc, updateDoc, deleteDoc, addDoc, getDocs, writeBatch, enableNetwork, disableNetwork, getSyncQueueSize, clearSyncQueue, testFirestoreConnection, resetFirestorePersistence, setConnectionState, trackModification, touchUserPresence } from './firebase';
 import { syncManager, CLOUD_SYNC_TOAST_ID } from './services/SyncManager';
@@ -69,7 +73,7 @@ import MobileNav from './components/MobileNav';
 import MobileUtilityDock from './components/MobileUtilityDock';
 import { NotificationHub } from './components/NotificationHub';
 import SmartCollisionGuard from './components/SmartCollisionGuard';
-import { resolveEffectiveRole, getRolePopupCapabilities, getRoleDefaultLandingMode } from './utils/roleAccessPolicy';
+import { resolveEffectiveRole, getRolePopupCapabilities, getRoleDefaultLandingMode, isRootOrSystemAdmin } from './utils/roleAccessPolicy';
 import { getSphericalPolygonArea, calculateStockDeduction, getFeatureGroupCenter, generateTrenches, generateTrenchesForPolygons, getNextTrenchStartNumber, generateSeedlingCoordinates, calculateLineLength, identifyFeaturesInPolygon } from './services/geospatialService';
 import { useAuth } from './hooks/useAuth';
 import { useFirebaseData } from './hooks/useFirebaseData';
@@ -301,6 +305,7 @@ const App: React.FC = () => {
     }, [syncBrowserPath, setAppMode]);
     const [foundersInitialTab, setFoundersInitialTab] = useState<VaultTab | null>(null);
     const [toolsInitialTab, setToolsInitialTab] = useState<ToolsTab | null>(null);
+    const [moduleResetNonce, setModuleResetNonce] = useState(0);
     const { isDark: isAppDark, toggleDarkLight } = useAppTheme();
     const [labTab, setLabTab] = useState<'hub' | 'hardware' | 'devices_map' | 'weather_station' | 'analytics'>('hub');
     const [hardwareSubTab, setHardwareSubTab] = useState<string>(() => {
@@ -372,19 +377,7 @@ const App: React.FC = () => {
     }, [currentUser]);
 
     const isSystemAdmin = useMemo(() => {
-        if (!currentUser || currentUser.isGuest) return false;
-        const systemAdmins = [
-            'admin@agrimap.io', 
-            'nishno@agrimap.pro', 
-            'giorgi.nishno@gmail.com',
-            'giorgi@agrimap.pro'
-        ];
-        const emailLower = currentUser?.email?.toLowerCase() || '';
-        return systemAdmins.includes(emailLower) || 
-               emailLower.endsWith('.agrimap.pro') || 
-               emailLower.endsWith('@agrimap.pro') || 
-               emailLower.endsWith('@agrimap.io') || 
-               (currentUser.roles && currentUser.roles.includes('ROOT_SUPER_ADMIN'));
+        return isRootOrSystemAdmin(currentUser);
     }, [currentUser]);
 
     const isRoot = useMemo(() => {
@@ -946,6 +939,24 @@ const App: React.FC = () => {
         }
     }, [activeOrgId]);
 
+    // Hydrate finished 3D terrain/slope models published from standalone /3d.html Studio
+    useEffect(() => {
+        const orgKey = activeOrgId || 'personal';
+        let lastSeenPublishedAt: string | null = null;
+        const unsubscribe = subscribeToPublished3DTerrainModel(orgKey, (model) => {
+            if (!model) return;
+            if (lastSeenPublishedAt && model.publishedAt && model.publishedAt !== lastSeenPublishedAt) {
+                toast.success(
+                    language === 'ka'
+                        ? `3D რელიეფის მოდელი „${model.name}“ განახლდა 3D სტუდიიდან`
+                        : `3D Terrain Model "${model.name}" synced from /3d.html Studio`
+                );
+            }
+            lastSeenPublishedAt = model.publishedAt || lastSeenPublishedAt;
+        });
+        return () => unsubscribe();
+    }, [activeOrgId, language]);
+
     // Clear UI state on context switch or logout
     useEffect(() => {
         // IMPROVEMENT: Do not clear organization context just because we are a guest. 
@@ -1074,6 +1085,8 @@ const App: React.FC = () => {
     const [editingGeometryId, setEditingGeometryId] = useState<string | null>(null);
     const [isNotificationHubOpen, setIsNotificationHubOpen] = useState(false);
     const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
+    const [spotlightInitialQuery, setSpotlightInitialQuery] = useState('');
+    const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>(() => safeStorage.safeParse(localStorage.getItem('agrimap_dismissed_alerts'), []));
     const [isProjectManagerOpen, setIsProjectManagerOpen] = useState(false);
     const [isLocalServerModalOpen, setIsLocalServerModalOpen] = useState(false);
     const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
@@ -1291,7 +1304,7 @@ const App: React.FC = () => {
     }, [language]);
     const [showPostRegChoice, setShowPostRegChoice] = useState(false);
     const [autoOpenHRModal, setAutoOpenHRModal] = useState(false);
-    const [aiTab, setAiTab] = useState<'hub' | 'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics' | 'phenology_weather' | 'phenology' | 'weather' | 'credits' | 'god_mode' | 'feedback_agent'>('hub');
+    const [aiTab, setAiTab] = useState<'hub' | 'agro' | 'global' | 'market' | 'cross_module' | 'diagnostics' | 'phenology_weather' | 'phenology' | 'weather' | 'credits' | 'god_mode' | 'feedback_agent' | 'intelligence_center'>('hub');
     const [forwardedPartnerData, setForwardedPartnerData] = useState<any>(null);
     const [lastRegisteredOrgName, setLastRegisteredOrgName] = useState('');
     const [isRegisteringOnMap, setIsRegisteringOnMap] = useState<boolean>(() => {
@@ -2556,7 +2569,7 @@ const App: React.FC = () => {
     );
 
     const checkPermission = useCallback((module: AppMode) => {
-        if (currentUser?.roles?.includes('ROOT_SUPER_ADMIN')) {
+        if (isSystemAdmin || isRoot || isRootOrSystemAdmin(currentUser)) {
             return true;
         }
 
@@ -2583,7 +2596,7 @@ const App: React.FC = () => {
         if (module === 'system' && currentUserPermissions.has('access_system')) return true;
 
         return access !== 'none';
-    }, [currentUser, activeOrg, memberships, currentUserPermissions, effectiveRole]);
+    }, [currentUser, activeOrg, memberships, currentUserPermissions, effectiveRole, isSystemAdmin, isRoot]);
 
     const rolePopupCaps = useMemo(
         () => getRolePopupCapabilities(effectiveRole, currentUser),
@@ -4492,6 +4505,45 @@ const App: React.FC = () => {
         }
     };
 
+    const persistDismissedAlertIds = (idsToAdd: string[]) => {
+        if (idsToAdd.length === 0) return;
+        setDismissedAlertIds(prev => {
+            const next = Array.from(new Set([...prev, ...idsToAdd])).slice(-500);
+            try {
+                localStorage.setItem('agrimap_dismissed_alerts', JSON.stringify(next));
+            } catch { /* ignore quota */ }
+            return next;
+        });
+    };
+
+    const markAllForumNotificationsRead = async () => {
+        if (!currentUser?.id) return;
+        const uid = currentUser.id;
+        const unreadPosts = forumPosts.filter(p =>
+            (p.isDirectMessage && p.recipientId === uid && !p.isRead && !(p.readBy || []).includes(uid)) ||
+            (!p.isDirectMessage && currentUser.name && p.content?.includes(`@${currentUser.name}`) && !(p.readBy || []).includes(uid))
+        );
+        if (unreadPosts.length === 0) return;
+
+        setForumPosts(prev => prev.map(p => {
+            const matches = unreadPosts.some(u => u.id === p.id);
+            if (!matches) return p;
+            const nextReadBy = Array.from(new Set([...(p.readBy || []), uid]));
+            return { ...p, isRead: true, readBy: nextReadBy };
+        }));
+
+        if (USE_FIREBASE && auth.currentUser && uid !== 'root-system') {
+            try {
+                const batch = writeBatch(db);
+                unreadPosts.slice(0, 400).forEach(p => {
+                    const nextReadBy = Array.from(new Set([...(p.readBy || []), uid]));
+                    batch.update(doc(db, 'forumPosts', p.id), { isRead: true, readBy: nextReadBy });
+                });
+                await batch.commit();
+            } catch { /* ignore non-critical forum read sync */ }
+        }
+    };
+
     const handleMarkAlertAsRead = async (alertId: string) => {
         const isSysNotif = systemNotifications.some(n => n.id === alertId);
         if (isSysNotif) {
@@ -4514,8 +4566,9 @@ const App: React.FC = () => {
             });
             return;
         }
-        if (!USE_FIREBASE) {
-            setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, isRead: true } : a));
+        // Optimistic local state update so UI reflects immediately
+        setAlerts(prev => prev.map(a => a.id === alertId ? { ...a, isRead: true } : a));
+        if (!USE_FIREBASE || !auth.currentUser || currentUser?.id === 'root-system') {
             return;
         }
         try {
@@ -4525,27 +4578,111 @@ const App: React.FC = () => {
         }
     };
 
-    const handleClearAllAlerts = async () => {
+    const handleDismissAlert = async (alertId: string) => {
+        persistDismissedAlertIds([alertId]);
+
+        if (systemNotifications.some(n => n.id === alertId)) {
+            setSystemNotifications(prev => prev.map(n => n.id === alertId ? { ...n, isRead: true } : n));
+            if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                updateDoc(doc(db, 'systemNotifications', alertId), { isRead: true }).catch(() => {});
+            }
+            return;
+        }
+
+        if (agronomistDiagnoses.some(d => d.id === alertId)) {
+            setReadDiagnosisIds(prev => {
+                const next = prev.includes(alertId) ? prev : [...prev, alertId];
+                localStorage.setItem('agrimap_read_diagnoses', JSON.stringify(next));
+                return next;
+            });
+            return;
+        }
+
+        const existsInCoreAlerts = alerts.some(a => a.id === alertId);
+        if (existsInCoreAlerts) {
+            setAlerts(prev => prev.filter(a => a.id !== alertId));
+            if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                deleteDoc(doc(db, 'alerts', alertId)).catch(() => {
+                    updateDoc(doc(db, 'alerts', alertId), { isRead: true }).catch(() => {});
+                });
+            }
+        }
+    };
+
+    const handleMarkAllAlertsRead = async () => {
         setSystemNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
         if (agronomistDiagnoses.length > 0) {
             const allDiagIds = agronomistDiagnoses.map(d => d.id);
             setReadDiagnosisIds(allDiagIds);
             localStorage.setItem('agrimap_read_diagnoses', JSON.stringify(allDiagIds));
         }
-        if (!USE_FIREBASE) {
-            setAlerts([]);
-            return;
+        const unreadCore = alerts.filter(a => !a.isRead);
+        setAlerts(prev => prev.map(a => ({ ...a, isRead: true })));
+        await markAllForumNotificationsRead();
+
+        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+            try {
+                const batch = writeBatch(db);
+                unreadCore.slice(0, 400).forEach(a => {
+                    batch.update(doc(db, 'alerts', a.id), { isRead: true });
+                });
+                systemNotifications.filter(n => !n.isRead).slice(0, 80).forEach(n => {
+                    batch.update(doc(db, 'systemNotifications', n.id), { isRead: true });
+                });
+                await batch.commit();
+            } catch { /* non-critical */ }
         }
-        try {
-            const batch = writeBatch(db);
-            alerts.forEach(alert => {
-                batch.delete(doc(db, 'alerts', alert.id));
-            });
-            await batch.commit();
-            toast.success("Notifications cleared");
-        } catch (error) {
-            handleFirestoreError(error, 'delete' as any, 'alerts');
+        toast.success(language === 'ka' ? 'ყველა შეტყობინება მონიშნულია წაკითხულად' : 'All notifications marked as read');
+    };
+
+    const handleClearReadAlerts = async () => {
+        const readAlerts = mergedHardwareAndCoreAlerts.filter(a => a.isRead);
+        if (readAlerts.length === 0) return;
+        const readIds = readAlerts.map(a => a.id);
+        persistDismissedAlertIds(readIds);
+
+        const coreReadIds = new Set(alerts.filter(a => a.isRead).map(a => a.id));
+        if (coreReadIds.size > 0) {
+            setAlerts(prev => prev.filter(a => !coreReadIds.has(a.id)));
+            if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system') {
+                try {
+                    const batch = writeBatch(db);
+                    Array.from(coreReadIds).slice(0, 400).forEach(id => {
+                        batch.delete(doc(db, 'alerts', id));
+                    });
+                    await batch.commit();
+                } catch { /* non-critical */ }
+            }
         }
+        toast.success(language === 'ka' ? 'წაკითხული შეტყობინებები გასუფთავდა' : 'Read notifications cleared');
+    };
+
+    const handleClearAllAlerts = async () => {
+        const allCurrentIds = mergedHardwareAndCoreAlerts.map(a => a.id);
+        persistDismissedAlertIds(allCurrentIds);
+
+        setSystemNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+        if (agronomistDiagnoses.length > 0) {
+            const allDiagIds = agronomistDiagnoses.map(d => d.id);
+            setReadDiagnosisIds(allDiagIds);
+            localStorage.setItem('agrimap_read_diagnoses', JSON.stringify(allDiagIds));
+        }
+        const alertsToDelete = [...alerts];
+        setAlerts([]);
+        await markAllForumNotificationsRead();
+
+        if (USE_FIREBASE && auth.currentUser && currentUser?.id !== 'root-system' && alertsToDelete.length > 0) {
+            try {
+                const batch = writeBatch(db);
+                alertsToDelete.slice(0, 400).forEach(alert => {
+                    batch.delete(doc(db, 'alerts', alert.id));
+                });
+                await batch.commit();
+            } catch (error) {
+                handleFirestoreError(error, 'delete' as any, 'alerts');
+            }
+        }
+        toast.success(language === 'ka' ? 'შეტყობინებები გასუფთავდა' : 'Notifications cleared');
     };
 
     const handleSetAlerts = async (newAlerts: Alert[]) => {
@@ -6410,10 +6547,13 @@ const App: React.FC = () => {
             },
         }));
 
-        return [...hardwareAlerts, ...diagnosisAlerts, ...(alerts || [])].sort(
-            (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
-        );
-    }, [alerts, systemNotifications, agronomistDiagnoses, readDiagnosisIds]);
+        const dismissedSet = new Set(dismissedAlertIds);
+        return [...hardwareAlerts, ...diagnosisAlerts, ...(alerts || [])]
+            .filter(a => !dismissedSet.has(a.id))
+            .sort(
+                (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+            );
+    }, [alerts, systemNotifications, agronomistDiagnoses, readDiagnosisIds, dismissedAlertIds]);
 
     const mergedDeviceRegistry = useMemo(() => {
         const byId = new Map<string, any>();
@@ -6999,6 +7139,8 @@ const App: React.FC = () => {
                     onNavigateToCommunicator={() => setAppMode('community')}
                     onNavigateMode={setAppMode}
                     onOpenFeedbackModal={() => setIsFeedbackAgentOpen(true)}
+                    notes={notes || []}
+                    onUpdateNote={handleUpdateNote}
                 />
             );
             case 'marketplace': return <MarketplaceView currentUser={currentUser} listings={listings || []} bids={bids || []} reviews={reviews || []} onSetReviews={setReviews} onSaveListing={handleSaveListing} onAddBid={handleAddBid} mapProps={mapProps} onSetRoute={() => {}} onSetFlyToBounds={setFlyToBounds} plantationFeatures={plantationFeatures || []} crops={crops || []} harvestEvents={activeHarvestEvents || harvestEvents || []} organizations={organizations || []} />;
@@ -7032,6 +7174,8 @@ const App: React.FC = () => {
                     crops={crops} 
                     cropVarieties={cropVarieties}
                     hardwareDevices={mergedDeviceRegistry}
+                    activeOrg={activeOrg || null}
+                    memberships={memberships}
                     isManualOffline={isManualOffline}
                     onToggleOffline={handleToggleOffline}
                     onSetAppMode={setAppMode}
@@ -7366,7 +7510,7 @@ const App: React.FC = () => {
                 installedDevices={mergedDeviceRegistry}
             />;
             case 'agronomy': 
-                if (!activeOrgId) return <EnterpriseLock onSwitchToFounders={() => setAppMode('founders')} />;
+                if (!activeOrgId && !isSystemAdmin) return <EnterpriseLock onSwitchToFounders={() => setAppMode('founders')} />;
                 return (
                     <AgronomyView 
                         currentUser={currentUser} 
@@ -7381,7 +7525,7 @@ const App: React.FC = () => {
                         onDeletePlanExecution={handleDeletePlanExecution} 
                         onSetInventoryItems={handleSetInventoryItems}
                         onSetStockTransactions={handleSetStockTransactions}
-                        activeOrgId={activeOrgId}
+                        activeOrgId={activeOrgId || undefined}
                         onAddTask={handleAddTask}
                         onUpdateUser={handleUpdateUser}
                         forumPosts={forumPosts || []}
@@ -7429,9 +7573,133 @@ const App: React.FC = () => {
                     }, 40);
                 };
 
+                const labsHubWidgets = [
+                    {
+                        id: 'network_scanner',
+                        title: isKaLabs ? 'ქსელის სკანერი & მოწყობილობები' : 'Network Scanner & Devices',
+                        subtitle: isKaLabs
+                            ? 'ქსელში ჩართული NVR, კამერების, დრონებისა და სენსორების აღმოჩენა'
+                            : 'Discover online LAN NVRs, IP cameras, drones & IoT sensors',
+                        metric: mergedDeviceRegistry.length,
+                        metricSub: isKaLabs ? 'მოწყობილობა' : 'Registered',
+                        icon: <Radar className="w-5 h-5" />,
+                        tone: 'sky' as ThematicTone,
+                        onClick: () => openHardwareSub('network_scanner')
+                    },
+                    {
+                        id: 'weather_station',
+                        title: isKaLabs ? 'ამინდის სადგური & მიკროკლიმატი' : 'Weather Station & Microclimate',
+                        subtitle: isKaLabs
+                            ? 'ლაივ მეტეო, ყინვის რისკები, LoRaWAN სენსორები და AI კლიმატი'
+                            : 'Live weather telemetry, frost alerts & LoRaWAN stations',
+                        metric: '24h',
+                        icon: <CloudRain className="w-5 h-5" />,
+                        tone: 'teal' as ThematicTone,
+                        onClick: () => {
+                            setHardwareSubTab('weather');
+                            setLabTab('weather_station');
+                            try {
+                                safeStorage.setItem('agrimap_hardware_subtab', 'weather');
+                            } catch (_) {}
+                        }
+                    },
+                    {
+                        id: 'tissue_analysis',
+                        title: isKaLabs ? 'AI ფოთლის ქსოვილის ანალიზი' : 'AI Plant Tissue Analysis',
+                        subtitle: isKaLabs
+                            ? 'მულტი-კამერა ფოთლის დიაგნოსტიკა და ნიადაგთან/კვებასთან შედარება'
+                            : 'Multi-camera leaf diagnostics correlated with soil & nutrition',
+                        metric: 'AI',
+                        icon: <Leaf className="w-5 h-5" />,
+                        tone: 'emerald' as ThematicTone,
+                        onClick: () => openHardwareSub('tissue_analysis')
+                    },
+                    {
+                        id: 'vision_planner',
+                        title: isKaLabs ? 'კამერები, NVR & Vision დამგეგმავი' : 'Cameras, NVR & Vision Planner',
+                        subtitle: isKaLabs
+                            ? 'PTZ კამერების დაგეგმვა, ხედვის ზონები და RTSP ნაკადები'
+                            : 'PTZ camera placement, coverage cones & RTSP streams',
+                        metric: 'NVR',
+                        icon: <Camera className="w-5 h-5" />,
+                        tone: 'indigo' as ThematicTone,
+                        onClick: () => openHardwareSub('vision_planner')
+                    },
+                    {
+                        id: 'terrain_sculptor',
+                        title: isKaLabs ? '3D რელიეფი, დრონი & GPS' : '3D Terrain, Drone & GPS',
+                        subtitle: isKaLabs
+                            ? 'რელიეფის 3D მოდელირება, დრონის მისიები და GPS ტელემეტრია'
+                            : '3D terrain sculpting, drone waypoints & GPS rovers',
+                        metric: '3D',
+                        icon: <Compass className="w-5 h-5" />,
+                        tone: 'amber' as ThematicTone,
+                        onClick: () => openHardwareSub('terrain_sculptor')
+                    },
+                    {
+                        id: 'hardware_drivers',
+                        title: isKaLabs ? 'პერიფერიული დრაივერები' : 'Peripheral Drivers & Hardware',
+                        subtitle: isKaLabs
+                            ? 'სასწორები, QR სკანერი, პრინტერი, NFC, Bluetooth და ნიადაგის ზონდები'
+                            : 'Scales, QR scanners, printers, NFC, Bluetooth & soil probes',
+                        metric: 'IO',
+                        icon: <Cpu className="w-5 h-5" />,
+                        tone: 'slate' as ThematicTone,
+                        onClick: () => openHardwareSub('scale')
+                    },
+                    {
+                        id: 'analytics',
+                        title: isKaLabs ? 'AI ინტელექტი & ანალიტიკა' : 'AI Intelligence & Analytics',
+                        subtitle: isKaLabs
+                            ? 'ღრმა ანალიტიკური პანელი, ჩანაწერები და კვლევითი მოდელები'
+                            : 'Advanced analytics workbench, notes & intelligence models',
+                        metric: 'Lab',
+                        icon: <Brain className="w-5 h-5" />,
+                        tone: 'violet' as ThematicTone,
+                        onClick: () => setLabTab('analytics')
+                    },
+                    {
+                        id: 'devices_map',
+                        title: isKaLabs ? 'გარე მოწყობილობების ხიდი' : 'External Hardware Bridges',
+                        subtitle: isKaLabs
+                            ? 'GPS ფლოტის, NVR კამერებისა და დრონის გარე აპლიკაციების გაშვება'
+                            : 'Autonomous GPS Fleet, Vision NVR & Drone 3D companion apps',
+                        metric: 'Bridge',
+                        icon: <PlugZap className="w-5 h-5" />,
+                        tone: 'rose' as ThematicTone,
+                        onClick: () => setLabTab('devices_map')
+                    }
+                ];
+
+                const resolvedActiveLabSubId =
+                    labTab === 'hub'
+                        ? null
+                        : labTab === 'hardware'
+                            ? ['network_scanner', 'tissue_analysis', 'vision_planner', 'terrain_sculptor'].includes(hardwareSubTab)
+                                ? hardwareSubTab
+                                : 'hardware_drivers'
+                            : labTab;
+
+                const labsSubNavConfig = {
+                    moduleTitle: isKaLabs ? 'ლაბორატორია' : 'Hardware Labs',
+                    activeId: resolvedActiveLabSubId,
+                    hubLabel: isKaLabs ? 'ლაბორატორიის ჰაბი' : 'Labs Hub',
+                    onBackToHub: () => setLabTab('hub'),
+                    items: labsHubWidgets.map((w) => ({
+                        id: w.id,
+                        title: w.title,
+                        subtitle: w.subtitle,
+                        icon: w.icon,
+                        metric: w.metric,
+                        tone: w.tone,
+                        onSelect: w.onClick
+                    }))
+                };
+
                 if (labTab === 'hub') {
                     return (
                         <main className="flex-1 overflow-y-auto transition-colors bg-slate-50/70" style={{ backgroundColor: 'var(--bg-canvas, #F8FAFC)', color: 'var(--text-main, #0F172A)' }}>
+                            <RegisterModuleSubNav config={labsSubNavConfig} />
                             <ThematicWidgetHub
                                 title={isKaLabs ? 'ექსპერიმენტული ლაბორატორია' : 'Experimental Labs Hub'}
                                 subtitle={
@@ -7440,103 +7708,7 @@ const App: React.FC = () => {
                                         : 'Select any laboratory module below — sensors, cameras, microclimate, AI diagnostics, and hardware bridges.'
                                 }
                                 headerRight={themeSwitchControl}
-                                widgets={[
-                                    {
-                                        id: 'network_scanner',
-                                        title: isKaLabs ? 'ქსელის სკანერი & მოწყობილობები' : 'Network Scanner & Devices',
-                                        subtitle: isKaLabs
-                                            ? 'ქსელში ჩართული NVR, კამერების, დრონებისა და სენსორების აღმოჩენა'
-                                            : 'Discover online LAN NVRs, IP cameras, drones & IoT sensors',
-                                        metric: mergedDeviceRegistry.length,
-                                        metricSub: isKaLabs ? 'მოწყობილობა' : 'Registered',
-                                        icon: <Radar className="w-5 h-5" />,
-                                        tone: 'sky',
-                                        onClick: () => openHardwareSub('network_scanner')
-                                    },
-                                    {
-                                        id: 'weather_station',
-                                        title: isKaLabs ? 'ამინდის სადგური & მიკროკლიმატი' : 'Weather Station & Microclimate',
-                                        subtitle: isKaLabs
-                                            ? 'ლაივ მეტეო, ყინვის რისკები, LoRaWAN სენსორები და AI კლიმატი'
-                                            : 'Live weather telemetry, frost alerts & LoRaWAN stations',
-                                        metric: '24h',
-                                        icon: <CloudRain className="w-5 h-5" />,
-                                        tone: 'teal',
-                                        onClick: () => {
-                                            setHardwareSubTab('weather');
-                                            setLabTab('weather_station');
-                                            try {
-                                                safeStorage.setItem('agrimap_hardware_subtab', 'weather');
-                                            } catch (_) {}
-                                        }
-                                    },
-                                    {
-                                        id: 'tissue_analysis',
-                                        title: isKaLabs ? 'AI ფოთლის ქსოვილის ანალიზი' : 'AI Plant Tissue Analysis',
-                                        subtitle: isKaLabs
-                                            ? 'მულტი-კამერა ფოთლის დიაგნოსტიკა და ნიადაგთან/კვებასთან შედარება'
-                                            : 'Multi-camera leaf diagnostics correlated with soil & nutrition',
-                                        metric: 'AI',
-                                        icon: <Leaf className="w-5 h-5" />,
-                                        tone: 'emerald',
-                                        onClick: () => openHardwareSub('tissue_analysis')
-                                    },
-                                    {
-                                        id: 'vision_planner',
-                                        title: isKaLabs ? 'კამერები, NVR & Vision დამგეგმავი' : 'Cameras, NVR & Vision Planner',
-                                        subtitle: isKaLabs
-                                            ? 'PTZ კამერების დაგეგმვა, ხედვის ზონები და RTSP ნაკადები'
-                                            : 'PTZ camera placement, coverage cones & RTSP streams',
-                                        metric: 'NVR',
-                                        icon: <Camera className="w-5 h-5" />,
-                                        tone: 'indigo',
-                                        onClick: () => openHardwareSub('vision_planner')
-                                    },
-                                    {
-                                        id: 'terrain_sculptor',
-                                        title: isKaLabs ? '3D რელიეფი, დრონი & GPS' : '3D Terrain, Drone & GPS',
-                                        subtitle: isKaLabs
-                                            ? 'რელიეფის 3D მოდელირება, დრონის მისიები და GPS ტელემეტრია'
-                                            : '3D terrain sculpting, drone waypoints & GPS rovers',
-                                        metric: '3D',
-                                        icon: <Compass className="w-5 h-5" />,
-                                        tone: 'amber',
-                                        onClick: () => openHardwareSub('terrain_sculptor')
-                                    },
-                                    {
-                                        id: 'hardware_drivers',
-                                        title: isKaLabs ? 'პერიფერიული დრაივერები' : 'Peripheral Drivers & Hardware',
-                                        subtitle: isKaLabs
-                                            ? 'სასწორები, QR სკანერი, პრინტერი, NFC, Bluetooth და ნიადაგის ზონდები'
-                                            : 'Scales, QR scanners, printers, NFC, Bluetooth & soil probes',
-                                        metric: 'IO',
-                                        icon: <Cpu className="w-5 h-5" />,
-                                        tone: 'slate',
-                                        onClick: () => openHardwareSub('scale')
-                                    },
-                                    {
-                                        id: 'analytics',
-                                        title: isKaLabs ? 'AI ინტელექტი & ანალიტიკა' : 'AI Intelligence & Analytics',
-                                        subtitle: isKaLabs
-                                            ? 'ღრმა ანალიტიკური პანელი, ჩანაწერები და კვლევითი მოდელები'
-                                            : 'Advanced analytics workbench, notes & intelligence models',
-                                        metric: 'Lab',
-                                        icon: <Brain className="w-5 h-5" />,
-                                        tone: 'violet',
-                                        onClick: () => setLabTab('analytics')
-                                    },
-                                    {
-                                        id: 'devices_map',
-                                        title: isKaLabs ? 'გარე მოწყობილობების ხიდი' : 'External Hardware Bridges',
-                                        subtitle: isKaLabs
-                                            ? 'GPS ფლოტის, NVR კამერებისა და დრონის გარე აპლიკაციების გაშვება'
-                                            : 'Autonomous GPS Fleet, Vision NVR & Drone 3D companion apps',
-                                        metric: 'Bridge',
-                                        icon: <PlugZap className="w-5 h-5" />,
-                                        tone: 'rose',
-                                        onClick: () => setLabTab('devices_map')
-                                    }
-                                ]}
+                                widgets={labsHubWidgets}
                                 quickActionsTitle={isKaLabs ? 'გარე სისტემების სწრაფი გაშვება' : 'External Telemetry Quick Launch'}
                                 quickActions={[
                                     {
@@ -7603,41 +7775,42 @@ const App: React.FC = () => {
 
                 if (labTab === 'devices_map') {
                     return (
-                        <main className="flex-1 relative w-full h-full overflow-y-auto flex flex-col p-4 md:p-8" style={{ backgroundColor: 'var(--bg-canvas, #FAFBF8)', color: 'var(--text-main, #163022)' }}>
+                        <main className="flex-1 relative w-full h-full min-h-0 overflow-hidden flex flex-col" style={{ backgroundColor: 'var(--bg-canvas, #FAFBF8)', color: 'var(--text-main, #163022)' }}>
+                            <RegisterModuleSubNav config={labsSubNavConfig} />
                             {rolePopupCaps.canSeeLabsSwitcher && (
                                 <FloatingLabsSwitcher 
                                     labTab={labTab} 
                                     onSelectLabTab={(tab: string) => setLabTab(tab as any)} 
                                 />
                             )}
+                            <ThematicWorkspaceBar
+                                backLabel={isKaLabs ? 'ლაბორატორიის ჰაბი' : 'Labs Hub'}
+                                onBack={() => setLabTab('hub')}
+                                title={isKaLabs ? 'გარე მოწყობილობების ხიდი' : 'External Field & Fleet Telemetry Apps'}
+                                subtitle={isKaLabs ? 'GPS, NVR კამერები და 3D დრონის გარე აპლიკაციები' : 'Decoupled Hardware Bridge'}
+                                icon={<PlugZap className="w-4 h-4" />}
+                                tone="rose"
+                                rightActions={
+                                    <button
+                                        type="button"
+                                        onClick={() => openExternalBridgeSettings()}
+                                        className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
+                                    >
+                                        {isKaLabs ? 'მისამართების კონფიგურაცია' : 'Configure Endpoints'}
+                                    </button>
+                                }
+                            />
+                            <div className="flex-1 overflow-y-auto p-4 md:p-8">
                             <div className="max-w-5xl mx-auto w-full space-y-5">
-                                <ThematicWorkspaceBar
-                                    backLabel={isKaLabs ? 'ლაბორატორიის ჰაბი' : 'Labs Hub'}
-                                    onBack={() => setLabTab('hub')}
-                                    title={isKaLabs ? 'გარე მოწყობილობების ხიდი' : 'External Field & Fleet Telemetry Apps'}
-                                    subtitle={isKaLabs ? 'GPS, NVR კამერები და 3D დრონის გარე აპლიკაციები' : 'Decoupled Hardware Bridge'}
-                                    icon={<PlugZap className="w-4 h-4" />}
-                                    tone="rose"
-                                    className="rounded-2xl border"
-                                    rightActions={
-                                        <button
-                                            type="button"
-                                            onClick={() => openExternalBridgeSettings()}
-                                            className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
-                                        >
-                                            {isKaLabs ? 'მისამართების კონფიგურაცია' : 'Configure Endpoints'}
-                                        </button>
-                                    }
-                                />
 
                                 <div className="rounded-2xl border border-slate-200/85 bg-white p-6 md:p-8 shadow-xs space-y-6">
                                     <p className="text-sm text-slate-600">
                                         {isKaLabs
-                                            ? 'მძიმე GPS ტრეკინგი, NVR ვიდეო კოდეკები და 3D დრონის მისიები მუშაობს დამოუკიდებლად, ტაბლეტის შეუფერხებელი მუშაობისთვის.'
-                                            : 'Heavy GPS tracking, NVR video codecs, and 3D Drone mission engines run autonomously outside Core for zero-lag tablet operation.'}
+                                            ? 'GPS ID ტრეკერი, დრონი, 3D რელიეფის მოდელირება, NVR კამერები და აპარატურის ჰაბი მუშაობს ცალკე ძრავებად — სისტემის გადატვირთვის გარეშე.'
+                                            : 'GPS ID Tracker, Drone Telemetry, 3D Relief Studio, Vision NVR, Hardware Hub, and Control Engine run as decoupled standalone engines for zero-lag operation.'}
                                     </p>
 
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                                         <button
                                             type="button"
                                             onClick={() => launchExternalModule({
@@ -7653,27 +7826,18 @@ const App: React.FC = () => {
                                             })}
                                             className="text-left p-5 rounded-2xl border border-amber-200/80 bg-gradient-to-br from-amber-50/70 via-white to-amber-50/25 hover:border-amber-400 transition-all cursor-pointer space-y-2"
                                         >
-                                            <div className="text-xs font-semibold text-amber-700">GPS &amp; IoT Hub</div>
-                                            <div className="text-base font-bold text-slate-900">Live Fleet, Soil &amp; Weather</div>
-                                            <p className="text-xs text-slate-500">Open autonomous worker GPS, machinery telemetry, and soil pH/EC hub.</p>
-                                        </button>
-
-                                        <button
-                                            type="button"
-                                            onClick={() => launchExternalModule({
-                                                moduleId: 'vision',
-                                                orgId: activeOrgId || 'personal',
-                                                userId: currentUser?.id || 'operator',
-                                                userName: currentUser?.name,
-                                                center: mapProps.center || [41.9023, 44.5],
-                                                plantationFeatures: currentOrgFeatures,
-                                                devices: mergedDeviceRegistry,
-                                            })}
-                                            className="text-left p-5 rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 via-white to-indigo-50/25 hover:border-indigo-400 transition-all cursor-pointer space-y-2"
-                                        >
-                                            <div className="text-xs font-semibold text-indigo-700">Vision &amp; NVR</div>
-                                            <div className="text-base font-bold text-slate-900">Cameras &amp; RTSP Streams</div>
-                                            <p className="text-xs text-slate-500">Open multi-channel camera wall, PTZ controls, and sector motion alerts.</p>
+                                            <div className="flex items-center justify-between text-xs font-semibold text-amber-700">
+                                                <span>GPS ID Tracker System</span>
+                                                <span className="font-mono text-[11px]">/gps.html</span>
+                                            </div>
+                                            <div className="text-base font-bold text-slate-900">
+                                                {isKaLabs ? 'დამოუკიდებელი GPS ID / TrackerD' : 'Standalone-Ready GPS ID Tracker'}
+                                            </div>
+                                            <p className="text-xs text-slate-500">
+                                                {isKaLabs
+                                                    ? 'მუშახელისა და ტექნიკის IMEI / LoRaWAN TrackerD მონიტორინგი ცალკე სისტემაზე გადასვლის მხარდაჭერით.'
+                                                    : 'Independent GPS ID / IMEI / LoRaWAN TrackerD tracking engine designed for standalone fleet operations.'}
+                                            </p>
                                         </button>
 
                                         <button
@@ -7689,12 +7853,123 @@ const App: React.FC = () => {
                                             })}
                                             className="text-left p-5 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 via-white to-emerald-50/25 hover:border-emerald-400 transition-all cursor-pointer space-y-2"
                                         >
-                                            <div className="text-xs font-semibold text-emerald-700">Drone 3D App</div>
-                                            <div className="text-base font-bold text-slate-900">3D Flight &amp; Seedling Scan</div>
-                                            <p className="text-xs text-slate-500">Open 3D mission planner, waypoint execution, and dried-seedling diagnosis.</p>
+                                            <div className="flex items-center justify-between text-xs font-semibold text-emerald-700">
+                                                <span>Drone Telemetry Engine</span>
+                                                <span className="font-mono text-[11px]">/drone.html</span>
+                                            </div>
+                                            <div className="text-base font-bold text-slate-900">
+                                                {isKaLabs ? 'გამიჯნული დრონის მისიები' : 'Decoupled UAV Flight & Scan'}
+                                            </div>
+                                            <p className="text-xs text-slate-500">
+                                                {isKaLabs
+                                                    ? 'GPS-ისგან სრულად გამიჯნული დრონის ფრენის დამგეგმავი, მარშრუტები და ნერგების სკანირება.'
+                                                    : 'Dedicated UAV flight mission planner, waypoint telemetry, and dried-seedling diagnosis decoupled from GPS Tracker.'}
+                                            </p>
                                         </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => launchExternalModule({
+                                                moduleId: 'studio_3d',
+                                                orgId: activeOrgId || 'personal',
+                                                userId: currentUser?.id || 'operator',
+                                                userName: currentUser?.name,
+                                                center: mapProps.center || [41.9023, 44.5],
+                                                plantationFeatures: currentOrgFeatures,
+                                                devices: mergedDeviceRegistry,
+                                            })}
+                                            className="text-left p-5 rounded-2xl border border-cyan-200/80 bg-gradient-to-br from-cyan-50/70 via-white to-cyan-50/25 hover:border-cyan-400 transition-all cursor-pointer space-y-2"
+                                        >
+                                            <div className="flex items-center justify-between text-xs font-semibold text-cyan-700">
+                                                <span>3D Modeling Studio</span>
+                                                <span className="font-mono text-[11px]">/3d.html</span>
+                                            </div>
+                                            <div className="text-base font-bold text-slate-900">
+                                                {isKaLabs ? '3D რელიეფი, ფერდები & ექსპორტი' : '3D Terrain & Slope Studio'}
+                                            </div>
+                                            <p className="text-xs text-slate-500">
+                                                {isKaLabs
+                                                    ? 'ააწყვეთ რელიეფი და ფერდები ცალკე 3D სტუდიაში და გამოაქვეყნეთ გამზადებული მოდელი agrimap.pro-ში.'
+                                                    : 'Sculpt relief & slopes externally and publish ready-made 3D terrain packages directly into agrimap.pro.'}
+                                            </p>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => launchExternalModule({
+                                                moduleId: 'vision',
+                                                orgId: activeOrgId || 'personal',
+                                                userId: currentUser?.id || 'operator',
+                                                userName: currentUser?.name,
+                                                center: mapProps.center || [41.9023, 44.5],
+                                                plantationFeatures: currentOrgFeatures,
+                                                devices: mergedDeviceRegistry,
+                                            })}
+                                            className="text-left p-5 rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 via-white to-indigo-50/25 hover:border-indigo-400 transition-all cursor-pointer space-y-2"
+                                        >
+                                            <div className="flex items-center justify-between text-xs font-semibold text-indigo-700">
+                                                <span>Vision &amp; NVR Engine</span>
+                                                <span className="font-mono text-[11px]">/vision.html</span>
+                                            </div>
+                                            <div className="text-base font-bold text-slate-900">
+                                                {isKaLabs ? 'კამერები & RTSP/WebRTC' : 'Cameras & RTSP Streams'}
+                                            </div>
+                                            <p className="text-xs text-slate-500">
+                                                {isKaLabs
+                                                    ? 'მრავალარხიანი კამერების კედელი, PTZ კონტროლი და სექტორების FOV დაგეგმვა.'
+                                                    : 'Multi-channel camera wall, PTZ controls, FOV planning, and sector motion alerts.'}
+                                            </p>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => launchExternalModule({
+                                                moduleId: 'hardware',
+                                                orgId: activeOrgId || 'personal',
+                                                userId: currentUser?.id || 'operator',
+                                                userName: currentUser?.name,
+                                                center: mapProps.center || [41.9023, 44.5],
+                                                plantationFeatures: currentOrgFeatures,
+                                                devices: mergedDeviceRegistry,
+                                            })}
+                                            className="text-left p-5 rounded-2xl border border-violet-200/80 bg-gradient-to-br from-violet-50/70 via-white to-violet-50/25 hover:border-violet-400 transition-all cursor-pointer space-y-2"
+                                        >
+                                            <div className="flex items-center justify-between text-xs font-semibold text-violet-700">
+                                                <span>Unified Hardware Hub</span>
+                                                <span className="font-mono text-[11px]">/hardware.html</span>
+                                            </div>
+                                            <div className="text-base font-bold text-slate-900">
+                                                {isKaLabs ? 'IoT, Talgil & დისტანციური ბეჭდვა' : 'Soil/IoT, Talgil & Remote Print'}
+                                            </div>
+                                            <p className="text-xs text-slate-500">
+                                                {isKaLabs
+                                                    ? 'ნიადაგის სენსორები, Talgil სარწყავი, ელექტრონული სასწორები და ოფისის Zebra პრინტერების რიგი.'
+                                                    : 'Soil pH/EC probes, Talgil irrigation automation, harvest scales, and office Zebra remote print queue.'}
+                                            </p>
+                                        </button>
+
+                                        <a
+                                            href="/admin.html"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="text-left p-5 rounded-2xl border border-slate-300/90 bg-gradient-to-br from-slate-100/80 via-white to-slate-50/40 hover:border-slate-500 transition-all cursor-pointer space-y-2 block"
+                                        >
+                                            <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                                                <span>Master Control Engine</span>
+                                                <span className="font-mono text-[11px]">/admin.html</span>
+                                            </div>
+                                            <div className="text-base font-bold text-slate-900">
+                                                {isKaLabs ? 'სისტემის კონტროლ პანელი' : 'Standalone Control Panel'}
+                                            </div>
+                                            <p className="text-xs text-slate-500">
+                                                {isKaLabs
+                                                    ? 'მენიუების, ტექსტების, პოპ-უპების და ძრავების მისამართების ცოცხალი მართვა.'
+                                                    : 'Live runtime configuration for menus, UI labels, popups, feature flags, and bridge URLs.'}
+                                            </p>
+                                        </a>
                                     </div>
                                 </div>
+                            </div>
                             </div>
                         </main>
                     );
@@ -7723,18 +7998,19 @@ const App: React.FC = () => {
                             };
 
                 return (
-                    <main className="flex-1 overflow-y-auto p-4 md:p-6 transition-colors bg-slate-50/70" style={{ backgroundColor: 'var(--bg-canvas, #F8FAFC)', color: 'var(--text-main, #0F172A)' }}>
+                    <main className="flex-1 flex flex-col min-h-0 h-full overflow-hidden transition-colors bg-slate-50/70" style={{ backgroundColor: 'var(--bg-canvas, #F8FAFC)', color: 'var(--text-main, #0F172A)' }}>
+                        <RegisterModuleSubNav config={labsSubNavConfig} />
+                        <ThematicWorkspaceBar
+                            backLabel={isKaLabs ? 'ლაბორატორიის ჰაბი' : 'Labs Hub'}
+                            onBack={() => setLabTab('hub')}
+                            title={activeLabWorkspaceMeta.title}
+                            subtitle={activeLabWorkspaceMeta.subtitle}
+                            icon={activeLabWorkspaceMeta.icon}
+                            tone={activeLabWorkspaceMeta.tone}
+                            rightActions={themeSwitchControl}
+                        />
+                        <div className="flex-1 overflow-y-auto p-4 md:p-6">
                         <div className="max-w-7xl mx-auto space-y-5">
-                            <ThematicWorkspaceBar
-                                backLabel={isKaLabs ? 'ლაბორატორიის ჰაბი' : 'Labs Hub'}
-                                onBack={() => setLabTab('hub')}
-                                title={activeLabWorkspaceMeta.title}
-                                subtitle={activeLabWorkspaceMeta.subtitle}
-                                icon={activeLabWorkspaceMeta.icon}
-                                tone={activeLabWorkspaceMeta.tone}
-                                rightActions={themeSwitchControl}
-                                className="rounded-2xl border"
-                            />
                             
                             {labTab === 'hardware' && (
                                 <React.Suspense fallback={<div className="p-8 text-center text-sm font-semibold text-slate-500">Loading Hardware &amp; Sandbox Labs...</div>}>
@@ -7795,6 +8071,7 @@ const App: React.FC = () => {
                                     </React.Suspense>
                                 </div>
                             )}
+                        </div>
                         </div>
                     </main>
                 );
@@ -8104,6 +8381,16 @@ const App: React.FC = () => {
         syncBrowserPath,
     ]);
 
+    const handleSelectModuleToHub = useCallback((mode: AppMode) => {
+        setAiTab('hub');
+        setLabTab('hub');
+        setFoundersInitialTab(null);
+        setToolsInitialTab(null);
+        setAutoOpenHRModal(false);
+        setModuleResetNonce((n) => n + 1);
+        setAppMode(mode);
+    }, [setAppMode]);
+
     const canGoBack = hasOpenOverlayWindow || navHistory.length > 0 || appMode !== 'dashboard';
     const previousScreenLabel = useMemo(() => {
         const isKa = language === 'ka';
@@ -8118,13 +8405,13 @@ const App: React.FC = () => {
             <div className="flex h-[100dvh] w-screen overflow-hidden font-inter transition-colors duration-200" style={{ backgroundColor: 'var(--bg-canvas, #f3f4f6)', color: 'var(--text-primary, #0f172a)' }}>
             <Sidebar 
                 appMode={appMode} 
-                onSetAppMode={setAppMode} 
+                onSetAppMode={handleSelectModuleToHub} 
                 checkPermission={checkPermission} 
                 currentUser={currentUser} 
                 activeOrg={activeOrg || null}
                 memberships={memberships}
                 isConnectionHealthy={isConnectionHealthy}
-                onOpenHomepage={() => setAppMode('dashboard')}
+                onOpenHomepage={() => handleSelectModuleToHub('dashboard')}
             />
             <div className="flex flex-col flex-1 min-w-0 relative pb-[64px] lg:pb-0">
                 <Header 
@@ -8134,7 +8421,7 @@ const App: React.FC = () => {
                     onLogout={handleLogout} 
                     onOpenProjects={() => setIsProjectManagerOpen(true)} 
                     onSaveProject={() => setIsSaveModalOpen(true)} 
-                    onOpenProfile={() => setAppMode('profile')}
+                    onOpenProfile={() => handleSelectModuleToHub('profile')}
                     activeOrgName={activeOrgId === 'ALL' ? 'All Tickets' : (activeOrg?.name || 'Personal Account')}
                     onOpenTicketManager={() => setIsTicketManagerOpen(true)}
                     currentUserRole={memberships.find(m => m.organizationId === activeOrgId)?.role}
@@ -8148,8 +8435,8 @@ const App: React.FC = () => {
                     onPushToCloud={handlePushToCloud}
                     pendingSyncCount={pendingSyncCount}
                     onOpenDataAuditor={rolePopupCaps.canSeeDataAuditor ? () => setIsDataStateAuditorOpen(true) : () => {}}
-                    onOpenHomepage={() => setAppMode('dashboard')}
-                    onOpenHelp={() => setAppMode('guide')}
+                    onOpenHomepage={() => handleSelectModuleToHub('dashboard')}
+                    onOpenHelp={() => handleSelectModuleToHub('guide')}
                     onOpenChat={handleOpenChatHub}
                     onOpenMeet={handleOpenMeetHub}
                     onOpenAssistant={() => window.dispatchEvent(new CustomEvent('agrimap_open_assistant'))}
@@ -8158,7 +8445,10 @@ const App: React.FC = () => {
                     onOpenThemeStudio={() => {
                         toggleDarkLight();
                     }}
-                    onOpenGlobalSearch={() => setIsSpotlightOpen(true)}
+                    onOpenGlobalSearch={(q?: string) => {
+                        setSpotlightInitialQuery(typeof q === 'string' ? q : '');
+                        setIsSpotlightOpen(true);
+                    }}
                     onOpenAiTopUp={() => {
                         setAiTopUpReason(undefined);
                         setIsAiTopUpModalOpen(true);
@@ -8167,8 +8457,13 @@ const App: React.FC = () => {
                     previousScreenLabel={previousScreenLabel}
                     onGoBack={handleGoBack}
                     activeModuleTitle={getAppModeLabel(appMode, language === 'ka')}
+                    appMode={appMode}
+                    onSetAppMode={handleSelectModuleToHub}
+                    checkPermission={checkPermission}
+                    activeOrg={activeOrg || null}
+                    memberships={memberships}
                     canSeeTechnicalSettings={rolePopupCaps.canSeeTechnicalSettings}
-                    onOpenTechnicalMode={(mode) => setAppMode(mode)}
+                    onOpenTechnicalMode={(mode) => handleSelectModuleToHub(mode)}
                     onOpenGodAi={() => window.dispatchEvent(new CustomEvent('agrimap_open_god_ai'))}
                     onOpenGoogleHub={() => window.dispatchEvent(new CustomEvent('agrimap_open_google_hub'))}
                     onOpenAiDiagnostics={() => window.dispatchEvent(new CustomEvent('agrimap_open_ai_diagnostics'))}
@@ -8179,6 +8474,10 @@ const App: React.FC = () => {
                 />
                 <div className="flex-1 flex flex-col min-h-0 overflow-auto">
                     <Toaster position="top-right" richColors />
+                    <RuntimePopupsOverlay
+                        userRoles={currentUser?.roles || []}
+                        activeOrgRole={memberships.find(m => m.organizationId === activeOrgId)?.role}
+                    />
                     {currentUser && !currentUser.isGuest && currentUser.id !== 'root-system' && USE_FIREBASE && auth.currentUser && !isEmailVerified && (
                         <VerificationBanner
                             email={currentUser.email || auth.currentUser.email || ''}
@@ -8187,7 +8486,7 @@ const App: React.FC = () => {
                             onRefresh={handleRefreshUser}
                         />
                     )}
-                    <ErrorBoundary key={appMode} fallbackTitle="Module View Error">
+                    <ErrorBoundary key={`${appMode}-${moduleResetNonce}`} fallbackTitle="Module View Error">
                         <React.Suspense
                             fallback={
                                 <div className="flex-1 flex flex-col items-center justify-center p-12 gap-3 text-slate-500">
@@ -8202,7 +8501,7 @@ const App: React.FC = () => {
                 </div>
                 <MobileNav 
                     appMode={appMode} 
-                    onSetAppMode={setAppMode} 
+                    onSetAppMode={handleSelectModuleToHub} 
                     checkPermission={checkPermission}
                     currentUser={currentUser}
                     activeOrg={activeOrg || null}
@@ -8376,6 +8675,9 @@ const App: React.FC = () => {
                 alerts={mergedHardwareAndCoreAlerts}
                 onClearAll={handleClearAllAlerts}
                 onMarkAsRead={handleMarkAlertAsRead}
+                onDismissAlert={handleDismissAlert}
+                onMarkAllRead={handleMarkAllAlertsRead}
+                onClearRead={handleClearReadAlerts}
                 onAlertClick={async (alert) => {
                     const clickedAction = alert.metadata?._clickedAction;
                     if (clickedAction?.actionType === 'approve_join' || clickedAction?.actionType === 'decline_join') {
@@ -8431,28 +8733,78 @@ const App: React.FC = () => {
 
                     handleMarkAlertAsRead(alert.id);
                     setIsNotificationHubOpen(false);
-                    
-                    if (alert.metadata?._sourceApp) {
-                        const coords = alert.metadata.coords;
-                        if (coords && typeof coords.lat === 'number' && typeof coords.lng === 'number') {
-                            setMapCenter([coords.lat, coords.lng]);
-                            setMapZoom(18);
-                            setAppMode('design');
+
+                    // 1. Direct map coordinates / sectorId / featureId / named field match
+                    const targetFeatureId = alert.metadata?.sectorId || alert.metadata?.featureId || alert.metadata?.seedlingId;
+                    const alertCombinedText = `${alert.title || ''} ${alert.content || ''} ${alert.metadata?._sourceApp || ''}`.toLowerCase();
+
+                    const matchedFeature = targetFeatureId
+                        ? (plantationFeatures || []).find(f => f.id === targetFeatureId)
+                        : (plantationFeatures || []).find(f => {
+                            const fName = (f.name || '').trim().toLowerCase();
+                            return fName.length >= 3 && alertCombinedText.includes(fName);
+                        });
+
+                    const coords = alert.metadata?.coords;
+                    if (coords && typeof coords.lat === 'number' && typeof coords.lng === 'number') {
+                        setMapCenter([coords.lat, coords.lng]);
+                        setMapZoom(18);
+                        if (targetFeatureId) {
+                            setSelectedFeatureIds([targetFeatureId]);
+                            setHighlightedFeatureIds([targetFeatureId]);
                         }
-                        if (alert.metadata.sectorId) {
-                            setSelectedFeatureIds([alert.metadata.sectorId]);
-                        }
+                        setAppMode('design');
                         return;
                     }
 
-                    if (alert.content?.includes('@') || alert.content?.includes('#')) {
-                        setAppMode('community');
-                    } else if (alert.title?.toLowerCase().includes('partner') || alert.title?.toLowerCase().includes('analy')) {
-                        setAppMode('ai');
-                    } else if (alert.title?.toLowerCase().includes('harvest')) {
+                    if (matchedFeature) {
+                        setSelectedFeatureIds([matchedFeature.id]);
+                        setHighlightedFeatureIds([matchedFeature.id]);
+                        const mfAny = matchedFeature as any;
+                        if (Array.isArray(mfAny.position) && mfAny.position.length === 2 && typeof mfAny.position[0] === 'number') {
+                            setMapCenter([mfAny.position[0], mfAny.position[1]]);
+                            setMapZoom(17);
+                        } else if (Array.isArray(mfAny.geometry) && mfAny.geometry.length > 0 && Array.isArray(mfAny.geometry[0])) {
+                            const pts = mfAny.geometry as [number, number][];
+                            const lat = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+                            const lng = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+                            setMapCenter([lat, lng]);
+                            setMapZoom(17);
+                        }
+                        setAppMode('design');
+                        return;
+                    }
+
+                    // 2. Smart bilingual module routing
+                    if (alertCombinedText.includes('harvest') || alertCombinedText.includes('მოსავალ') || alertCombinedText.includes('კრეფ') || alertCombinedText.includes('აწონვ') || alertCombinedText.includes('სასწორ') || alertCombinedText.includes('ყუთ')) {
                         setAppMode('harvesting');
-                    } else if (alert.title?.toLowerCase().includes('inventory') || alert.title?.toLowerCase().includes('stock')) {
+                    } else if (alertCombinedText.includes('stock') || alertCombinedText.includes('inventory') || alertCombinedText.includes('საწყობ') || alertCombinedText.includes('მარაგ') || alertCombinedText.includes('სასუქ')) {
                         setAppMode('stock');
+                    } else if (alertCombinedText.includes('agronom') || alertCombinedText.includes('nutrition') || alertCombinedText.includes('spray') || alertCombinedText.includes('აგრონომ') || alertCombinedText.includes('კვებ') || alertCombinedText.includes('წამლობ') || alertCombinedText.includes('ნიადაგ')) {
+                        setAppMode('agronomy');
+                    } else if (alertCombinedText.includes('task') || alertCombinedText.includes('work') || alertCombinedText.includes('დავალებ') || alertCombinedText.includes('სამუშაო')) {
+                        setAppMode('tasks');
+                    } else if (alertCombinedText.includes('account') || alertCombinedText.includes('payroll') || alertCombinedText.includes('opex') || alertCombinedText.includes('salary') || alertCombinedText.includes('ბუღალტ') || alertCombinedText.includes('ხელფას') || alertCombinedText.includes('ფინანს')) {
+                        setAppMode('accounting');
+                    } else if (alertCombinedText.includes('join') || alertCombinedText.includes('member') || alertCombinedText.includes('hr') || alertCombinedText.includes('attendance') || alertCombinedText.includes('გაწევრიან') || alertCombinedText.includes('დასწრებ') || alertCombinedText.includes('კომპანი')) {
+                        setAppMode('founders');
+                    } else if (alertCombinedText.includes('weather') || alertCombinedText.includes('ამინდ') || alertCombinedText.includes('ყინვ')) {
+                        setAiTab('weather');
+                        setAppMode('ai');
+                    } else if (alertCombinedText.includes('partner') || alertCombinedText.includes('analy') || alertCombinedText.includes('diagnos') || alertCombinedText.includes('დიაგნოსტ') || alertCombinedText.includes('ანალიზ')) {
+                        setAppMode('ai');
+                    } else if (alertCombinedText.includes('market') || alertCombinedText.includes('bid') || alertCombinedText.includes('listing') || alertCombinedText.includes('მარკეტ') || alertCombinedText.includes('გაყიდვ')) {
+                        setAppMode('marketplace');
+                    } else if (alertCombinedText.includes('machine') || alertCombinedText.includes('employee') || alertCombinedText.includes('worker') || alertCombinedText.includes('ტექნიკ') || alertCombinedText.includes('პერსონალ') || alertCombinedText.includes('მუშაკ')) {
+                        setAppMode('system');
+                    } else if (alertCombinedText.includes('camera') || alertCombinedText.includes('drone') || alertCombinedText.includes('gps') || alertCombinedText.includes('sensor') || alertCombinedText.includes('კამერ') || alertCombinedText.includes('დრონ') || alertCombinedText.includes('სენსორ')) {
+                        setAppMode('labs');
+                    } else if (alert.content?.includes('@') || alert.content?.includes('#') || alertCombinedText.includes('chat') || alertCombinedText.includes('forum') || alertCombinedText.includes('message') || alertCombinedText.includes('ფორუმ') || alertCombinedText.includes('ჩატ')) {
+                        setAppMode('community');
+                    } else if (alertCombinedText.includes('sector') || alertCombinedText.includes('field') || alertCombinedText.includes('plot') || alertCombinedText.includes('სექტორ') || alertCombinedText.includes('ნაკვეთ') || alertCombinedText.includes('რუკ')) {
+                        setAppMode('design');
+                    } else {
+                        setAppMode('dashboard');
                     }
                 }}
                 currentUser={currentUser}
@@ -8613,19 +8965,38 @@ const App: React.FC = () => {
                 <React.Suspense fallback={null}>
                     <GlobalSpotlightSearch 
                         isOpen={isSpotlightOpen}
-                        onClose={() => setIsSpotlightOpen(false)}
+                        onClose={() => {
+                            setIsSpotlightOpen(false);
+                            setSpotlightInitialQuery('');
+                        }}
+                        initialQuery={spotlightInitialQuery}
                         appMode={appMode}
-                        onSetAppMode={setAppMode}
+                        onSetAppMode={handleSelectModuleToHub}
                         currentUser={currentUser}
                         plantationFeatures={plantationFeatures}
                         employees={employees}
                         workAssignments={workAssignments}
                         inventoryItems={inventoryItems}
+                        harvestEvents={activeHarvestEvents || harvestEvents || []}
                         harvestEntries={harvestEntries}
+                        nutritionPlans={nutritionPlans || []}
+                        crops={crops || []}
                         organizations={organizations}
                         allUsers={allUsers}
                         machinery={machinery}
                         notes={notes}
+                        onOpenAiTab={(tab) => {
+                            setAiTab(tab as any);
+                            setAppMode('ai');
+                        }}
+                        onOpenVaultTab={(tab) => {
+                            setFoundersInitialTab(tab as any);
+                            setAppMode('founders');
+                        }}
+                        onOpenLabTab={(tab) => {
+                            setLabTab(tab as any);
+                            setAppMode('labs');
+                        }}
                         onOpenTicketManager={() => setIsTicketManagerOpen(true)}
                         onOpenProfile={() => setAppMode('profile')}
                         onOpenNotifications={() => setIsNotificationHubOpen(true)}
@@ -8643,7 +9014,7 @@ const App: React.FC = () => {
                         onPushToCloud={handlePushToFirestore}
                         pendingSyncCount={pendingSyncCount}
                         onOpenDataAuditor={() => setIsDataStateAuditorOpen(true)}
-                        onOpenHomepage={() => setAppMode('dashboard')}
+                        onOpenHomepage={() => handleSelectModuleToHub('dashboard')}
                         onSetMapCenter={(center) => setMapCenter(center)}
                         onSetMapZoom={(zoom) => setMapZoom(zoom)}
                         onSelectFeatureId={(id) => {
@@ -8771,8 +9142,12 @@ const App: React.FC = () => {
 const AppRoot: React.FC = () => {
     return (
         <ThemeProvider>
-            <SmartCollisionGuard />
-            <App />
+            <RuntimeConfigProvider>
+                <ModuleSubNavProvider>
+                    <SmartCollisionGuard />
+                    <App />
+                </ModuleSubNavProvider>
+            </RuntimeConfigProvider>
         </ThemeProvider>
     );
 };

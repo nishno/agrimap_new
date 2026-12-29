@@ -1,6 +1,6 @@
 import type { PlantationFeature } from '../types';
 
-export type ExternalModuleId = 'vision' | 'drone' | 'gps_iot';
+export type ExternalModuleId = 'vision' | 'drone' | 'gps_iot' | 'hardware' | 'studio_3d';
 export type ServerMode = 'CLOUD' | 'LOCAL';
 
 export interface PlantationCamera {

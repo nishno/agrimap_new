@@ -1,6 +1,7 @@
 
 import React, { useState, useMemo } from 'react';
-import type { User, HarvestEvent, HarvestEntry, Pallet, PlantationFeature, AreaPlantationFeature, InventoryItem, Employee, HarvestLog, Role, Account, Transaction, Layer, DashboardWidget, Machinery, EmployeeGroup, Crop, HarvestMethod, MaterialUsed } from '../types';
+import type { User, HarvestEvent, HarvestEntry, Pallet, PlantationFeature, AreaPlantationFeature, InventoryItem, Employee, HarvestLog, Role, Account, Transaction, Layer, DashboardWidget, Machinery, EmployeeGroup, Crop, HarvestMethod, MaterialUsed, Organization, Membership } from '../types';
+import { canAccessHarvestLiveMonitoringAndFinancials } from '../utils/roleAccessPolicy';
 import { PlusCircleIcon, PencilSquareIcon, CalendarDaysIcon, TractorIcon, ShieldCheckIcon, ArchiveBoxIcon } from './Icons';
 import HarvestEventModal from './HarvestEventModal';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -51,6 +52,8 @@ interface HarvestingViewProps {
     isManualOffline?: boolean;
     onToggleOffline?: (offline: boolean) => void;
     hardwareDevices?: any[];
+    activeOrg?: Organization | null;
+    memberships?: Membership[];
     onSetAppMode?: (mode: import('../types').AppMode) => void;
     onLogActivity?: (action: string, module: import('../types').AppMode, status: 'success' | 'failure' | 'alert', report?: string) => Promise<void>;
 }
@@ -83,6 +86,10 @@ const HarvestingView: React.FC<HarvestingViewProps> = (props) => {
     const [draggedEventId, setDraggedEventId] = useState<string | null>(null);
 
     const isKa = t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka';
+    const canSeeHarvestFinancials = useMemo(
+        () => canAccessHarvestLiveMonitoringAndFinancials(currentUser, props.activeOrg, props.memberships),
+        [currentUser, props.activeOrg, props.memberships]
+    );
 
     const sortEventsList = (eventsList: HarvestEvent[]) => {
         const list = [...eventsList];
@@ -525,6 +532,8 @@ const HarvestingView: React.FC<HarvestingViewProps> = (props) => {
                     event={activeEvent} 
                     onBack={() => setSelectedEventId(null)} 
                     {...props} 
+                    activeOrg={props.activeOrg}
+                    memberships={props.memberships}
                     crops={props.crops} 
                     cropVarieties={props.cropVarieties} 
                     hardwareDevices={props.hardwareDevices} 
@@ -565,14 +574,16 @@ const HarvestingView: React.FC<HarvestingViewProps> = (props) => {
                                     <FileUp size={14} className="text-slate-600 shrink-0" />
                                     <span>{t('hv.ai_file')}</span>
                                 </button>
-                                <button 
-                                    onClick={() => setIsReconciliationOpen(true)} 
-                                    className="h-9 px-3 bg-white border border-slate-200 text-slate-700 rounded-lg font-bold text-[11px] uppercase tracking-wider hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                                    title="AI Paper Reconciliation"
-                                >
-                                    <FileDiff size={14} className="text-slate-600 shrink-0" />
-                                    <span>{localStorage.getItem('agri-app-lang') === 'ka' ? 'AI ქაღალდის შედარება' : 'AI Paper Compare'}</span>
-                                </button>
+                                {canSeeHarvestFinancials && (
+                                    <button 
+                                        onClick={() => setIsReconciliationOpen(true)} 
+                                        className="h-9 px-3 bg-white border border-slate-200 text-slate-700 rounded-lg font-bold text-[11px] uppercase tracking-wider hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                                        title="AI Paper Reconciliation"
+                                    >
+                                        <FileDiff size={14} className="text-slate-600 shrink-0" />
+                                        <span>{localStorage.getItem('agri-app-lang') === 'ka' ? 'AI ქაღალდის შედარება' : 'AI Paper Compare'}</span>
+                                    </button>
+                                )}
                                 <button 
                                     onClick={() => setIsMethodSelectorOpen(true)} 
                                     disabled={currentUser?.isGuest}
@@ -625,41 +636,6 @@ const HarvestingView: React.FC<HarvestingViewProps> = (props) => {
                             </div>
                             <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
                             <div>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'ჯამური OPEX' : 'Total Opex'}
-                                </p>
-                                <p className="text-xl font-black text-red-400">{formatCurrency(aggregatorStats.totalOpex)}</p>
-                            </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
-                            <div>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'გამოყენებული მასალები' : 'Used Materials Price'}
-                                </p>
-                                <p className="text-xl font-black text-yellow-500">{formatCurrency(aggregatorStats.usedMaterialsPrice)}</p>
-                            </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
-                            <div>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'სრული შემოსავალი' : 'Gross Revenue'}
-                                </p>
-                                <p className="text-xl font-black text-blue-400">{formatCurrency(aggregatorStats.grossRevenue)}</p>
-                            </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
-                            <div>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-teal-300">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'წმინდა შემოსავალი' : 'Net Revenue'}
-                                </p>
-                                <p className="text-xl font-black text-teal-400">{formatCurrency(aggregatorStats.netRevenue)}</p>
-                            </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
-                            <div>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-indigo-300">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'საშუალო ფასი' : 'Average Price'}
-                                </p>
-                                <p className="text-xl font-black text-indigo-400">{formatCurrency(aggregatorStats.averagePrice)}/kg</p>
-                            </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
-                            <div>
                                 <p className="text-[10px] font-black uppercase tracking-widest text-amber-300">
                                     {localStorage.getItem('agri-app-lang') === 'ka' ? 'გამოყენებული ყუთები' : 'Used Boxes'}
                                 </p>
@@ -669,36 +645,75 @@ const HarvestingView: React.FC<HarvestingViewProps> = (props) => {
                                     <span className="text-xs font-bold text-slate-400 uppercase">bxs</span>
                                 </p>
                             </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
-                            <div>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-red-300">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'გადახდილი OPEX' : 'Paid Opex'}
-                                </p>
-                                <p className="text-xl font-black text-rose-400">{formatCurrency(aggregatorStats.paidOpex)}</p>
-                            </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
-                            <div>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-cyan-300">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'გადახდილი ხელფასი' : 'Paid Salary'}
-                                </p>
-                                <p className="text-xl font-black text-cyan-400">{formatCurrency(aggregatorStats.paidSalary)}</p>
-                            </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
-                            <div>
-                                <p className="text-[10px] font-black uppercase tracking-widest text-amber-200">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'დარჩენილი ხელფასი' : 'Salary Left'}
-                                </p>
-                                <p className={`text-xl font-black ${aggregatorStats.salaryLeft > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                                    {formatCurrency(aggregatorStats.salaryLeft)}
-                                </p>
-                            </div>
-                            <div className="h-8 w-px bg-slate-800 hidden sm:block border-l border-slate-700 pl-6 max-w-[200px]"></div>
-                            <div className="max-w-[200px]">
-                                <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                                    {localStorage.getItem('agri-app-lang') === 'ka' ? 'მყიდველი' : 'Buyer Info'}
-                                </p>
-                                <p className="text-sm font-bold text-slate-200 truncate mt-1" title={aggregatorStats.buyerInfo}>{aggregatorStats.buyerInfo}</p>
-                            </div>
+                            {canSeeHarvestFinancials && (
+                                <>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'ჯამური OPEX' : 'Total Opex'}
+                                        </p>
+                                        <p className="text-xl font-black text-red-400">{formatCurrency(aggregatorStats.totalOpex)}</p>
+                                    </div>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'გამოყენებული მასალები' : 'Used Materials Price'}
+                                        </p>
+                                        <p className="text-xl font-black text-yellow-500">{formatCurrency(aggregatorStats.usedMaterialsPrice)}</p>
+                                    </div>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'სრული შემოსავალი' : 'Gross Revenue'}
+                                        </p>
+                                        <p className="text-xl font-black text-blue-400">{formatCurrency(aggregatorStats.grossRevenue)}</p>
+                                    </div>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-teal-300">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'წმინდა შემოსავალი' : 'Net Revenue'}
+                                        </p>
+                                        <p className="text-xl font-black text-teal-400">{formatCurrency(aggregatorStats.netRevenue)}</p>
+                                    </div>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-indigo-300">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'საშუალო ფასი' : 'Average Price'}
+                                        </p>
+                                        <p className="text-xl font-black text-indigo-400">{formatCurrency(aggregatorStats.averagePrice)}/kg</p>
+                                    </div>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-red-300">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'გადახდილი OPEX' : 'Paid Opex'}
+                                        </p>
+                                        <p className="text-xl font-black text-rose-400">{formatCurrency(aggregatorStats.paidOpex)}</p>
+                                    </div>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-cyan-300">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'გადახდილი ხელფასი' : 'Paid Salary'}
+                                        </p>
+                                        <p className="text-xl font-black text-cyan-400">{formatCurrency(aggregatorStats.paidSalary)}</p>
+                                    </div>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block"></div>
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-amber-200">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'დარჩენილი ხელფასი' : 'Salary Left'}
+                                        </p>
+                                        <p className={`text-xl font-black ${aggregatorStats.salaryLeft > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                                            {formatCurrency(aggregatorStats.salaryLeft)}
+                                        </p>
+                                    </div>
+                                    <div className="h-8 w-px bg-slate-800 hidden sm:block border-l border-slate-700 pl-6 max-w-[200px]"></div>
+                                    <div className="max-w-[200px]">
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                            {localStorage.getItem('agri-app-lang') === 'ka' ? 'მყიდველი' : 'Buyer Info'}
+                                        </p>
+                                        <p className="text-sm font-bold text-slate-200 truncate mt-1" title={aggregatorStats.buyerInfo}>{aggregatorStats.buyerInfo}</p>
+                                    </div>
+                                </>
+                            )}
                         </div>
                         <div className="flex flex-wrap gap-2 justify-between items-center border-t border-slate-800 pt-4">
                             <div className="flex items-center gap-3 text-xs font-bold text-slate-400">

@@ -27,8 +27,24 @@
         "destination": "/gps.html"
       },
       {
+        "source": "/hardware",
+        "destination": "/hardware.html"
+      },
+      {
         "source": "/admin",
         "destination": "/admin.html"
+      },
+      {
+        "source": "/3d",
+        "destination": "/3d.html"
+      },
+      {
+        "source": "/3D",
+        "destination": "/3d.html"
+      },
+      {
+        "source": "/3D.html",
+        "destination": "/3d.html"
       },
       {
         "source": "**",

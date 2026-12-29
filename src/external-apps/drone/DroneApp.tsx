@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Toaster, toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, Plane } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ExternalLink, Plane } from 'lucide-react';
 import { useBridgeSession } from '../shared/useBridgeSession';
 import { ExternalBridgeHeader } from '../shared/ExternalBridgeHeader';
 import { DroneHardwareLab } from '../../components/SystemManagement/HardwareLabs/DroneHardwareLab';
@@ -73,11 +73,11 @@ export const DroneApp: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-[#0b1220] text-slate-100">
       <Toaster position="top-right" richColors />
       <ExternalBridgeHeader
-        title="Drone 3D & Mission Control"
-        subtitle={`${targetSeedlings.length} Sector Seedlings in Context`}
+        title="Drone Mission & Telemetry Engine"
+        subtitle={`Decoupled UAV Console · ${targetSeedlings.length} Sector Seedlings in Context`}
         session={session}
         tabs={[
-          { id: 'simulation_3d', label: '3D Terrain & Flight Sim' },
+          { id: 'simulation_3d', label: '3D Flight Sim' },
           { id: 'hardware_link', label: 'MAVLink Telemetry HUD' },
           { id: 'path_planner', label: 'Flight Path Planner' },
         ]}
@@ -85,6 +85,20 @@ export const DroneApp: React.FC = () => {
         onSelectTab={id => setActiveTab(id as 'simulation_3d' | 'hardware_link' | 'path_planner')}
         rightActions={
           <>
+            <a
+              href="/3d.html"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+            >
+              <span>3D Studio</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href="/gps.html"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+            >
+              <span>GPS ID</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
             <button
               type="button"
               onClick={() => handlePublishFieldDiagnosis('DRIED')}

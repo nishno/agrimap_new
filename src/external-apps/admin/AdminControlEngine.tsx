@@ -35,7 +35,8 @@ import {
   Package,
   Scale,
   Filter,
-  Send
+  Send,
+  Sliders
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -88,6 +89,7 @@ import {
   type AdminModuleCollectionKey
 } from './AdminModuleEditorModal';
 import { AdminMessagingCenter } from './AdminMessagingCenter';
+import { AdminRuntimeConfigPanel } from './AdminRuntimeConfigPanel';
 
 const ROOT_ADMIN_EMAILS = new Set([
   'giorgi.nishno@gmail.com',
@@ -111,7 +113,7 @@ const ALL_SYSTEM_ROLES: UserRole[] = [
   'ROOT_SUPER_ADMIN'
 ];
 
-type AdminTab = 'users' | 'companies' | 'join_requests' | 'billing' | 'modules' | 'messaging' | 'digest';
+type AdminTab = 'users' | 'companies' | 'join_requests' | 'billing' | 'modules' | 'messaging' | 'runtime_config' | 'digest';
 
 interface DigestSnapshot {
   id: string;
@@ -1522,6 +1524,7 @@ export const AdminControlEngine: React.FC = () => {
             { id: 'join_requests' as AdminTab, label: isKa ? 'მოთხოვნები' : 'Join Requests', icon: UserPlus, badge: pendingJoinsCount, highlight: pendingJoinsCount > 0 },
             { id: 'billing' as AdminTab, label: isKa ? 'გადახდები & IBAN' : 'Billing & IBAN', icon: CreditCard, badge: pendingOrdersCount, highlight: pendingOrdersCount > 0 },
             { id: 'messaging' as AdminTab, label: 'WhatsApp & Telegram', icon: Send },
+            { id: 'runtime_config' as AdminTab, label: isKa ? 'Live მართვა & Bridge' : 'Runtime Config & Bridges', icon: Sliders },
             { id: 'digest' as AdminTab, label: isKa ? '03:00 რეპორტი & ლოგები' : '03:00 Digest & Logs', icon: Clock }
           ].map(tab => {
             const Icon = tab.icon;
@@ -2719,6 +2722,16 @@ export const AdminControlEngine: React.FC = () => {
             users={users}
             organizations={organizations}
             adminUid={authUser?.uid || ''}
+            isKa={isKa}
+          />
+        )}
+
+        {/* =============================================================== */}
+        {/* TAB 5.75: LIVE RUNTIME CONFIG BRIDGE & 4-ENGINE CONTROL         */}
+        {/* =============================================================== */}
+        {activeTab === 'runtime_config' && (
+          <AdminRuntimeConfigPanel
+            adminEmail={authUser?.email || 'admin'}
             isKa={isKa}
           />
         )}

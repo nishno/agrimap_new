@@ -83,12 +83,16 @@ const QrScannerModal: React.FC<QrScannerModalProps> = ({
     const lastScanThrottleRef = useRef<{ code: string; timestamp: number }>({ code: '', timestamp: 0 });
 
     const [isScanning, setIsScanning] = useState(false);
+    const [cameraReady, setCameraReady] = useState(false);
+    const [cameraError, setCameraError] = useState<string | null>(null);
+    const [cameraRetryNonce, setCameraRetryNonce] = useState(0);
     const [scanMode, setScanMode] = useState<'camera' | 'hardware'>('camera');
     const [manualCode, setManualCode] = useState('');
     const [activeScanner, setActiveScanner] = useState<any>(null);
     const [category, setCategory] = useState<ScannerCategory>(initialCategory);
     const [stockAction, setStockAction] = useState<'charge' | 'add'>(initialAction);
     const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+    const handleExecutionOfScanRef = useRef<(rawCode: string) => void>(() => {});
 
     // Continuous Scan Mode (defaults to true so multiple items can be scanned without closing)
     const [isContinuous, setIsContinuous] = useState<boolean>(() => {
@@ -275,6 +279,10 @@ const QrScannerModal: React.FC<QrScannerModalProps> = ({
         }
     }, [category, stockAction, mockEmployees, effectiveInventory, onScan, onClose, isContinuous, deriveDestinationText, activePickerId]);
 
+    useEffect(() => {
+        handleExecutionOfScanRef.current = handleExecutionOfScan;
+    }, [handleExecutionOfScan]);
+
     // Hardware Scanner Listener (runs constantly when modal is open in ANY mode)
     useEffect(() => {
         if (isOpen) {
@@ -283,9 +291,9 @@ const QrScannerModal: React.FC<QrScannerModalProps> = ({
             setActiveScanner(adopted);
 
             const handleHwScan = (e: any) => {
-                const code = e.detail?.code;
+                const code = e.detail?.raw || e.detail?.code;
                 if (code) {
-                    handleExecutionOfScan(code);
+                    handleExecutionOfScanRef.current(code);
                 }
             };
 
@@ -294,101 +302,9 @@ const QrScannerModal: React.FC<QrScannerModalProps> = ({
                 window.removeEventListener('agrimap:hardware_scan', handleHwScan);
             };
         }
-    }, [isOpen, handleExecutionOfScan]);
+    }, [isOpen]);
 
-    // Camera Lifecycle
-    useEffect(() => {
-        if (isOpen && scanMode === 'camera') {
-            startCamera();
-        } else {
-            stopCamera();
-        }
-        return () => {
-            stopCamera();
-        };
-    }, [isOpen, scanMode, facingMode]);
-
-    const startCamera = async () => {
-        try {
-            setIsScanning(true);
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                toast.warning("Camera API not available. Switching to USB/Bluetooth scanner mode.");
-                setScanMode('hardware');
-                return;
-            }
-
-            let stream: MediaStream;
-            try {
-                stream = await navigator.mediaDevices.getUserMedia({ 
-                    video: { 
-                        facingMode: { ideal: facingMode },
-                        width: { ideal: 1280 },
-                        height: { ideal: 720 }
-                    } 
-                });
-            } catch (err) {
-                stream = await navigator.mediaDevices.getUserMedia({ video: true });
-            }
-
-            streamRef.current = stream;
-            
-            if (videoRef.current) {
-                videoRef.current.srcObject = stream;
-                videoRef.current.setAttribute('playsinline', 'true');
-                videoRef.current.setAttribute('muted', 'true');
-                videoRef.current.muted = true;
-                videoRef.current.playsInline = true;
-                
-                try {
-                    await videoRef.current.play();
-                    startDecodingLoop();
-                } catch (playErr) {
-                    console.error("Video play error:", playErr);
-                }
-            }
-        } catch (err) {
-            console.warn("Camera could not be opened:", err);
-            setIsScanning(false);
-            setScanMode('hardware');
-        }
-    };
-
-    const startDecodingLoop = () => {
-        const video = videoRef.current;
-        if (!video) return;
-
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-
-        const scanFrame = () => {
-            if (!streamRef.current || video.paused || video.ended) {
-                return;
-            }
-            if (video.videoWidth > 0 && video.videoHeight > 0) {
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
-                if (ctx) {
-                    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-                    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                    try {
-                        const code = jsQR(imageData.data, imageData.width, imageData.height, {
-                            inversionAttempts: "attemptBoth",
-                        });
-                        if (code && code.data) {
-                            handleExecutionOfScan(code.data);
-                        }
-                    } catch (e) {
-                        console.error("Frame decoding error:", e);
-                    }
-                }
-            }
-            requestRef.current = requestAnimationFrame(scanFrame);
-        };
-
-        requestRef.current = requestAnimationFrame(scanFrame);
-    };
-
-    const stopCamera = () => {
+    const stopCamera = useCallback(() => {
         if (requestRef.current) {
             cancelAnimationFrame(requestRef.current);
             requestRef.current = null;
@@ -397,8 +313,199 @@ const QrScannerModal: React.FC<QrScannerModalProps> = ({
             streamRef.current.getTracks().forEach(track => track.stop());
             streamRef.current = null;
         }
+        if (videoRef.current) {
+            try {
+                videoRef.current.pause();
+                videoRef.current.srcObject = null;
+            } catch {}
+        }
         setIsScanning(false);
-    };
+        setCameraReady(false);
+    }, []);
+
+    // Camera Lifecycle — with strict cancellation guard & always-mounted <video> element
+    useEffect(() => {
+        if (!isOpen || scanMode !== 'camera') {
+            stopCamera();
+            return;
+        }
+
+        let cancelled = false;
+        let activeDetector: any = null;
+        if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+            try {
+                const BD = (window as any).BarcodeDetector;
+                activeDetector = new BD({
+                    formats: ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'data_matrix']
+                });
+            } catch {
+                try {
+                    activeDetector = new (window as any).BarcodeDetector({ formats: ['qr_code'] });
+                } catch {
+                    activeDetector = null;
+                }
+            }
+        }
+
+        const startDecodingLoop = () => {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            let lastDecodeTs = 0;
+            let detectorBusy = false;
+
+            const scanFrame = () => {
+                if (cancelled || !streamRef.current) return;
+                const video = videoRef.current;
+                if (video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+                    const now = performance.now();
+                    if (now - lastDecodeTs >= 90) {
+                        lastDecodeTs = now;
+
+                        // 1. Hardware-accelerated BarcodeDetector when available (supports QR + 1D barcodes!)
+                        if (activeDetector && !detectorBusy) {
+                            detectorBusy = true;
+                            activeDetector.detect(video).then((barcodes: any[]) => {
+                                detectorBusy = false;
+                                if (!cancelled && barcodes && barcodes.length > 0 && barcodes[0]?.rawValue) {
+                                    handleExecutionOfScanRef.current(barcodes[0].rawValue);
+                                }
+                            }).catch(() => {
+                                detectorBusy = false;
+                                activeDetector = null;
+                            });
+                        }
+
+                        // 2. Reliable jsQR pass at crisp 640px resolution + inversionBoth
+                        if (ctx) {
+                            const maxDim = 640;
+                            const vw = video.videoWidth;
+                            const vh = video.videoHeight;
+                            const scale = vw > maxDim ? maxDim / vw : 1;
+                            const sw = Math.max(1, Math.round(vw * scale));
+                            const sh = Math.max(1, Math.round(vh * scale));
+                            if (canvas.width !== sw || canvas.height !== sh) {
+                                canvas.width = sw;
+                                canvas.height = sh;
+                            }
+                            ctx.drawImage(video, 0, 0, sw, sh);
+                            try {
+                                const imageData = ctx.getImageData(0, 0, sw, sh);
+                                const code = jsQR(imageData.data, imageData.width, imageData.height, {
+                                    inversionAttempts: 'attemptBoth',
+                                });
+                                if (code && code.data) {
+                                    handleExecutionOfScanRef.current(code.data);
+                                }
+                            } catch {
+                                // ignore transient frame errors
+                            }
+                        }
+                    }
+                }
+                requestRef.current = requestAnimationFrame(scanFrame);
+            };
+
+            if (requestRef.current) cancelAnimationFrame(requestRef.current);
+            requestRef.current = requestAnimationFrame(scanFrame);
+        };
+
+        const startCamera = async () => {
+            try {
+                setCameraError(null);
+                setCameraReady(false);
+                setIsScanning(true);
+
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error(
+                        isKa
+                            ? 'ბრაუზერი ბლოკავს კამერას არადაცულ HTTP კავშირზე (საჭიროა HTTPS) ან კამერის API მიუწვდომელია.'
+                            : 'Camera API unavailable. Ensure HTTPS connection and camera permissions are enabled.'
+                    );
+                }
+
+                let stream: MediaStream;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: {
+                            facingMode: { ideal: facingMode },
+                            width: { ideal: 1280 },
+                            height: { ideal: 720 }
+                        },
+                        audio: false
+                    });
+                } catch {
+                    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                }
+
+                if (cancelled) {
+                    stream.getTracks().forEach(t => t.stop());
+                    return;
+                }
+
+                streamRef.current = stream;
+
+                // Wait one tick if videoRef is mounting
+                let video = videoRef.current;
+                if (!video) {
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                    video = videoRef.current;
+                }
+
+                if (cancelled || !video) {
+                    stream.getTracks().forEach(t => t.stop());
+                    streamRef.current = null;
+                    return;
+                }
+
+                video.srcObject = stream;
+                video.setAttribute('playsinline', 'true');
+                video.setAttribute('muted', 'true');
+                video.muted = true;
+                video.playsInline = true;
+
+                const onPlaying = () => {
+                    if (cancelled) return;
+                    setCameraReady(true);
+                    startDecodingLoop();
+                };
+
+                try {
+                    await video.play();
+                    onPlaying();
+                } catch {
+                    video.onloadedmetadata = () => {
+                        video?.play().then(onPlaying).catch((playErr) => {
+                            console.error('Video play error:', playErr);
+                            if (!cancelled) {
+                                setCameraError(isKa ? 'კამერის ვიდეო ვერ გაეშვა. დააჭირეთ თავიდან ცდას.' : 'Video playback blocked. Tap Retry Camera.');
+                            }
+                        });
+                    };
+                }
+            } catch (err: any) {
+                if (cancelled) return;
+                console.warn('Camera could not be opened:', err);
+                setIsScanning(false);
+                setCameraReady(false);
+                const rawName = err?.name || '';
+                const msg = rawName === 'NotAllowedError'
+                    ? (isKa ? 'კამერის წვდომა აკრძალულია ბრაუზერის მიერ. დაუშვით კამერა მისამართის ველში და სცადეთ თავიდან.' : 'Camera permission denied. Allow camera access in your browser settings and tap Retry.')
+                    : rawName === 'NotFoundError'
+                        ? (isKa ? 'მოწყობილობაზე კამერა ვერ მოიძებნა. გამოიყენეთ USB/Bluetooth სკანერი ან ფოტოს ატვირთვა.' : 'No camera detected on this device. Use USB/Bluetooth scanner or Upload Photo.')
+                        : rawName === 'NotReadableError'
+                            ? (isKa ? 'კამერა დაკავებულია სხვა აპლიკაციის ან ჩანართის მიერ. დახურეთ სხვა კამერა და სცადეთ თავიდან.' : 'Camera is busy in another app or tab. Close it and tap Retry.')
+                            : (err?.message || (isKa ? 'კამერის გახსნა ვერ მოხერხდა.' : 'Could not open camera stream.'));
+                setCameraError(msg);
+            }
+        };
+
+        startCamera();
+
+        return () => {
+            cancelled = true;
+            stopCamera();
+        };
+    }, [isOpen, scanMode, facingMode, cameraRetryNonce, stopCamera, isKa]);
 
     const handleManualSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -677,21 +784,21 @@ const QrScannerModal: React.FC<QrScannerModalProps> = ({
                 {/* Body Area */}
                 <div className="overflow-y-auto flex-1 flex flex-col">
                     
-                    {/* Camera Mode View */}
+                    {/* Camera Mode View — <video> is ALWAYS mounted so stream attachment never races */}
                     {scanMode === 'camera' && (
                         <div className="relative aspect-[4/3] sm:aspect-[16/9] bg-black overflow-hidden flex items-center justify-center shrink-0">
-                            {isScanning ? (
+                            <video
+                                ref={videoRef}
+                                autoPlay
+                                playsInline
+                                muted
+                                className={`w-full h-full object-cover transition-opacity duration-200 ${cameraReady ? 'opacity-100' : 'opacity-0'}`}
+                            />
+                            {cameraReady && !cameraError && (
                                 <>
-                                    <video
-                                        ref={videoRef}
-                                        autoPlay
-                                        playsInline
-                                        muted
-                                        className="w-full h-full object-cover"
-                                    />
                                     <div className="absolute inset-0 border-[28px] sm:border-[35px] border-black/40 pointer-events-none">
                                         <div className="absolute inset-0 border-2 border-emerald-400 rounded-2xl relative overflow-hidden shadow-[0_0_15px_rgba(52,211,153,0.3)]">
-                                            <div className="absolute top-0 left-0 w-full h-1 bg-emerald-400 animate-pulse pointer-events-none shadow-[0_0_12px_3px_rgba(52,211,153,0.8)]"></div>
+                                            <div className="absolute top-0 left-0 w-full h-1 bg-emerald-400 pointer-events-none shadow-[0_0_12px_3px_rgba(52,211,153,0.8)]"></div>
                                         </div>
                                     </div>
                                     
@@ -700,24 +807,52 @@ const QrScannerModal: React.FC<QrScannerModalProps> = ({
                                         type="button"
                                         onClick={() => setFacingMode(prev => prev === 'environment' ? 'user' : 'environment')}
                                         className="absolute top-3 right-3 p-2 bg-black/60 hover:bg-black/80 rounded-xl text-white backdrop-blur-md transition-all cursor-pointer z-10"
-                                        title="Switch Camera"
+                                        title={isKa ? 'კამერის შეცვლა' : 'Switch Camera'}
                                     >
                                         <RefreshCw size={14} />
                                     </button>
                                 </>
-                            ) : (
-                                <div className="p-8 flex flex-col items-center justify-center text-center text-slate-400 gap-3">
-                                    <CameraIcon className="w-12 h-12 text-slate-500 animate-pulse" />
-                                    <p className="text-xs font-bold uppercase tracking-wider">
-                                        {isKa ? "კამერა ინიციალიზდება..." : "Initializing camera..."}
-                                    </p>
-                                    <button
-                                        type="button"
-                                        onClick={() => setScanMode('hardware')}
-                                        className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[10px] font-bold uppercase tracking-wider cursor-pointer"
-                                    >
-                                        {isKa ? "გადართვა USB სკანერზე" : "Switch to USB / Keyboard"}
-                                    </button>
+                            )}
+                            {(!cameraReady || cameraError) && (
+                                <div className="absolute inset-0 p-6 flex flex-col items-center justify-center text-center text-slate-300 gap-3 bg-slate-950/90">
+                                    {cameraError ? (
+                                        <>
+                                            <AlertTriangle className="w-10 h-10 text-amber-400" />
+                                            <p className="text-xs font-semibold text-amber-200 max-w-sm leading-relaxed">
+                                                {cameraError}
+                                            </p>
+                                            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setCameraRetryNonce(n => n + 1)}
+                                                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                                                >
+                                                    {isKa ? 'კამერის თავიდან ჩართვა' : 'Retry Camera'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setScanMode('hardware')}
+                                                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                                                >
+                                                    {isKa ? 'USB / Bluetooth სკანერი' : 'Switch to USB / BT'}
+                                                </button>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <CameraIcon className="w-10 h-10 text-indigo-400" />
+                                            <p className="text-xs font-bold text-slate-300">
+                                                {isKa ? 'კამერა ირთვება...' : 'Starting camera stream...'}
+                                            </p>
+                                            <button
+                                                type="button"
+                                                onClick={() => setScanMode('hardware')}
+                                                className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                                            >
+                                                {isKa ? 'გადართვა USB სკანერზე' : 'Switch to USB / Keyboard'}
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             )}
 

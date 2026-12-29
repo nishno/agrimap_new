@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Toaster, toast } from 'sonner';
-import { Activity, Radio } from 'lucide-react';
+import { Activity, ExternalLink, Radio } from 'lucide-react';
 import { useBridgeSession } from '../shared/useBridgeSession';
 import { ExternalBridgeHeader } from '../shared/ExternalBridgeHeader';
 import { GpsTrackerLab } from '../../components/SystemManagement/HardwareLabs/GpsTrackerLab';
@@ -73,12 +73,12 @@ export const GpsIotApp: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-[#0b1220] text-slate-100">
       <Toaster position="top-right" richColors />
       <ExternalBridgeHeader
-        title="GPS Fleet & IoT Telemetry Hub"
-        subtitle={`${session.payload.workers?.length || 0} Workers • ${session.payload.machinery?.length || 0} Machinery`}
+        title="GPS ID Tracker System (Standalone-Ready)"
+        subtitle={`Independent GPS ID / IMEI / LoRaWAN TrackerD · ${session.payload.workers?.length || 0} Workers • ${session.payload.machinery?.length || 0} Fleet`}
         session={session}
         tabs={[
-          { id: 'gps_fleet', label: 'GPS Fleet' },
-          { id: 'sandbox_map', label: 'IoT Field Map' },
+          { id: 'gps_fleet', label: 'GPS ID Tracker' },
+          { id: 'sandbox_map', label: 'Live Geofence Map' },
           { id: 'soil_probes', label: 'Soil pH / EC' },
           { id: 'weather_station', label: 'Weather Stations' },
           { id: 'tissue_analysis', label: 'AI Tissue Analysis' },
@@ -87,6 +87,20 @@ export const GpsIotApp: React.FC = () => {
         onSelectTab={id => setActiveTab(id as 'gps_fleet' | 'sandbox_map' | 'soil_probes' | 'weather_station' | 'tissue_analysis')}
         rightActions={
           <>
+            <a
+              href="/drone.html"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+            >
+              <span>Drone</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href="/3d.html"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+            >
+              <span>3D Studio</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
             <button
               type="button"
               onClick={() => {
@@ -99,7 +113,7 @@ export const GpsIotApp: React.FC = () => {
                   : 'border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
               }`}
             >
-              <Radio size={13} className={isStreamingLive ? 'animate-pulse' : ''} />
+              <Radio size={13} />
               {isStreamingLive ? 'Streaming 5s Telemetry' : 'Start 5s Stream'}
             </button>
             <button

@@ -2805,6 +2805,137 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
   // 6b. WhatsApp & Telegram Messaging Gateway, Webhooks, AI Agronomist Bot & Root Broadcast Engine
   registerMessagingRoutes(app, () => getServerGenAI());
 
+  // 6c. Live Runtime Config Mirror & Remote Print Queue Bridge (for /admin.html, Core App & /hardware.html)
+  const runtimeBridgeDataDir = path.resolve(__dirname, '.agrimap-data');
+  const runtimeConfigFilePath = path.join(runtimeBridgeDataDir, 'system_runtime_config.json');
+  const remotePrintQueueFilePath = path.join(runtimeBridgeDataDir, 'remote_print_queue.json');
+
+  const ensureRuntimeBridgeDir = () => {
+    try {
+      if (!fs.existsSync(runtimeBridgeDataDir)) {
+        fs.mkdirSync(runtimeBridgeDataDir, { recursive: true });
+      }
+    } catch {
+      // Ignore read-only filesystem errors in stateless deployments
+    }
+  };
+
+  let runtimeConfigMemoryMirror: Record<string, any> | null = (() => {
+    try {
+      if (fs.existsSync(runtimeConfigFilePath)) {
+        return JSON.parse(fs.readFileSync(runtimeConfigFilePath, 'utf8'));
+      }
+    } catch {}
+    return null;
+  })();
+
+  let remotePrintQueueMemory: any[] = (() => {
+    try {
+      if (fs.existsSync(remotePrintQueueFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(remotePrintQueueFilePath, 'utf8'));
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch {}
+    return [];
+  })();
+
+  const persistRemotePrintQueue = () => {
+    ensureRuntimeBridgeDir();
+    try {
+      fs.writeFileSync(remotePrintQueueFilePath, JSON.stringify(remotePrintQueueMemory.slice(0, 200), null, 2), 'utf8');
+    } catch {
+      // In-memory fallback still holds queue
+    }
+  };
+
+  app.get('/api/runtime-config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, config: runtimeConfigMemoryMirror });
+  });
+
+  app.put('/api/runtime-config', (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(400).json({ ok: false, error: 'Invalid runtime config payload.' });
+    }
+    const serialized = JSON.stringify(body);
+    if (serialized.length > 250_000) {
+      return res.status(413).json({ ok: false, error: 'Runtime config payload too large.' });
+    }
+    runtimeConfigMemoryMirror = {
+      ...body,
+      mirroredAt: new Date().toISOString(),
+    };
+    ensureRuntimeBridgeDir();
+    try {
+      fs.writeFileSync(runtimeConfigFilePath, JSON.stringify(runtimeConfigMemoryMirror, null, 2), 'utf8');
+    } catch {
+      // Keep in-memory mirror even if disk is read-only
+    }
+    res.json({ ok: true, config: runtimeConfigMemoryMirror });
+  });
+
+  app.get('/api/hardware/print-queue', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, jobs: remotePrintQueueMemory });
+  });
+
+  app.post('/api/hardware/print-queue', (req, res) => {
+    const body = req.body || {};
+    if (typeof body !== 'object' || !body.payload || typeof body.payload !== 'string') {
+      return res.status(400).json({ ok: false, error: 'Print payload string is required.' });
+    }
+    if (body.payload.length > 200_000) {
+      return res.status(413).json({ ok: false, error: 'Print payload exceeds maximum size.' });
+    }
+    const now = new Date().toISOString();
+    const job = {
+      id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : `pjob_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      printerName: String(body.printerName || 'Office Zebra GK420d').slice(0, 120),
+      format: ['ZPL', 'EPL2', 'HTML', 'TEXT'].includes(body.format) ? body.format : 'EPL2',
+      payload: body.payload,
+      copies: Math.max(1, Math.min(99, Number(body.copies) || 1)),
+      labelSummary: String(body.labelSummary || 'Remote Label Job').slice(0, 200),
+      requestedBy: String(body.requestedBy || 'Core App Operator').slice(0, 120),
+      orgId: String(body.orgId || 'agribest-guria').slice(0, 120),
+      status: 'queued',
+      createdAt: typeof body.createdAt === 'string' ? body.createdAt : now,
+      updatedAt: now,
+    };
+    remotePrintQueueMemory = [job, ...remotePrintQueueMemory.filter(j => j.id !== job.id)].slice(0, 200);
+    persistRemotePrintQueue();
+    res.status(201).json({ ok: true, job });
+  });
+
+  app.patch('/api/hardware/print-queue/:id', (req, res) => {
+    const jobId = String(req.params.id || '').trim();
+    const status = String(req.body?.status || '').trim();
+    if (!['queued', 'printing', 'printed', 'failed'].includes(status)) {
+      return res.status(400).json({ ok: false, error: 'Invalid print job status.' });
+    }
+    const idx = remotePrintQueueMemory.findIndex(j => j.id === jobId);
+    if (idx === -1) {
+      return res.status(404).json({ ok: false, error: 'Print job not found.' });
+    }
+    const now = new Date().toISOString();
+    remotePrintQueueMemory[idx] = {
+      ...remotePrintQueueMemory[idx],
+      status,
+      errorMessage: typeof req.body?.errorMessage === 'string' ? req.body.errorMessage.slice(0, 300) : undefined,
+      updatedAt: now,
+      printedAt: status === 'printed' ? now : remotePrintQueueMemory[idx].printedAt,
+    };
+    persistRemotePrintQueue();
+    res.json({ ok: true, job: remotePrintQueueMemory[idx] });
+  });
+
+  app.delete('/api/hardware/print-queue/:id', (req, res) => {
+    const jobId = String(req.params.id || '').trim();
+    remotePrintQueueMemory = remotePrintQueueMemory.filter(j => j.id !== jobId);
+    persistRemotePrintQueue();
+    res.json({ ok: true, id: jobId });
+  });
+
   // Serve standalone root firstpage.html for web preview/hosting
   app.get(['/firstpage', '/firstpage.html'], (req, res) => {
     const firstPagePath = path.resolve(__dirname, 'firstpage.html');
@@ -2907,7 +3038,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
 
     app.use((req, res, next) => {
       const p = req.path || '/';
-      if (!p.startsWith('/api/') && (p === '/' || p.endsWith('.html') || p === '/vision' || p === '/drone' || p === '/gps' || p === '/admin')) {
+      if (!p.startsWith('/api/') && (p === '/' || p.endsWith('.html') || p === '/vision' || p === '/drone' || p === '/gps' || p === '/hardware' || p === '/admin')) {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
@@ -2929,10 +3060,14 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       appType: 'spa'
     });
     app.use((req, _res, next) => {
-      if (req.url === '/vision') req.url = '/vision.html';
-      else if (req.url === '/drone') req.url = '/drone.html';
-      else if (req.url === '/gps') req.url = '/gps.html';
-      else if (req.url === '/admin') req.url = '/admin.html';
+      const lowerUrl = (req.url || '').split('?')[0].toLowerCase();
+      const qs = (req.url || '').includes('?') ? (req.url || '').slice((req.url || '').indexOf('?')) : '';
+      if (lowerUrl === '/vision') req.url = `/vision.html${qs}`;
+      else if (lowerUrl === '/drone') req.url = `/drone.html${qs}`;
+      else if (lowerUrl === '/gps') req.url = `/gps.html${qs}`;
+      else if (lowerUrl === '/hardware') req.url = `/hardware.html${qs}`;
+      else if (lowerUrl === '/admin') req.url = `/admin.html${qs}`;
+      else if (lowerUrl === '/3d' || lowerUrl === '/3d.html') req.url = `/3d.html${qs}`;
       next();
     });
     app.use(vite.middlewares);
@@ -2957,9 +3092,17 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'gps.html'));
     });
+    app.get(['/hardware', '/hardware.html'], (req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.sendFile(path.join(distPath, 'hardware.html'));
+    });
     app.get(['/admin', '/admin.html'], (req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'admin.html'));
+    });
+    app.get(['/3d', '/3d.html', '/3D', '/3D.html'], (req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.sendFile(path.join(distPath, '3d.html'));
     });
     app.use((req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

@@ -20,18 +20,21 @@ export interface ExternalModuleOverrideMap {
   vision?: { cloudUrl?: string; localUrl?: string; preferStandaloneHost?: boolean };
   drone?: { cloudUrl?: string; localUrl?: string; preferStandaloneHost?: boolean };
   gps_iot?: { cloudUrl?: string; localUrl?: string; preferStandaloneHost?: boolean };
+  hardware?: { cloudUrl?: string; localUrl?: string; preferStandaloneHost?: boolean };
+  studio_3d?: { cloudUrl?: string; localUrl?: string; preferStandaloneHost?: boolean };
 }
 
 export const DEFAULT_EXTERNAL_MODULES_CONFIG: Record<ExternalModuleId, ExternalModuleConfigEntry> = {
   vision: {
     id: 'vision',
-    name: 'Vision & NVR Hub',
+    name: 'Vision & NVR Engine',
     subtitle: 'RTSP / WebRTC Cameras, FOV Cones & Sector Motion Alerts',
     cloudUrl: (import.meta as any).env?.VITE_VISION_APP_URL || '/vision.html',
     localUrl: (import.meta as any).env?.VITE_VISION_LOCAL_URL || '/vision.html',
     sameOriginEntryPath: '/vision.html',
     trustedOrigins: [
       'https://vision.agrimap.pro',
+      'https://www.agrimap.pro',
       'http://localhost:3000',
       'http://localhost:3005',
       'http://127.0.0.1:3000',
@@ -43,13 +46,14 @@ export const DEFAULT_EXTERNAL_MODULES_CONFIG: Record<ExternalModuleId, ExternalM
   },
   drone: {
     id: 'drone',
-    name: 'Drone 3D & Mission Control',
-    subtitle: 'Three.js 3D DEM Terrain, MAVLink Telemetry & Seedling Diagnostics',
+    name: 'Drone Mission & Telemetry Engine',
+    subtitle: 'Decoupled Autonomous UAV Flight Paths, MAVLink HUD & Canopy Diagnostics',
     cloudUrl: (import.meta as any).env?.VITE_DRONE_APP_URL || '/drone.html',
     localUrl: (import.meta as any).env?.VITE_DRONE_LOCAL_URL || '/drone.html',
     sameOriginEntryPath: '/drone.html',
     trustedOrigins: [
       'https://drone.agrimap.pro',
+      'https://www.agrimap.pro',
       'http://localhost:3000',
       'http://localhost:3006',
       'http://127.0.0.1:3000',
@@ -61,13 +65,15 @@ export const DEFAULT_EXTERNAL_MODULES_CONFIG: Record<ExternalModuleId, ExternalM
   },
   gps_iot: {
     id: 'gps_iot',
-    name: 'GPS Fleet & IoT Telemetry Hub',
-    subtitle: 'Live Worker & Tractor Geofencing, Soil pH/EC & Weather Telemetry',
+    name: 'GPS ID Tracker System',
+    subtitle: 'Standalone-Ready GPS ID / IMEI / LoRaWAN TrackerD Fleet, Worker & Geofence Engine',
     cloudUrl: (import.meta as any).env?.VITE_GPS_APP_URL || '/gps.html',
     localUrl: (import.meta as any).env?.VITE_GPS_LOCAL_URL || '/gps.html',
     sameOriginEntryPath: '/gps.html',
     trustedOrigins: [
+      'https://gps.agrimap.pro',
       'https://iot.agrimap.pro',
+      'https://www.agrimap.pro',
       'http://localhost:3000',
       'http://localhost:3007',
       'http://127.0.0.1:3000',
@@ -76,6 +82,44 @@ export const DEFAULT_EXTERNAL_MODULES_CONFIG: Record<ExternalModuleId, ExternalM
       'http://192.168.10.152:3007',
     ],
     requiredCapabilities: ['workers:READ', 'fleetAssets:READ', 'liveTelemetry:WRITE', 'soilTelemetry:WRITE'],
+  },
+  hardware: {
+    id: 'hardware',
+    name: 'Unified Hardware Hub',
+    subtitle: 'Soil & Weather IoT, Talgil Irrigation, Scales & Office Remote Print Queue',
+    cloudUrl: (import.meta as any).env?.VITE_HARDWARE_APP_URL || '/hardware.html',
+    localUrl: (import.meta as any).env?.VITE_HARDWARE_LOCAL_URL || '/hardware.html',
+    sameOriginEntryPath: '/hardware.html',
+    trustedOrigins: [
+      'https://hardware.agrimap.pro',
+      'https://www.agrimap.pro',
+      'http://localhost:3000',
+      'http://localhost:3008',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:3008',
+      'http://192.168.10.152:3000',
+      'http://192.168.10.152:3008',
+    ],
+    requiredCapabilities: ['workers:READ', 'fleetAssets:READ', 'liveTelemetry:WRITE', 'soilTelemetry:WRITE', 'deviceRegistry:READ'],
+  },
+  studio_3d: {
+    id: 'studio_3d',
+    name: '3D Terrain & Slope Modeling Studio',
+    subtitle: 'Standalone 3D Relief, Slope Sculpting & Model Publishing to agrimap.pro',
+    cloudUrl: (import.meta as any).env?.VITE_STUDIO_3D_APP_URL || '/3d.html',
+    localUrl: (import.meta as any).env?.VITE_STUDIO_3D_LOCAL_URL || '/3d.html',
+    sameOriginEntryPath: '/3d.html',
+    trustedOrigins: [
+      'https://3d.agrimap.pro',
+      'https://www.agrimap.pro',
+      'http://localhost:3000',
+      'http://localhost:3009',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:3009',
+      'http://192.168.10.152:3000',
+      'http://192.168.10.152:3009',
+    ],
+    requiredCapabilities: ['plantationFeatures:READ', 'systemSettings:WRITE'],
   },
 };
 
