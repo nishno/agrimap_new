@@ -28,6 +28,7 @@ import {
     UsersIcon,
     AlertTriangleIcon,
 } from './Icons';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 import { useLanguage } from '../contexts/LanguageContext';
 import { computeProactiveStaffingPlan } from '../services/communicatorAiService';
 import {
@@ -373,85 +374,75 @@ export const DashboardAiStream: React.FC<DashboardAiStreamProps> = ({
             {/* Sacred Geometry Layer: Left Semicircles + Right-Half Seed of Life + Golden Hover */}
             <SacredGeometryCardOverlay variant="panel" />
 
-            {/* Header Bar */}
-            <div
-                className={`flex flex-wrap items-center justify-between gap-3 relative z-10 ${
-                    isExpanded ? 'border-b border-[#DCE7E1] dark:border-[#244033] pb-4' : ''
-                }`}
-            >
-                <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1 basis-[240px]">
-                    <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-600 flex items-center justify-center shadow-sm shrink-0">
-                        <SparklesIcon className="w-5 h-5 text-white" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                        <div className="flex items-center flex-wrap gap-2">
-                            <h3 className="text-sm sm:text-base font-extrabold tracking-tight text-[#14261E] dark:text-[#EFF7F3] leading-snug">
-                                {isKa ? 'AI ოპერაციული ანალიზის ნაკადი & დაკომპლექტება' : 'AI Autonomous Stream & Proactive Staffing Hub'}
-                            </h3>
-                            <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${freshnessTone.text}`}>
-                                <span className={`w-2 h-2 rounded-full ${isLoading ? 'bg-emerald-500 animate-ping' : freshnessTone.dot}`} />
-                                <span>
-                                    {isLoading
-                                        ? (isKa ? 'მიმდინარეობს ანალიზი...' : 'Analyzing...')
-                                        : freshnessTone.label}
-                                </span>
-                            </span>
-                        </div>
-                        <p className="text-xs text-[#5E7368] dark:text-[#8CA89A] mt-0.5 leading-relaxed">
+            <DashboardWidgetHeader
+                className="relative z-10"
+                icon={<SparklesIcon className="w-5 h-5" />}
+                title={isKa ? 'AI ოპერაციული ანალიზის ნაკადი & დაკომპლექტება' : 'AI Autonomous Stream & Proactive Staffing Hub'}
+                subtitle={
+                    <span className="inline-flex items-center flex-wrap gap-x-1.5 gap-y-0.5">
+                        <span className={`inline-flex items-center gap-1 font-semibold ${freshnessTone.text}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${isLoading ? 'bg-emerald-500 animate-ping' : freshnessTone.dot}`} />
+                            {isLoading ? (isKa ? 'მიმდინარეობს ანალიზი...' : 'Analyzing...') : freshnessTone.label}
+                        </span>
+                        <span>·</span>
+                        <span>
                             {isKa ? 'განრიგი: ' : 'Schedule: '}
                             <span className="font-semibold text-[#2C473B] dark:text-[#C8E4D6]">{cadenceBreakdownText}</span>
-                            {' · '}
-                            <span>
-                                {analyzedModules.length} {isKa ? 'მოდული' : 'modules'}
-                            </span>
-                            {freshness.hasReport && (
-                                <>
-                                    {' · '}
-                                    <span className="font-semibold tabular-nums text-[#2C473B] dark:text-[#C8E4D6]">
-                                        {freshness.ageDays === 0
-                                            ? (isKa ? 'განახლდა დღეს' : 'Updated today')
-                                            : (isKa ? `${freshness.ageDays} დღის მონაცემი` : `${freshness.ageDays}d old`)}
-                                    </span>
-                                </>
-                            )}
-                        </p>
-                    </div>
-                </div>
+                        </span>
+                        <span>·</span>
+                        <span>
+                            {analyzedModules.length} {isKa ? 'მოდული' : 'modules'}
+                        </span>
+                        {freshness.hasReport && (
+                            <>
+                                <span>·</span>
+                                <span className="font-semibold tabular-nums text-[#2C473B] dark:text-[#C8E4D6]">
+                                    {freshness.ageDays === 0
+                                        ? (isKa ? 'განახლდა დღეს' : 'Updated today')
+                                        : (isKa ? `${freshness.ageDays} დღის მონაცემი` : `${freshness.ageDays}d old`)}
+                                </span>
+                            </>
+                        )}
+                    </span>
+                }
+                tone="emerald"
+                noDivider={!isExpanded}
+                rightSlot={
+                    <>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsExpanded(true);
+                                onRefreshAnalysis();
+                            }}
+                            disabled={isLoading}
+                            className="h-9 px-3 rounded-lg bg-[#F4F7F5] dark:bg-[#193127] hover:bg-[#E7F2EC] dark:hover:bg-[#203D31] text-[#175B43] dark:text-[#B4E6CE] border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#10B981] text-xs font-semibold transition-colors flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                            title={isKa ? 'ანალიზის განახლება ახლავე' : 'Run Operational Analysis Now'}
+                        >
+                            <ArrowPathIcon className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                            <span>{isKa ? 'განახლება' : 'Scan Now'}</span>
+                        </button>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setIsExpanded(true);
-                            onRefreshAnalysis();
-                        }}
-                        disabled={isLoading}
-                        className="h-9 px-3 rounded-lg bg-[#F4F7F5] dark:bg-[#193127] hover:bg-[#E7F2EC] dark:hover:bg-[#203D31] text-[#175B43] dark:text-[#B4E6CE] border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#10B981] text-xs font-semibold transition-colors flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                        title={isKa ? 'ანალიზის განახლება ახლავე' : 'Run Operational Analysis Now'}
-                    >
-                        <ArrowPathIcon className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                        <span>{isKa ? 'განახლება' : 'Scan Now'}</span>
-                    </button>
+                        <button
+                            type="button"
+                            onClick={() => onOpenAiHub('scheduled')}
+                            className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold shadow-xs transition-colors active:scale-95 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                            <WrenchScrewdriverIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isKa ? 'AI ანალიზატორი' : 'Operational Analyzer'}</span>
+                        </button>
 
-                    <button
-                        type="button"
-                        onClick={() => onOpenAiHub('scheduled')}
-                        className="h-9 px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold shadow-xs transition-colors active:scale-95 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                        <WrenchScrewdriverIcon className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isKa ? 'AI ანალიზატორი' : 'Operational Analyzer'}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => setIsExpanded(!isExpanded)}
-                        className="h-9 w-9 rounded-lg bg-[#F4F7F5] dark:bg-[#193127] hover:bg-[#E7F2EC] dark:hover:bg-[#203D31] text-[#4E695D] dark:text-[#94B2A3] hover:text-[#14261E] dark:hover:text-white border border-[#CFE1D7] dark:border-[#2B4B3C] inline-flex items-center justify-center transition-colors cursor-pointer"
-                        aria-label="Toggle Panel"
-                    >
-                        {isExpanded ? <ChevronUpIcon className="w-4 h-4" /> : <ChevronDownIcon className="w-4 h-4" />}
-                    </button>
-                </div>
-            </div>
+                        <button
+                            type="button"
+                            onClick={() => setIsExpanded(!isExpanded)}
+                            className="h-9 w-9 rounded-lg bg-[#F4F7F5] dark:bg-[#193127] hover:bg-[#E7F2EC] dark:hover:bg-[#203D31] text-[#4E695D] dark:text-[#94B2A3] hover:text-[#14261E] dark:hover:text-white border border-[#CFE1D7] dark:border-[#2B4B3C] inline-flex items-center justify-center transition-colors cursor-pointer"
+                            aria-label="Toggle Panel"
+                        >
+                            {isExpanded ? <ChevronUpIcon className="w-4 h-4" /> : <ChevronDownIcon className="w-4 h-4" />}
+                        </button>
+                    </>
+                }
+            />
 
             {/* Compact Summary Row when Collapsed (no dead blank space) */}
             {!isExpanded && (

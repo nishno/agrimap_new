@@ -27,6 +27,7 @@ import { PlantationFeature } from '../types';
 import { AiSourceBadge } from './AiSourceBadge';
 import MapComponent, { MapComponentProps } from './MapComponent';
 import MapContextMenu, { MapContextMenuItem, MapContextMenuState } from './common/MapContextMenu';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 interface HardwarePin {
     id: string;
@@ -464,97 +465,84 @@ export const WeatherStationWidget: React.FC<WeatherStationWidgetProps> = ({
     }
 
     return (
-        <div className="bg-white p-5 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between overflow-hidden">
+        <div className="bg-white dark:bg-[#14271F] p-5 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full flex flex-col justify-between overflow-hidden">
             <div>
-                {/* Header with Location Selector */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                    <div className="flex items-center gap-2.5">
-                        <div className="p-2.5 bg-sky-50 text-sky-600 rounded-2xl border border-sky-100">
-                            <CloudRain size={20} />
-                        </div>
-                        <div>
-                            <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                    Online Weather & Agro Station
-                                </span>
-                                <span className="px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded font-mono text-[9px] font-black uppercase">
-                                    LIVE SYNC
-                                </span>
+                <DashboardWidgetHeader
+                    icon={<CloudRain size={20} />}
+                    title={isKa ? 'ამინდისა და აგრო-მეტეო სადგური' : 'Online Weather & Agro Station'}
+                    subtitle={
+                        <span className="inline-flex items-center gap-1">
+                            <MapPin size={11} className="text-sky-500 shrink-0" />
+                            <span className="truncate">{isKa ? (currentLocation.nameKa || currentLocation.name) : currentLocation.name}</span>
+                        </span>
+                    }
+                    tone="sky"
+                    rightSlot={
+                        <>
+                            <div className="relative">
+                                <select
+                                    value={selectedLocationId}
+                                    onChange={(e) => setSelectedLocationId(e.target.value)}
+                                    className="pl-2.5 pr-7 py-1.5 bg-slate-50 border border-slate-200 hover:border-sky-400 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer appearance-none transition-all shadow-2xs max-w-[165px] truncate"
+                                >
+                                    {locations.map(loc => (
+                                        <option key={loc.id} value={loc.id}>
+                                            {loc.isDefault ? `🌿 ${isKa ? loc.nameKa || loc.name : loc.name}` : `📍 ${isKa ? loc.nameKa || loc.name : loc.name}`}
+                                        </option>
+                                    ))}
+                                </select>
+                                <ChevronDown size={12} className="absolute right-2 top-2.5 text-slate-400 pointer-events-none" />
                             </div>
-                            <h3 className="text-sm font-black text-slate-800 tracking-tight flex items-center gap-1">
-                                <MapPin size={12} className="text-sky-500" />
-                                {isKa ? (currentLocation.nameKa || currentLocation.name) : currentLocation.name}
-                            </h3>
-                        </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        {/* Location Dropdown */}
-                        <div className="relative">
-                            <select
-                                value={selectedLocationId}
-                                onChange={(e) => setSelectedLocationId(e.target.value)}
-                                className="pl-2.5 pr-7 py-1.5 bg-slate-50 border border-slate-200 hover:border-sky-400 rounded-xl text-xs font-bold text-slate-700 outline-none cursor-pointer appearance-none transition-all shadow-sm max-w-[165px] truncate"
+                            <button
+                                type="button"
+                                onClick={() => setIsMapOpen(!isMapOpen)}
+                                className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                                    isMapOpen
+                                        ? 'bg-sky-600 text-white shadow-2xs'
+                                        : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200/80'
+                                }`}
+                                title={isKa ? 'რუკაზე მონიშვნა, მეტეო სადგურები და სენსორები' : 'Pick location on map & view stations/sensors'}
                             >
-                                {locations.map(loc => (
-                                    <option key={loc.id} value={loc.id}>
-                                        {loc.isDefault ? `🌿 ${isKa ? loc.nameKa || loc.name : loc.name}` : `📍 ${isKa ? loc.nameKa || loc.name : loc.name}`}
-                                    </option>
-                                ))}
-                            </select>
-                            <ChevronDown size={12} className="absolute right-2 top-2.5 text-slate-400 pointer-events-none" />
-                        </div>
+                                <MapIcon size={12} />
+                                <span>{isKa ? 'რუკა & სადგურები' : 'Map & Stations'}</span>
+                            </button>
 
-                        {/* Interactive Map & Stations Toggle */}
-                        <button
-                            type="button"
-                            onClick={() => setIsMapOpen(!isMapOpen)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                                isMapOpen
-                                    ? 'bg-sky-600 text-white shadow-sm'
-                                    : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200/80'
-                            }`}
-                            title={isKa ? 'რუკაზე მონიშვნა, მეტეო სადგურები და სენსორები' : 'Pick location on map & view stations/sensors'}
-                        >
-                            <MapIcon size={12} />
-                            <span>{isKa ? 'რუკა & სადგურები' : 'Map & Stations'}</span>
-                        </button>
+                            <button
+                                type="button"
+                                onClick={() => setIsCompareMode(!isCompareMode)}
+                                className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                                    isCompareMode
+                                        ? 'bg-indigo-600 text-white shadow-2xs'
+                                        : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                                }`}
+                                title={isKa ? 'შედარება სხვა ლოკაციასთან' : 'Compare with another location'}
+                            >
+                                <BarChart2 size={12} />
+                                <span>{isCompareMode ? (isKa ? 'შედარება' : 'Comparing') : (isKa ? 'შედარება' : 'Compare')}</span>
+                            </button>
 
-                        {/* Compare Toggle */}
-                        <button
-                            type="button"
-                            onClick={() => setIsCompareMode(!isCompareMode)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                                isCompareMode
-                                    ? 'bg-indigo-600 text-white shadow-sm'
-                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
-                            }`}
-                            title={isKa ? 'შედარება სხვა ლოკაციასთან' : 'Compare with another location'}
-                        >
-                            <BarChart2 size={12} />
-                            <span>{isCompareMode ? (isKa ? 'შედარება' : 'Comparing') : (isKa ? 'შედარება' : 'Compare')}</span>
-                        </button>
+                            <button
+                                type="button"
+                                onClick={() => loadWeather(currentLocation, false)}
+                                disabled={isLoading}
+                                className="p-1.5 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-slate-700 transition-all cursor-pointer"
+                                title={isKa ? 'ამინდის განახლება' : 'Refresh weather'}
+                            >
+                                <RefreshCw size={14} className={isLoading ? 'animate-spin text-sky-500' : ''} />
+                            </button>
 
-                        <button
-                            type="button"
-                            onClick={() => loadWeather(currentLocation, false)}
-                            disabled={isLoading}
-                            className="p-1.5 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-slate-700 transition-all cursor-pointer"
-                            title={isKa ? 'ამინდის განახლება' : 'Refresh weather'}
-                        >
-                            <RefreshCw size={14} className={isLoading ? 'animate-spin text-sky-500' : ''} />
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => toggleWidgetHidden(true)}
-                            className="p-1.5 hover:bg-rose-50 rounded-xl text-slate-400 hover:text-rose-600 transition-all cursor-pointer"
-                            title={isKa ? 'ამინდის პანელის დამალვა' : 'Hide Weather Tools'}
-                        >
-                            <EyeOff size={14} />
-                        </button>
-                    </div>
-                </div>
+                            <button
+                                type="button"
+                                onClick={() => toggleWidgetHidden(true)}
+                                className="p-1.5 hover:bg-rose-50 rounded-xl text-slate-400 hover:text-rose-600 transition-all cursor-pointer"
+                                title={isKa ? 'ამინდის პანელის დამალვა' : 'Hide Weather Tools'}
+                            >
+                                <EyeOff size={14} />
+                            </button>
+                        </>
+                    }
+                />
 
                 {/* Address / Coordinate Search Bar with Map Fallback */}
                 <form onSubmit={handleAddressSearch} className="mt-3 flex flex-wrap sm:flex-nowrap items-center gap-2" data-no-card-nav="true">

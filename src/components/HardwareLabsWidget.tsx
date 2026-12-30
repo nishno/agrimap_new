@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useLanguage } from '../contexts/LanguageContext';
 import { launchExternalModule } from '../services/ExternalModuleBridge';
 import { useFirebaseDataContext } from '../contexts/FirebaseDataContext';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 export interface HardwareLabsWidgetProps {
     onNavigateMode?: (mode: string) => void;
@@ -49,26 +50,14 @@ export const HardwareLabsWidget: React.FC<HardwareLabsWidgetProps> = ({
     };
 
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full flex flex-col justify-between">
             <div>
-                {/* Header */}
-                <div className="flex justify-between items-start mb-4">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t('dash.widget.hardware_labs')}</h3>
-                            <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
-                                {t('hardware_widget.protocols_active')}
-                            </span>
-                        </div>
-                        <p className="text-xl font-black text-slate-800 tracking-tight mt-0.5">
-                            {t('hardware_widget.subtitle')}
-                        </p>
-                    </div>
-
-                    <div className="p-3 bg-amber-50 rounded-2xl border border-amber-100 text-amber-600">
-                        <Cpu size={20} />
-                    </div>
-                </div>
+                <DashboardWidgetHeader
+                    icon={<Cpu size={20} />}
+                    title={t('dash.widget.hardware_labs')}
+                    subtitle={t('hardware_widget.subtitle')}
+                    tone="amber"
+                />
 
                 {/* Device Grid */}
                 <div className="grid grid-cols-2 gap-2.5 mb-4">

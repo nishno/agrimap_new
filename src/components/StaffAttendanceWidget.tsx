@@ -19,6 +19,7 @@ import QrScannerModal from './QrScannerModal';
 import ScannedIdCardModal from './ScannedIdCardModal';
 import { findMatchingEmployee } from '../utils/employeeMatching';
 import { getPermanentEmployees, getDailyAndSeasonalWorkers } from '../utils/employeeFilters';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 export interface StaffAttendanceWidgetProps {
     logs?: DailyLogEntry[];
@@ -133,59 +134,48 @@ export const StaffAttendanceWidget: React.FC<StaffAttendanceWidgetProps> = ({
     ] as unknown as Employee[] : []);
 
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full flex flex-col justify-between">
             <div>
-                {/* Header */}
-                <div className="flex justify-between items-start mb-4">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                {t('dash.widget.attendance')}
-                            </h3>
-                            <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-800 border border-indigo-200">
-                                {t('staff_widget.hr_synced')}
-                            </span>
-                        </div>
-                        <p className="text-xl font-black text-slate-800 tracking-tight mt-0.5">
-                            {t('staff_widget.present_summary')
-                                .replace('{present}', String(stats.present))
-                                .replace('{total}', String(stats.total || displayEmployees.length))}
-                        </p>
-                    </div>
+                <DashboardWidgetHeader
+                    icon={<UserCheck size={20} />}
+                    title={t('dash.widget.attendance')}
+                    subtitle={t('staff_widget.present_summary')
+                        .replace('{present}', String(stats.present))
+                        .replace('{total}', String(stats.total || displayEmployees.length))}
+                    tone="indigo"
+                    rightSlot={
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setIsScannerOpen(true)}
+                                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white border border-slate-700 rounded-xl text-[10px] font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs group"
+                                title={isKa ? "თანამშრომლის ბარათის სწრაფი სკანირება (QR / შტრიხკოდი)" : "Quick Scan Worker ID (QR / Barcode)"}
+                            >
+                                <ScanLine size={12} className="text-emerald-400 group-hover:scale-110 transition-transform" />
+                                <span>{isKa ? 'სკანირება' : 'Quick Scan'}</span>
+                            </button>
 
-                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                        {/* Quick Scan Button */}
-                        <button
-                            type="button"
-                            onClick={() => setIsScannerOpen(true)}
-                            className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 active:scale-95 text-white border border-slate-700 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer shadow-sm group"
-                            title={isKa ? "თანამშრომლის ბარათის სწრაფი სკანირება (QR / შტრიხკოდი)" : "Quick Scan Worker ID (QR / Barcode)"}
-                        >
-                            <ScanLine size={12} className="text-emerald-400 group-hover:scale-110 transition-transform" />
-                            <span>{isKa ? 'სკანირება' : 'Quick Scan'}</span>
-                        </button>
+                            <button
+                                onClick={() => {
+                                    window.dispatchEvent(new CustomEvent('agrimap_open_vault_tab', { detail: 'hr' }));
+                                    if (onNavigateMode) onNavigateMode('founders');
+                                }}
+                                className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
+                                title={t('staff_widget.open_hr_quick')}
+                            >
+                                <Briefcase size={12} />
+                                <span>{t('staff_widget.open_hr_quick')}</span>
+                            </button>
 
-                        {/* Quick Access to HR Button */}
-                        <button
-                            onClick={() => {
-                                window.dispatchEvent(new CustomEvent('agrimap_open_vault_tab', { detail: 'hr' }));
-                                if (onNavigateMode) onNavigateMode('founders');
-                            }}
-                            className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
-                            title={t('staff_widget.open_hr_quick')}
-                        >
-                            <Briefcase size={12} />
-                            <span>{t('staff_widget.open_hr_quick')}</span>
-                        </button>
-
-                        <input 
-                            type="date" 
-                            value={date} 
-                            onChange={e => setDate(e.target.value)} 
-                            className="bg-slate-50 px-2 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider text-slate-700 outline-none border border-slate-200" 
-                        />
-                    </div>
-                </div>
+                            <input
+                                type="date"
+                                value={date}
+                                onChange={e => setDate(e.target.value)}
+                                className="bg-slate-50 px-2 py-1 rounded-xl text-[10px] font-bold text-slate-700 outline-none border border-slate-200"
+                            />
+                        </>
+                    }
+                />
 
                 {/* Permanent vs Daily Workers Switcher */}
                 <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl mb-3 w-fit border border-slate-200/70">

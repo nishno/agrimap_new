@@ -47,7 +47,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { useAppTheme } from '../contexts/ThemeContext';
 import { useRuntimeConfig } from '../contexts/RuntimeConfigContext';
 import { getRoleLabelKa, resolveEffectiveRole } from '../utils/roleAccessPolicy';
-import { AgriMapLogo } from './common/SacredGeometryVisuals';
+import { AGRIMAP_LOGO_URL, AgriMapLogo } from './common/SacredGeometryVisuals';
 
 interface SidebarProps {
   appMode: AppMode;
@@ -429,7 +429,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       <aside
         onMouseEnter={isAutoHidden ? handlePeekEnter : undefined}
         onMouseLeave={isAutoHidden ? handlePeekLeave : undefined}
-        className={`module-sidebar hidden lg:flex w-60 flex-shrink-0 flex-col border-r transition-transform duration-200 ease-out ${
+        className={`module-sidebar hidden lg:flex w-60 flex-shrink-0 flex-col border-r overflow-hidden transition-transform duration-200 ease-out ${
           isAutoHidden
             ? `fixed left-0 top-0 bottom-0 z-[2560] shadow-2xl ${
                 isPeekOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none'
@@ -445,40 +445,30 @@ const Sidebar: React.FC<SidebarProps> = ({
           borderColor: currentTheme.borderColor || undefined
         }}
       >
-      {/* Clean single-element brand wordmark + collapsible 3-line toggle + quiet unboxed role context */}
+      {/* Subtle Full-Bleed AgriMap Emblem Watermark Background inside Collapsible Sidebar */}
       <div
-        className={`px-4 py-3.5 border-b ${
-          isDark ? 'border-slate-800' : 'border-slate-100'
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0 z-0 overflow-hidden flex items-end justify-center pb-14"
+      >
+        <img
+          src={AGRIMAP_LOGO_URL}
+          alt=""
+          referrerPolicy="no-referrer"
+          className={`w-[225px] max-w-none h-auto object-contain transition-opacity duration-300 ${
+            isDark
+              ? 'opacity-[0.075] brightness-110 contrast-110 rounded-3xl'
+              : 'opacity-[0.10] mix-blend-multiply'
+          }`}
+        />
+      </div>
+
+      {/* Prominent Main AgriMap Logo Showcase + Collapsible Toggle + Quiet Role Context */}
+      <div
+        className={`relative z-10 px-4 pt-3.5 pb-3 border-b ${
+          isDark ? 'border-slate-800/90' : 'border-slate-100'
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              onOpenHomepage?.();
-              if (isAutoHidden) setIsPeekOpen(false);
-            }}
-            className="text-left cursor-pointer group min-w-0 flex-1 flex items-center gap-2.5"
-          >
-            <span
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 overflow-hidden p-0.5 transition-transform duration-200 group-hover:scale-105 ${
-                isDark
-                  ? 'bg-white/95 ring-1 ring-[#d4a03a]/60 shadow-sm'
-                  : 'bg-white ring-1 ring-[#d4a03a]/40 shadow-xs'
-              }`}
-            >
-              <AgriMapLogo className="w-full h-full object-contain" />
-            </span>
-            <span translate="no" className={`notranslate text-base font-extrabold tracking-tight whitespace-nowrap truncate ${isDark ? 'text-white' : 'text-[#113b22]'}`}>
-              {customBrandTitle ? (
-                customBrandTitle
-              ) : (
-                <>
-                  Agri<span className="text-[#c58f2b] dark:text-[#eab308]">Map</span>
-                </>
-              )}
-            </span>
-          </button>
+        <div className="relative flex flex-col items-center">
           <button
             type="button"
             onClick={toggleAutoHide}
@@ -492,30 +482,63 @@ const Sidebar: React.FC<SidebarProps> = ({
                 : 'Auto-hide sidebar (hover left edge to reveal)'
             }
             aria-label={isAutoHidden ? 'Pin sidebar' : 'Hide sidebar'}
-            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+            className={`absolute top-0 right-0 w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer z-20 ${
               isAutoHidden
                 ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
                 : isDark
-                ? 'border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
-                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                ? 'border-slate-800 bg-slate-900/90 text-slate-300 hover:bg-slate-800 hover:text-white'
+                : 'border-slate-200 bg-slate-50/90 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
             {isAutoHidden ? <PanelLeftOpen className="w-4 h-4" /> : <Menu className="w-4 h-4" strokeWidth={2.2} />}
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenHomepage?.();
+              if (isAutoHidden) setIsPeekOpen(false);
+            }}
+            className="cursor-pointer group flex flex-col items-center justify-center w-full pr-8"
+            title={isKa ? 'მთავარ დაფაზე გადასვლა' : 'Go to Dashboard'}
+          >
+            <div
+              className={`w-[138px] h-[126px] rounded-2xl flex items-center justify-center overflow-hidden transition-transform duration-200 group-hover:scale-[1.03] ${
+                isDark
+                  ? 'bg-white/95 p-2 ring-1 ring-[#d4a03a]/60 shadow-md'
+                  : 'bg-transparent p-0.5'
+              }`}
+            >
+              <AgriMapLogo
+                className={`w-full h-full object-contain ${!isDark ? 'mix-blend-multiply' : ''}`}
+              />
+            </div>
+            {customBrandTitle && (
+              <span
+                translate="no"
+                className={`notranslate mt-1 text-xs font-extrabold tracking-tight truncate max-w-full ${
+                  isDark ? 'text-white' : 'text-[#113b22]'
+                }`}
+              >
+                {customBrandTitle}
+              </span>
+            )}
+          </button>
         </div>
-        <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+
+        <div className="mt-2 pt-2 border-t border-slate-100/80 dark:border-slate-800/80 flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-slate-500 dark:text-slate-400 truncate">
           <span className="truncate">{roleLabel}</span>
           {activeOrg?.name && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="truncate">{activeOrg.name}</span>
+              <span className="truncate font-semibold text-slate-700 dark:text-slate-300">{activeOrg.name}</span>
             </>
           )}
         </div>
       </div>
 
       {/* Role-scoped collapsible module navigation */}
-      <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-4">
+      <nav className="relative z-10 flex-1 px-3 py-4 overflow-y-auto space-y-4">
         {/* 1. Workspace */}
         {visibleCore.length > 0 && (
           <div>
@@ -607,8 +630,8 @@ const Sidebar: React.FC<SidebarProps> = ({
       {/* Quiet footer actions — Guide + Support */}
       {(isMenuVisible('guide') || isMenuVisible('support')) && (
         <div
-          className={`px-3 py-3 border-t space-y-0.5 ${
-            isDark ? 'border-slate-800' : 'border-slate-100'
+          className={`relative z-10 px-3 py-3 border-t space-y-0.5 ${
+            isDark ? 'border-slate-800/90' : 'border-slate-100'
           }`}
         >
           {isMenuVisible('guide') && (

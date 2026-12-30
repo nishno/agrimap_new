@@ -3,6 +3,7 @@ import type { NutritionPlan, Crop, PlantationFeature } from '../types';
 import { LeafIcon, PlusIcon, BeakerIcon } from './Icons';
 import { ArrowRight } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 export interface AgronomyQuickAccessWidgetProps {
     nutritionPlans?: NutritionPlan[];
@@ -21,31 +22,17 @@ export const AgronomyQuickAccessWidget: React.FC<AgronomyQuickAccessWidgetProps>
     const activePlans = nutritionPlans || [];
 
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between relative overflow-hidden">
+        <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full flex flex-col justify-between relative overflow-hidden">
             {/* Top Glow Accent */}
             <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-50/50 rounded-full blur-2xl pointer-events-none -mr-6 -mt-6" />
 
-            <div>
-                {/* Header */}
-                <div className="flex items-start justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 shadow-sm">
-                            <LeafIcon size={18} />
-                        </div>
-                        <div>
-                            <h3 className="text-[11px] font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
-                                {t('dash.widget.agronomy_quick')}
-                            </h3>
-                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-                                {t('agronomy_widget.subtitle')}
-                            </p>
-                        </div>
-                    </div>
-
-                    <span className="px-2.5 py-1 bg-emerald-100/70 text-emerald-800 rounded-xl text-[9px] font-black uppercase tracking-wider border border-emerald-200">
-                        {t('agronomy_widget.plans_active', { count: String(activePlans.length) })}
-                    </span>
-                </div>
+            <div className="relative z-10">
+                <DashboardWidgetHeader
+                    icon={<LeafIcon size={20} />}
+                    title={t('dash.widget.agronomy_quick')}
+                    subtitle={`${t('agronomy_widget.subtitle')} · ${t('agronomy_widget.plans_active', { count: String(activePlans.length) })}`}
+                    tone="emerald"
+                />
 
                 {/* Quick Summary Metric Chips */}
                 <div className="grid grid-cols-3 gap-2 mb-4">

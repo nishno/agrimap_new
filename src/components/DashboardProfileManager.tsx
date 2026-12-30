@@ -9,7 +9,7 @@ import {
     Tractor, Package, Banknote, Users, Sparkles, BookOpen, 
     ArrowRight, AlertCircle, ShoppingBag, 
     Activity, ChevronRight, ChevronUp, ChevronDown, Compass, Cpu,
-    Sprout, CheckSquare, ShieldAlert, MessageSquare
+    Sprout, CheckSquare, ShieldAlert, MessageSquare, LayoutGrid
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { safeStorage } from '../services/storageService';
@@ -17,6 +17,7 @@ import { ModuleSopGuideModal, MODULE_TO_SOP_ID } from './Help/ModuleSopGuideModa
 import { HelpAiAssistantChat } from './Help/HelpAiAssistantChat';
 import type { ModuleAiChatContext } from '../utils/moduleAiSuggestions';
 import { SacredGeometryCardOverlay } from './common/SacredGeometryVisuals';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 export interface UserOnboardingStatus {
     isProfileVerified: boolean;
@@ -183,10 +184,10 @@ export const ProfileVerificationWidget: React.FC<DashboardProfileManagerProps> =
 
     return (
         <div
-            className={`h-full bg-white rounded-[2.5rem] p-5 sm:p-6 flex flex-col justify-between relative overflow-hidden group transition-all ${
+            className={`h-full bg-white dark:bg-[#14271F] rounded-[2.5rem] p-5 sm:p-6 flex flex-col justify-between relative overflow-hidden group transition-all ${
                 shouldBlink
                     ? 'border-2 border-amber-400 shadow-lg shadow-amber-200/50'
-                    : 'border border-slate-200/80 shadow-sm hover:border-indigo-200'
+                    : 'border border-[#DCE7E1] dark:border-[#244033] shadow-sm hover:border-indigo-200'
             }`}
         >
             <div className={`absolute top-0 right-0 w-48 h-48 rounded-full blur-2xl pointer-events-none -mr-10 -mt-10 ${
@@ -194,9 +195,34 @@ export const ProfileVerificationWidget: React.FC<DashboardProfileManagerProps> =
             }`} />
 
             <div className="relative z-10">
+                <DashboardWidgetHeader
+                    icon={<ShieldCheck className="w-5 h-5" />}
+                    title={isKa ? 'პროფილი & KYC ვერიფიკაცია' : 'Profile & KYC Verification'}
+                    subtitle={currentUser?.name || currentUser?.email || (isKa ? 'მომხმარებლის პროფილი' : 'User Account')}
+                    tone={shouldBlink ? 'amber' : 'indigo'}
+                    rightSlot={
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (onOpenProfile) onOpenProfile();
+                                else if (onNavigateMode) onNavigateMode('profile');
+                            }}
+                            className={`px-3 py-1.5 min-h-0 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shrink-0 active:scale-95 cursor-pointer shadow-2xs ${
+                                shouldBlink
+                                    ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-rose-200'
+                                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700'
+                            }`}
+                            title={isKa ? 'პროფილის ვერიფიკაცია და მართვა' : 'Verify & Manage Profile'}
+                        >
+                            <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="whitespace-nowrap">{shouldBlink ? (isKa ? 'ვერიფიკაცია' : 'Verify Now') : (isKa ? 'პროფილი' : 'Profile')}</span>
+                        </button>
+                    }
+                />
+
                 {/* Verification / Role Alert Banner */}
                 {shouldBlink && (
-                    <div className="mb-3.5 mr-7 px-3 py-2 rounded-2xl bg-gradient-to-r from-amber-50 via-rose-50 to-amber-50 border border-amber-300 flex items-center justify-between gap-2">
+                    <div className="mb-3.5 px-3 py-2 rounded-2xl bg-gradient-to-r from-amber-50 via-rose-50 to-amber-50 border border-amber-300 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                             <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
                             <span className="text-[11px] font-black text-rose-700 truncate">
@@ -211,49 +237,30 @@ export const ProfileVerificationWidget: React.FC<DashboardProfileManagerProps> =
                     </div>
                 )}
 
-                {/* Header & Badges */}
-                <div className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 mb-4 ${!shouldBlink ? 'pr-7' : ''}`}>
-                    <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl text-white flex items-center justify-center font-black text-lg sm:text-xl shadow-md uppercase shrink-0 ${
-                            shouldBlink
-                                ? 'bg-gradient-to-tr from-amber-500 via-orange-500 to-rose-600 shadow-amber-200'
-                                : 'bg-gradient-to-tr from-indigo-600 via-blue-600 to-indigo-700 shadow-indigo-100'
-                        }`}>
-                            {currentUser?.name ? currentUser.name.charAt(0) : (currentUser?.email ? currentUser.email.charAt(0) : 'U')}
-                        </div>
-                        <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                                <h3 className="font-black text-slate-800 text-base sm:text-lg tracking-tight truncate">
-                                    {currentUser?.name || currentUser?.email || (isKa ? 'მომხმარებელი' : 'Valued User')}
-                                </h3>
-                                {isRootOrSuperAdmin && (
-                                    <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-100 text-red-700 border border-red-200 shrink-0">
-                                        ROOT
-                                    </span>
-                                )}
-                            </div>
-                            <p className="text-xs font-semibold text-slate-400 truncate">
-                                {currentUser?.email || 'authenticated-user@agrimap.pro'}
-                            </p>
-                        </div>
+                {/* User Account Identity Row */}
+                <div className="flex items-center gap-3 mb-4 min-w-0">
+                    <div className={`w-11 h-11 rounded-2xl text-white flex items-center justify-center font-black text-base shadow-sm uppercase shrink-0 ${
+                        shouldBlink
+                            ? 'bg-gradient-to-tr from-amber-500 via-orange-500 to-rose-600 shadow-amber-200'
+                            : 'bg-gradient-to-tr from-indigo-600 via-blue-600 to-indigo-700 shadow-indigo-100'
+                    }`}>
+                        {currentUser?.name ? currentUser.name.charAt(0) : (currentUser?.email ? currentUser.email.charAt(0) : 'U')}
                     </div>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            if (onOpenProfile) onOpenProfile();
-                            else if (onNavigateMode) onNavigateMode('profile');
-                        }}
-                        className={`px-3 py-1.5 min-h-0 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shrink-0 active:scale-95 cursor-pointer shadow-xs ${
-                            shouldBlink
-                                ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-rose-200'
-                                : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700'
-                        }`}
-                        title={isKa ? 'პროფილის ვერიფიკაცია და მართვა' : 'Verify & Manage Profile'}
-                    >
-                        <UserIcon className="w-3.5 h-3.5 shrink-0" />
-                        <span className="whitespace-nowrap">{shouldBlink ? (isKa ? 'ვერიფიკაცია' : 'Verify Now') : (isKa ? 'პროფილი' : 'Profile')}</span>
-                    </button>
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                            <p className="font-bold text-slate-800 dark:text-[#EFF7F3] text-sm tracking-tight truncate">
+                                {currentUser?.name || currentUser?.email || (isKa ? 'მომხმარებელი' : 'Valued User')}
+                            </p>
+                            {isRootOrSuperAdmin && (
+                                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-100 text-red-700 border border-red-200 shrink-0">
+                                    ROOT
+                                </span>
+                            )}
+                        </div>
+                        <p className="text-xs font-medium text-slate-500 dark:text-[#8CA89A] truncate">
+                            {currentUser?.email || 'authenticated-user@agrimap.pro'}
+                        </p>
+                    </div>
                 </div>
 
                 {/* ID & Status Tags */}
@@ -471,38 +478,29 @@ export const OnboardingNavigatorWidget: React.FC<DashboardProfileManagerProps> =
             <div className="absolute bottom-0 left-0 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
 
             <div className="relative z-10">
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-800">
-                    <div className="flex items-center gap-2.5">
-                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${
-                            shouldBlink ? 'bg-amber-500/30 text-amber-300 animate-pulse' : 'bg-amber-500/20 text-amber-400'
-                        }`}>
-                            <Sparkles className="w-4 h-4" />
-                        </div>
-                        <div>
-                            <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 block">
-                                {isKa ? 'სისტემის ჭკვიანი გზამკვლევი' : 'Intelligent Onboarding Navigator'}
-                            </span>
-                            <h4 className="text-sm font-black text-slate-100 tracking-tight">
-                                {shouldBlink
-                                    ? (isKa ? 'საჭიროა დადასტურება' : 'Action Required to Continue')
-                                    : (isKa ? 'რეკომენდებული შემდეგი ნაბიჯი' : 'Recommended Next Step')}
-                            </h4>
-                        </div>
-                    </div>
-
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-extrabold border ${
+                <DashboardWidgetHeader
+                    darkSurface
+                    icon={<Compass className={`w-5 h-5 ${shouldBlink ? 'animate-pulse' : ''}`} />}
+                    title={isKa ? 'სისტემის ჭკვიანი გზამკვლევი' : 'Intelligent Onboarding Navigator'}
+                    subtitle={
                         shouldBlink
-                            ? 'bg-amber-500/20 text-amber-200 border-amber-400/60 animate-pulse'
-                            : 'bg-indigo-950 text-indigo-300 border-indigo-800'
-                    }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full animate-ping ${shouldBlink ? 'bg-amber-400' : 'bg-indigo-400'}`} />
-                        {shouldBlink
-                            ? (!onboarding.isProfileVerified
-                                ? (isKa ? 'ვერიფიკაცია საჭიროა' : 'Verify Profile')
-                                : (isKa ? 'აირჩიეთ როლი' : 'Choose Role'))
-                            : (isKa ? `ეტაპი ${nextStepRecommendation.stepNumber} / 7` : `Phase ${nextStepRecommendation.stepNumber} of 7`)}
-                    </span>
-                </div>
+                            ? (isKa ? 'საჭიროა დადასტურება' : 'Action Required to Continue')
+                            : (isKa ? 'რეკომენდებული შემდეგი ნაბიჯი' : 'Recommended Next Step')
+                    }
+                    tone="amber"
+                    rightSlot={
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-bold tabular-nums ${
+                            shouldBlink ? 'text-amber-300' : 'text-indigo-300'
+                        }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full animate-ping ${shouldBlink ? 'bg-amber-400' : 'bg-indigo-400'}`} />
+                            {shouldBlink
+                                ? (!onboarding.isProfileVerified
+                                    ? (isKa ? 'ვერიფიკაცია საჭიროა' : 'Verify Profile')
+                                    : (isKa ? 'აირჩიეთ როლი' : 'Choose Role'))
+                                : (isKa ? `ეტაპი ${nextStepRecommendation.stepNumber} / 7` : `Phase ${nextStepRecommendation.stepNumber} of 7`)}
+                        </span>
+                    }
+                />
 
                 <div className="mt-4">
                     <div className="flex items-start gap-3">
@@ -769,53 +767,46 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
                 isCollapsed ? 'p-4 sm:p-5' : 'p-4 sm:p-5 lg:p-6'
             }`}
         >
-            <div className={`flex flex-wrap items-start sm:items-center justify-between gap-3 pr-10 transition-all ${isCollapsed ? 'mb-0' : 'mb-4 sm:mb-5'}`}>
-                <div className="min-w-0 flex-1 basis-[220px]">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-extrabold text-[#14261E] dark:text-[#EFF7F3] tracking-tight leading-snug text-[clamp(15px,2.2cqi,19px)]">
-                            {isKa ? 'სისტემის სრული მართვის პანელი' : 'System Command & Operations Center'}
-                        </h3>
-                        {isCollapsed && (
-                            <span className="text-xs font-semibold text-[#5E7368] dark:text-[#8CA89A] tabular-nums">
-                                · {systemModules.length} {isKa ? 'მოდული' : 'modules'}
-                            </span>
-                        )}
-                    </div>
-                    <p className="text-[clamp(11px,1.45cqi,12.5px)] text-[#5E7368] dark:text-[#8CA89A] font-medium mt-0.5 leading-snug">
-                        {isKa
-                            ? 'ბარათზე დაწკაპუნება ხსნის მოდულს'
-                            : 'Click any card to open its module directly'}
-                    </p>
-                </div>
+            <DashboardWidgetHeader
+                icon={<LayoutGrid className="w-5 h-5" />}
+                title={isKa ? 'სისტემის სრული მართვის პანელი' : 'System Command & Operations Center'}
+                subtitle={
+                    isCollapsed
+                        ? `${isKa ? 'ბარათზე დაწკაპუნება ხსნის მოდულს' : 'Click any card to open its module directly'} · ${systemModules.length} ${isKa ? 'მოდული' : 'modules'}`
+                        : (isKa ? 'ბარათზე დაწკაპუნება ხსნის მოდულს' : 'Click any card to open its module directly')
+                }
+                tone="emerald"
+                noDivider={isCollapsed}
+                rightSlot={
+                    <>
+                        <button
+                            type="button"
+                            onClick={() => handleOpenFullSopManual('sop-mod-01')}
+                            className="h-8 px-3 rounded-lg bg-white dark:bg-[#14271F] hover:bg-[#EDF7F2] dark:hover:bg-[#1B352B] text-[#175B43] dark:text-[#B4E6CE] font-semibold text-[11.5px] transition-colors flex items-center gap-1.5 border border-[#CFE1D7] dark:border-[#28483A] hover:border-[#10B981] dark:hover:border-[#34D399] cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                            <span>{isKa ? 'სრული სახელმძღვანელო' : 'Full Manual'}</span>
+                        </button>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                        type="button"
-                        onClick={() => handleOpenFullSopManual('sop-mod-01')}
-                        className="h-8 px-3 rounded-lg bg-white dark:bg-[#14271F] hover:bg-[#EDF7F2] dark:hover:bg-[#1B352B] text-[#175B43] dark:text-[#B4E6CE] font-semibold text-[11.5px] transition-colors flex items-center gap-1.5 border border-[#CFE1D7] dark:border-[#28483A] hover:border-[#10B981] dark:hover:border-[#34D399] cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                        <span>{isKa ? 'სრული სახელმძღვანელო' : 'Full Manual'}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={toggleCollapse}
-                        id="collapse-control-panel-btn"
-                        className="h-8 px-3 rounded-lg bg-white dark:bg-[#14271F] hover:bg-[#EDF7F2] dark:hover:bg-[#1B352B] text-[#234739] dark:text-[#C8E4D6] font-semibold text-[11.5px] transition-colors flex items-center gap-1 border border-[#CFE1D7] dark:border-[#28483A] hover:border-[#10B981] dark:hover:border-[#34D399] cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
-                        title={isKa ? (isCollapsed ? 'პანელის გაშლა' : 'პანელის ჩაკეცვა') : (isCollapsed ? 'Expand panel' : 'Collapse panel')}
-                        aria-expanded={!isCollapsed}
-                    >
-                        {isCollapsed ? (
-                            <>
-                                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                                <span>{isKa ? 'გაშლა' : 'Expand'}</span>
-                            </>
-                        ) : (
-                            <span>{isKa ? 'ჩაკეცვა' : 'Collapse'}</span>
-                        )}
-                    </button>
-                </div>
-            </div>
+                        <button
+                            type="button"
+                            onClick={toggleCollapse}
+                            id="collapse-control-panel-btn"
+                            className="h-8 px-3 rounded-lg bg-white dark:bg-[#14271F] hover:bg-[#EDF7F2] dark:hover:bg-[#1B352B] text-[#234739] dark:text-[#C8E4D6] font-semibold text-[11.5px] transition-colors flex items-center gap-1 border border-[#CFE1D7] dark:border-[#28483A] hover:border-[#10B981] dark:hover:border-[#34D399] cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                            title={isKa ? (isCollapsed ? 'პანელის გაშლა' : 'პანელის ჩაკეცვა') : (isCollapsed ? 'Expand panel' : 'Collapse panel')}
+                            aria-expanded={!isCollapsed}
+                        >
+                            {isCollapsed ? (
+                                <>
+                                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{isKa ? 'გაშლა' : 'Expand'}</span>
+                                </>
+                            ) : (
+                                <span>{isKa ? 'ჩაკეცვა' : 'Collapse'}</span>
+                            )}
+                        </button>
+                    </>
+                }
+            />
 
             {!isCollapsed && (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-3 flex-1 content-start">

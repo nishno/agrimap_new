@@ -15,6 +15,7 @@ import {
   GripVerticalIcon, MapIcon, BuildingStorefrontIcon, PencilSquareIcon, PlusIcon
 } from './Icons';
 import { Video, MessageSquare, Mic, Sparkles, ArrowRight } from 'lucide-react';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 import { MapComponent, MapComponentProps } from './MapComponent';
 import { getSphericalPolygonArea } from '../services/geospatialService';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -560,14 +561,24 @@ const DailyNewsWidget: React.FC = () => {
         } catch (e) { setNews(t('dash.news.failed')); } finally { setLoading(false); }
     };
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col">
-            <div className="flex justify-between items-center mb-4">
-                <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
-                    <CalendarDaysIcon className="h-4 w-4 text-blue-600"/>
-                    {t('dash.widget.daily_news')}
-                </h3>
-                <button onClick={fetchNews} disabled={loading} className={`p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-all cursor-pointer ${loading ? 'animate-spin' : ''}`} title={isKa ? 'AI ბრიფინგის განახლება' : 'Generate AI Briefing'}><ArrowPathIcon className="h-5 w-5" /></button>
-            </div>
+        <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full flex flex-col">
+            <DashboardWidgetHeader
+                icon={<CalendarDaysIcon className="h-5 w-5" />}
+                title={t('dash.widget.daily_news')}
+                subtitle={isKa ? 'აგრო-სიახლეები და დღის ბრიფინგი' : 'Daily Agro Intelligence Briefing'}
+                tone="sky"
+                rightSlot={
+                    <button
+                        type="button"
+                        onClick={fetchNews}
+                        disabled={loading}
+                        className={`p-2 text-slate-500 hover:text-sky-600 hover:bg-sky-50 rounded-xl border border-slate-200/80 transition-all cursor-pointer ${loading ? 'animate-spin' : ''}`}
+                        title={isKa ? 'AI ბრიფინგის განახლება' : 'Generate AI Briefing'}
+                    >
+                        <ArrowPathIcon className="h-4 w-4" />
+                    </button>
+                }
+            />
             <div className="flex-1 min-h-0 overflow-y-auto pr-2 custom-scrollbar">
                 {loading && !news ? (
                     <div className="flex flex-col items-center justify-center h-full text-slate-300 space-y-4 py-12">
@@ -615,11 +626,13 @@ const GuestStatsWidget: React.FC<{ users: User[], organizations: any[] }> = ({ u
     }, [users, organizations]);
 
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full">
-            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-                <UsersIcon className="h-4 w-4 text-indigo-600" />
-                {t('dash.widget.guest_stats')}
-            </h3>
+        <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full">
+            <DashboardWidgetHeader
+                icon={<UsersIcon className="h-5 w-5" />}
+                title={t('dash.widget.guest_stats')}
+                subtitle={`${stats.totalOrgs} ${t('dash.stats.plantations')} · ${stats.totalUsers} ${t('dash.stats.users')}`}
+                tone="indigo"
+            />
             <div className="grid grid-cols-2 gap-4 mb-6">
                 <div className="p-5 bg-indigo-50 rounded-2xl border border-indigo-100">
                     <p className="text-3xl font-black text-indigo-900 tracking-tighter">{stats.totalOrgs}</p>
@@ -1475,19 +1488,22 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           case 'daily_news': return <DailyNewsWidget />;
           case 'guest_stats': return <GuestStatsWidget users={props.users} organizations={props.organizations} />;
           case 'crops_summary': return (
-              <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col">
-                  <div className="flex justify-between items-center mb-4">
-                      <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">
-                          <LeafIcon className="h-4 w-4 text-emerald-600" />
-                          {t('dash.widget.crops_summary')}
-                      </h3>
-                      <button 
-                        onClick={() => setIsCropModalOpen(true)}
-                        className="px-3 py-1.5 bg-blue-50 text-blue-600 rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-blue-100 transition-all cursor-pointer"
-                      >
-                        {t('dash.crops.manage')}
-                      </button>
-                  </div>
+              <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full flex flex-col">
+                  <DashboardWidgetHeader
+                      icon={<LeafIcon className="h-5 w-5" />}
+                      title={t('dash.widget.crops_summary')}
+                      subtitle={`${crops.length} ${isKa ? 'კულტურა' : 'crops'}`}
+                      tone="emerald"
+                      rightSlot={
+                          <button
+                              type="button"
+                              onClick={() => setIsCropModalOpen(true)}
+                              className="px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold hover:bg-emerald-100 transition-all cursor-pointer"
+                          >
+                              {t('dash.crops.manage')}
+                          </button>
+                      }
+                  />
                   <div className="space-y-3 overflow-y-auto flex-1 min-h-0 custom-scrollbar pr-2">
                       {crops.map(c => (
                           <div key={c.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
@@ -1503,7 +1519,18 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                   </div>
               </div>
           );
-          default: return <div className="bg-white p-6 rounded-[2.5rem] border shadow-sm text-slate-400 font-black uppercase text-[10px] tracking-widest text-center py-20">{widget.title || 'Widget'}</div>;
+          default: return (
+              <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] border border-[#DCE7E1] dark:border-[#244033] shadow-sm h-full flex flex-col">
+                  <DashboardWidgetHeader
+                      icon={<LayoutGrid className="h-5 w-5" />}
+                      title={widget.title || 'Widget'}
+                      tone="slate"
+                  />
+                  <div className="flex-1 flex items-center justify-center text-xs font-medium text-slate-400 py-8">
+                      {widget.title || 'Widget'}
+                  </div>
+              </div>
+          );
       }
   };
 

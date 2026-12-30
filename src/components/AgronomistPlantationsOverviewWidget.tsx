@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Sprout, MapPin, ClipboardList, Beaker, ArrowRight, CheckCircle2, Layers } from 'lucide-react';
 import type { Crop, Membership, NutritionPlan, Organization, PlantationFeature, User, WorkAssignment } from '../types';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 interface AgronomistPlantationsOverviewWidgetProps {
     currentUser: User | null | undefined;
@@ -121,41 +122,37 @@ export const AgronomistPlantationsOverviewWidget: React.FC<AgronomistPlantations
     return (
         <section
             aria-label={isKa ? 'აგრონომის პლანტაციების მიმოხილვა' : 'Agronomist Multi-Plantation Overview'}
-            className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs"
+            className="bg-white dark:bg-[#14271F] rounded-2xl border border-[#DCE7E1] dark:border-[#244033] p-4 sm:p-6 shadow-xs"
         >
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
-                <div>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-                        {isKa ? 'აგრონომის მულტი-პლანტაციის პანელი · მხოლოდ აგრო-მონაცემები' : 'Agronomist Multi-Plantation View · Agronomy Data Only'}
-                    </p>
-                    <h3 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight mt-0.5">
-                        {isKa ? 'მიმაგრებული პლანტაციები და აგრო-სტატუსი' : 'Assigned Plantations & Field Status'}
-                    </h3>
-                </div>
-
-                {/* Aggregate KPI Strip (tabular-nums, unboxed hairline separators) */}
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600">
-                    <div>
-                        <span className="text-slate-400 mr-1.5">{isKa ? 'მეურნეობები' : 'Farms'}</span>
-                        <span className="font-mono font-bold text-slate-900 tabular-nums">{totals.plantations}</span>
+            <DashboardWidgetHeader
+                icon={<Sprout className="w-5 h-5" />}
+                title={isKa ? 'მიმაგრებული პლანტაციები და აგრო-სტატუსი' : 'Assigned Plantations & Field Status'}
+                subtitle={isKa ? 'აგრონომის მულტი-პლანტაციის პანელი · მხოლოდ აგრო-მონაცემები' : 'Agronomist Multi-Plantation View · Agronomy Data Only'}
+                tone="emerald"
+                rightSlot={
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-[#94B2A3]">
+                        <div>
+                            <span className="text-slate-400 mr-1.5">{isKa ? 'მეურნეობები' : 'Farms'}</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">{totals.plantations}</span>
+                        </div>
+                        <span className="text-slate-200 dark:text-slate-700">·</span>
+                        <div>
+                            <span className="text-slate-400 mr-1.5">{isKa ? 'ფართობი' : 'Area'}</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">{totals.areaHa} {isKa ? 'ჰა' : 'ha'}</span>
+                        </div>
+                        <span className="text-slate-200 dark:text-slate-700">·</span>
+                        <div>
+                            <span className="text-slate-400 mr-1.5">{isKa ? 'კვების გეგმები' : 'Plans'}</span>
+                            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">{totals.plans}</span>
+                        </div>
+                        <span className="text-slate-200 dark:text-slate-700">·</span>
+                        <div>
+                            <span className="text-slate-400 mr-1.5">{isKa ? 'დავალებები' : 'Tasks'}</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">{totals.tasks}</span>
+                        </div>
                     </div>
-                    <span className="text-slate-200">·</span>
-                    <div>
-                        <span className="text-slate-400 mr-1.5">{isKa ? 'ფართობი' : 'Area'}</span>
-                        <span className="font-mono font-bold text-slate-900 tabular-nums">{totals.areaHa} {isKa ? 'ჰა' : 'ha'}</span>
-                    </div>
-                    <span className="text-slate-200">·</span>
-                    <div>
-                        <span className="text-slate-400 mr-1.5">{isKa ? 'კვების გეგმები' : 'Plans'}</span>
-                        <span className="font-mono font-bold text-emerald-700 tabular-nums">{totals.plans}</span>
-                    </div>
-                    <span className="text-slate-200">·</span>
-                    <div>
-                        <span className="text-slate-400 mr-1.5">{isKa ? 'დავალებები' : 'Tasks'}</span>
-                        <span className="font-mono font-bold text-slate-900 tabular-nums">{totals.tasks}</span>
-                    </div>
-                </div>
-            </div>
+                }
+            />
 
             {summaries.length === 0 ? (
                 <div className="py-8 text-center text-sm text-slate-500">

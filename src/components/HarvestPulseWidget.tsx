@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { SacredGeometryCardOverlay } from './common/SacredGeometryVisuals';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 export interface HarvestPulseWidgetProps {
     events?: HarvestEvent[];
@@ -67,26 +68,12 @@ export const HarvestPulseWidget: React.FC<HarvestPulseWidgetProps> = ({
         <div className="group relative overflow-hidden bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] hover:border-[#d4a03a] dark:hover:border-[#f0bd52] transition-all duration-300 h-full flex flex-col justify-between">
             <SacredGeometryCardOverlay accentGolden variant="panel" />
             <div className="relative z-10">
-                {/* Header */}
-                <div className="flex justify-between items-start mb-4">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                {t('dash.widget.harvest_pulse')}
-                            </h3>
-                            <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-orange-100 text-orange-800 border border-orange-200">
-                                {t('harvest_widget.live_telemetry')}
-                            </span>
-                        </div>
-                        <p className="text-xl font-black text-slate-800 tracking-tight mt-0.5">
-                            {t('harvest_widget.season_total').replace('{count}', stats.totalSeasonKg.toLocaleString())}
-                        </p>
-                    </div>
-
-                    <div className="p-3 bg-orange-50 rounded-2xl border border-orange-100 text-orange-600">
-                        <Tractor size={20} />
-                    </div>
-                </div>
+                <DashboardWidgetHeader
+                    icon={<Tractor size={20} />}
+                    title={t('dash.widget.harvest_pulse')}
+                    subtitle={t('harvest_widget.season_total').replace('{count}', stats.totalSeasonKg.toLocaleString())}
+                    tone="orange"
+                />
 
                 {/* Top Metrics Banner */}
                 <div className="grid grid-cols-2 gap-2.5 mb-4">

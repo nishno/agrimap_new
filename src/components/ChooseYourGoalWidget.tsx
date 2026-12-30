@@ -11,6 +11,7 @@ import { createPersistedJoinRequest, useJoinRequests } from '../worker/joinReque
 import { toast } from 'sonner';
 import { useLanguage } from '../contexts/LanguageContext';
 import { SacredGeometryCardOverlay } from './common/SacredGeometryVisuals';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 export interface ChooseYourGoalWidgetProps {
     currentUser?: User | null;
@@ -127,28 +128,12 @@ export const ChooseYourGoalWidget: React.FC<ChooseYourGoalWidgetProps> = ({
             <SacredGeometryCardOverlay variant="panel" />
 
             <div className="relative z-10 min-w-0">
-                {/* Header with Title & Goal Badges */}
-                <div className="flex items-start justify-between gap-2.5 mb-4 min-w-0">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-[#193127] border border-emerald-100 dark:border-[#2B4B3C] flex items-center justify-center text-emerald-700 dark:text-emerald-300 shrink-0">
-                            <BuildingStorefrontIcon size={18} />
-                        </div>
-                        <div className="min-w-0">
-                            <h3 className="text-xs font-bold text-slate-900 dark:text-[#EFF7F3] tracking-tight truncate">
-                                {t('dash.widget.choose_goal')}
-                            </h3>
-                            <p className="text-[11px] font-medium text-slate-500 dark:text-[#8CA89A] truncate">
-                                {t('goal.subtitle')}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="px-2 py-0.5 bg-emerald-50 dark:bg-[#193127] text-emerald-800 dark:text-emerald-300 rounded-lg text-[10px] font-semibold border border-emerald-200 dark:border-[#2B4B3C] whitespace-nowrap">
-                            {currentUser?.primaryGoal?.replace('_', ' ') || 'Goal Hub'}
-                        </span>
-                    </div>
-                </div>
+                <DashboardWidgetHeader
+                    icon={<BuildingStorefrontIcon size={20} />}
+                    title={t('dash.widget.choose_goal')}
+                    subtitle={t('goal.subtitle')}
+                    tone="emerald"
+                />
 
                 {/* Goal Selector Switcher Tabs */}
                 <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-50 dark:bg-[#0F1F18] rounded-xl border border-slate-200/80 dark:border-[#244033] mb-4">

@@ -67,7 +67,7 @@ import {
   Shield
 } from 'lucide-react';
 import { getEffectiveUserAiQuota, isUnlimitedPrivilegeUser } from '../services/geminiService';
-import { AgriMapAppIcon } from './common/SacredGeometryVisuals';
+import { AGRIMAP_LOGO_URL, AgriMapAppIcon, AgriMapLogo } from './common/SacredGeometryVisuals';
 
 interface HeaderProps {
   currentUser: User | null;
@@ -395,8 +395,8 @@ const Header: React.FC<HeaderProps> = ({
               onClick={onOpenHomepage}
               className="min-h-0 py-1 inline-flex items-center gap-1.5 font-extrabold text-[#113b22] dark:text-[#e8f4ed] text-sm tracking-tight shrink-0 cursor-pointer whitespace-nowrap"
             >
-              <AgriMapAppIcon sizeClass="w-7 h-7" roundedClass="rounded-lg" />
-              <span translate="no" className="notranslate">
+              <AgriMapAppIcon sizeClass="w-8 h-8" roundedClass="rounded-lg" />
+              <span translate="no" className="notranslate text-[15px]">
                 Agri<span className="text-[#c58f2b] dark:text-[#eab308]">Map</span>
               </span>
             </button>
@@ -561,27 +561,47 @@ const Header: React.FC<HeaderProps> = ({
           onClick={() => setIsMobileSheetOpen(false)}
         >
           <div
-            className={`rounded-t-3xl border-t px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3 max-h-[84dvh] overflow-y-auto ${
+            className={`relative overflow-hidden rounded-t-3xl border-t px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3 max-h-[84dvh] overflow-y-auto ${
               isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
             }`}
             onClick={e => e.stopPropagation()}
           >
-            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto" />
+            {/* Subtle AgriMap logo watermark background inside collapsible mobile menu */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden"
+            >
+              <img
+                src={AGRIMAP_LOGO_URL}
+                alt=""
+                referrerPolicy="no-referrer"
+                className={`w-[240px] max-w-[75%] h-auto object-contain ${
+                  isDark ? 'opacity-[0.065]' : 'opacity-[0.085] mix-blend-multiply'
+                }`}
+              />
+            </div>
 
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold truncate">
-                  {!isGuest ? currentUser?.name : isKa ? 'სტუმრის რეჟიმი' : 'Guest Mode'}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  {activeOrgName || (isKa ? 'პირადი ანგარიში' : 'Personal Account')}
-                  {currentUserRole ? ` · ${currentUserRole}` : ''}
-                </p>
+            <div className="relative z-10 w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto" />
+
+            <div className="relative z-10 flex items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 overflow-hidden p-0.5 ${isDark ? 'bg-white/95 ring-1 ring-[#d4a03a]/50' : ''}`}>
+                  <AgriMapLogo className={`w-full h-full object-contain ${!isDark ? 'mix-blend-multiply' : ''}`} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold truncate">
+                    {!isGuest ? currentUser?.name : isKa ? 'სტუმრის რეჟიმი' : 'Guest Mode'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {activeOrgName || (isKa ? 'პირადი ანგარიში' : 'Personal Account')}
+                    {currentUserRole ? ` · ${currentUserRole}` : ''}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsMobileSheetOpen(false)}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -906,7 +926,7 @@ const Header: React.FC<HeaderProps> = ({
                     : 'bg-[#F4F7F5] border-[#D6E3DC] text-[#14261E] hover:border-emerald-500 hover:bg-emerald-50/60'
               }`}
             >
-              <AgriMapAppIcon sizeClass="w-5 h-5" roundedClass="rounded-md" />
+              <AgriMapAppIcon sizeClass="w-6 h-6" roundedClass="rounded-md" />
               <span className="truncate max-w-[180px]">
                 {activeModuleTitle || (isKa ? 'დაფა' : 'Dashboard')}
               </span>

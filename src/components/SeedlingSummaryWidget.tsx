@@ -10,6 +10,7 @@ import {
     Layers, CheckCircle2, AlertTriangle, XCircle, RefreshCw 
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 export interface SeedlingSummaryWidgetProps {
     features: PlantationFeature[];
@@ -169,28 +170,14 @@ export const SeedlingSummaryWidget: React.FC<SeedlingSummaryWidgetProps> = ({
     const varietiesList = Object.entries(seedlingData.varietyCounts);
 
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full flex flex-col justify-between">
             <div>
-                {/* Header */}
-                <div className="flex justify-between items-start mb-4">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                {t('dash.widget.seedling_summary')}
-                            </h3>
-                            <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                {seedlingData.survivalRate.toFixed(1)}% {t('seedling_widget.healthy')}
-                            </span>
-                        </div>
-                        <p className="text-xl font-black text-slate-800 tracking-tight mt-0.5">
-                            {t('seedling_widget.verified_seedlings', { count: seedlingData.totalPlants.toLocaleString() })}
-                        </p>
-                    </div>
-
-                    <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-100 text-emerald-600">
-                        <Sprout size={20} />
-                    </div>
-                </div>
+                <DashboardWidgetHeader
+                    icon={<Sprout size={20} />}
+                    title={t('dash.widget.seedling_summary')}
+                    subtitle={`${t('seedling_widget.verified_seedlings', { count: seedlingData.totalPlants.toLocaleString() })} · ${seedlingData.survivalRate.toFixed(1)}% ${t('seedling_widget.healthy')}`}
+                    tone="teal"
+                />
 
                 {/* Health Overview Cards */}
                 <div className="grid grid-cols-3 gap-2.5 mb-4">

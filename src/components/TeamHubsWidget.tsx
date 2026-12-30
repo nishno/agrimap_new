@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLanguage } from '../contexts/LanguageContext';
+import { DashboardWidgetHeader } from './common/DashboardWidgetHeader';
 
 export interface TeamHubsWidgetProps {
     employees?: Employee[];
@@ -52,37 +53,25 @@ export const TeamHubsWidget: React.FC<TeamHubsWidgetProps> = ({
     ];
 
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] h-full flex flex-col justify-between">
             <div>
-                {/* Header */}
-                <div className="flex justify-between items-start mb-4">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t('dash.widget.team_hubs')}</h3>
-                            <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-blue-100 text-blue-700 border border-blue-200">
-                                {t('team_widget.live_radio')}
-                            </span>
-                        </div>
-                        <p className="text-xl font-black text-slate-800 tracking-tight mt-0.5">
-                            {t('team_widget.on_duty_count', { count: String(employees.length || 8) })}
-                        </p>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
+                <DashboardWidgetHeader
+                    icon={<Users size={20} />}
+                    title={t('dash.widget.team_hubs')}
+                    subtitle={t('team_widget.on_duty_count', { count: String(employees.length || 8) })}
+                    tone="blue"
+                    rightSlot={
                         <button
                             type="button"
                             onClick={handleOpenIntercomChat}
-                            className="p-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-2xl border border-indigo-100 transition-all cursor-pointer flex items-center gap-1 text-[10px] font-black uppercase tracking-wider group"
+                            className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl border border-indigo-200/80 transition-all cursor-pointer flex items-center gap-1.5 text-[10px] font-bold group"
                             title="Open Intercom Chat Pop-up"
                         >
-                            <MessageSquare size={16} className="group-hover:scale-110 transition-transform text-indigo-600" />
+                            <MessageSquare size={14} className="group-hover:scale-110 transition-transform text-indigo-600" />
                             <span className="hidden sm:inline">Intercom</span>
                         </button>
-                        <div className="p-2.5 bg-blue-50 rounded-2xl border border-blue-100 text-blue-600">
-                            <Users size={18} />
-                        </div>
-                    </div>
-                </div>
+                    }
+                />
 
                 {/* Quick Call, Radio & Intercom Pop-up Bar */}
                 <div className="grid grid-cols-3 gap-2 mb-3">
