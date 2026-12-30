@@ -12,6 +12,7 @@ import { safeStorage } from '../services/storageService';
 import { DEFAULT_COMPANIES } from '../hooks/useFirebaseData';
 import { LanguageSwitch } from '../local/EntryControls';
 import CreateOrganizationModal from './CreateOrganizationModal';
+import { AgriMapLogo } from './common/SacredGeometryVisuals';
 
 const isGmailAddress = (email: string): boolean => {
   const clean = (email || '').trim().toLowerCase();
@@ -845,13 +846,18 @@ const RegistrationModal: React.FC<RegistrationModalProps> = ({
           // PUBLIC VISITOR VIEW - Registration & Email Signup
           <>
             <div className="px-4 py-3.5 sm:px-6 sm:py-5 border-b bg-gray-50/60 flex items-start sm:items-center justify-between gap-2 shrink-0">
-                <div className="min-w-0">
-                    <h2 className="text-lg sm:text-2xl font-black text-slate-800 uppercase tracking-tight leading-tight">
-                      {t('reg.create_account')}
-                    </h2>
-                    <p className="text-[10px] sm:text-[11px] font-bold text-slate-400 mt-0.5 leading-snug">
-                      {t('reg.start_journey')}
-                    </p>
+                <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-2xl bg-white border border-[#d4a03a]/40 shadow-xs p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                      <AgriMapLogo className="w-full h-full object-contain" />
+                    </div>
+                    <div className="min-w-0">
+                        <h2 className="text-lg sm:text-2xl font-black text-[#113b22] uppercase tracking-tight leading-tight">
+                          {t('reg.create_account')}
+                        </h2>
+                        <p className="text-[10px] sm:text-[11px] font-bold text-slate-400 mt-0.5 leading-snug">
+                          {t('reg.start_journey')}
+                        </p>
+                    </div>
                 </div>
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <LanguageSwitch className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 rounded-xl bg-white text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer text-[11px] sm:text-xs font-semibold shadow-xs" />

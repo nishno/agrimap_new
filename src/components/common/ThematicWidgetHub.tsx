@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, ChevronRight, LayoutGrid, Lock } from 'lucide-react';
 import { useModuleSubNav } from '../../contexts/ModuleSubNavContext';
+import { SacredGeometryCardOverlay } from './SacredGeometryVisuals';
 
 export type ThematicTone =
     | 'emerald'
@@ -172,30 +173,26 @@ export const ThematicWidgetCard: React.FC<ThematicWidgetCardProps> = ({ item }) 
         <button
             type="button"
             onClick={item.onClick}
-            className={`group relative overflow-hidden text-left border rounded-2xl p-4 sm:p-5 flex flex-col justify-between min-h-[148px] sm:min-h-[164px] transition-all duration-150 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:shadow-md active:scale-[0.985] cursor-pointer ring-1 ring-inset ring-white/70 dark:ring-white/[0.04] ${styles.cardSurface}`}
+            className={`group relative overflow-hidden text-left border rounded-2xl p-4 sm:p-5 flex flex-col justify-between min-h-[148px] sm:min-h-[164px] transition-all duration-300 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-[#d4a03a] dark:hover:border-[#f0bd52] hover:ring-1 hover:ring-[#eab308]/40 dark:hover:ring-[#facc15]/45 hover:shadow-[0_14px_32px_-10px_rgba(212,160,58,0.34)] dark:hover:shadow-[0_16px_36px_-10px_rgba(234,179,8,0.36)] active:scale-[0.985] cursor-pointer ring-1 ring-inset ring-white/75 dark:ring-white/[0.04] backdrop-blur-xs ${styles.cardSurface}`}
         >
+            {/* Sacred Geometry Layer: Left Semicircles + Right Half Germ of Life + Golden Hover Illumination */}
+            <SacredGeometryCardOverlay geometry="germ" />
+
             {/* Subtle translucent thematic corner wash */}
             <div
                 aria-hidden="true"
-                className={`pointer-events-none absolute -right-8 -bottom-8 w-28 h-28 rounded-full blur-2xl transition-opacity duration-200 opacity-70 group-hover:opacity-100 ${styles.ambientGlow}`}
+                className={`pointer-events-none absolute -left-8 -bottom-8 w-24 h-24 rounded-full blur-2xl transition-opacity duration-300 opacity-55 group-hover:opacity-0 ${styles.ambientGlow}`}
             />
-            {/* Delicate translucent thematic icon silhouette in corner */}
-            <div
-                aria-hidden="true"
-                className={`pointer-events-none absolute -right-2 -bottom-2 scale-[2.6] opacity-90 transition-transform duration-200 group-hover:scale-[2.85] ${styles.watermarkTint}`}
-            >
-                {item.icon}
-            </div>
 
             <div className="relative z-10 flex items-start justify-between gap-2 w-full">
-                <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 backdrop-blur-xs ${styles.iconBox}`}>
+                <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 backdrop-blur-xs transition-all duration-300 group-hover:border-[#d4a03a]/70 group-hover:shadow-[0_0_14px_rgba(234,179,8,0.28)] ${styles.iconBox}`}>
                     {item.icon}
                 </div>
                 <div className="flex flex-col items-end text-right min-w-0">
                     <div className="flex items-center gap-1.5">
                         {item.locked && <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
                         {item.metric !== undefined && item.metric !== '' && (
-                            <span className="text-lg sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums leading-none">
+                            <span className="text-lg sm:text-2xl font-bold text-slate-900 dark:text-slate-100 group-hover:text-[#8f6310] dark:group-hover:text-[#fde68a] transition-colors duration-300 tabular-nums leading-none">
                                 {item.metric}
                             </span>
                         )}
@@ -209,10 +206,10 @@ export const ThematicWidgetCard: React.FC<ThematicWidgetCardProps> = ({ item }) 
             </div>
 
             <div className="relative z-10 mt-4 space-y-1 pr-2">
-                <p className={`text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug transition-colors ${styles.titleHover}`}>
+                <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-[#8c6010] dark:group-hover:text-[#fde047] leading-snug transition-colors duration-300">
                     {item.title}
                 </p>
-                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 leading-snug line-clamp-2">
+                <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300/85 leading-snug line-clamp-2">
                     {item.subtitle}
                 </p>
             </div>
@@ -242,7 +239,7 @@ export const ThematicWidgetHub: React.FC<ThematicWidgetHubProps> = ({
     topBanner
 }) => {
     return (
-        <div className="flex-1 overflow-y-auto h-full">
+        <div className="flower-of-life-bg flex-1 overflow-y-auto h-full">
             <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
                 {/* Clean Hub Header */}
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">

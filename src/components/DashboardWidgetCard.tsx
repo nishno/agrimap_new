@@ -6,11 +6,7 @@ import {
     ExternalLink, RotateCcw
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
-import {
-    useSmartAnchorPosition,
-    computeSafeDropdownPlacement,
-    type SmartAnchorSlot
-} from '../utils/smartCollisionLayout';
+import { computeSafeDropdownPlacement } from '../utils/smartCollisionLayout';
 
 interface DashboardWidgetCardProps {
     widget: DashboardWidget;
@@ -29,17 +25,6 @@ interface DashboardWidgetCardProps {
     onHideWidget?: (id: string) => void;
     children: React.ReactNode;
 }
-
-const RAIL_SLOT_PRIORITY: SmartAnchorSlot[] = [
-    'top-right',
-    'below-header-right',
-    'mid-right',
-    'bottom-right',
-    'outer-right-mid',
-    'top-left',
-    'mid-left',
-    'bottom-left',
-];
 
 export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
     widget,
@@ -60,7 +45,6 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
     const { t, language } = useLanguage();
     const isKa = language === 'ka';
     const cardRef = useRef<HTMLDivElement>(null);
-    const railRef = useRef<HTMLDivElement>(null);
     const menuTriggerRef = useRef<HTMLButtonElement>(null);
     const didResizeDragRef = useRef(false);
 
@@ -79,17 +63,9 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
     const heightPx = widget.heightPx && widget.heightPx > 0 ? widget.heightPx : undefined;
     const effectiveHeight = liveDragHeight ?? heightPx ?? null;
 
-    const { placement: railPlacement, style: railStyle, recalculate: recalculateRail } = useSmartAnchorPosition(
-        railRef,
-        cardRef,
-        [colSpan, effectiveHeight, isMenuOpen],
-        RAIL_SLOT_PRIORITY
-    );
-
     const dropdownPositionClass = useMemo(() => {
-        const horiz = menuPlacement.horizontal === 'right' ? 'left-full ml-2' : 'right-full mr-2';
-        const vert = menuPlacement.vertical === 'up' ? 'bottom-0' : 'top-0';
-        return `${horiz} ${vert}`;
+        const vert = menuPlacement.vertical === 'up' ? 'bottom-full mb-1.5' : 'top-full mt-1.5';
+        return `right-0 ${vert}`;
     }, [menuPlacement]);
 
     // 3-column responsive grid span (matches Dashboard grid: grid-cols-1 md:grid-cols-2 lg:grid-cols-3)
@@ -207,7 +183,6 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
             if (didResizeDragRef.current) {
                 onUpdateDimensions(widget.id, latestColSpan, hasVerticalChange ? latestHeight : heightPx);
             }
-            window.requestAnimationFrame(recalculateRail);
         };
 
         window.addEventListener('pointermove', onPointerMove);
@@ -247,12 +222,11 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
         setIsMenuOpen((prev) => {
             const next = !prev;
             if (next && menuTriggerRef.current) {
-                const preferredSide = railPlacement?.side === 'left' ? 'right' : 'left';
                 const safePos = computeSafeDropdownPlacement(
                     menuTriggerRef.current.getBoundingClientRect(),
-                    220,
-                    310,
-                    preferredSide
+                    224,
+                    330,
+                    'left'
                 );
                 setMenuPlacement(safePos);
             }
@@ -265,8 +239,6 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
             ref={cardRef}
             id={`dashboard-widget-${widget.id}`}
             data-dashboard-widget-id={widget.id}
-            onMouseEnter={recalculateRail}
-            onFocusCapture={recalculateRail}
             style={
                 effectiveHeight
                     ? { height: `${effectiveHeight}px` }
@@ -299,18 +271,15 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
                 </div>
             )}
 
-            {/* COMPACT VERTICAL 3-BUTTON RAIL: 1) X Hide, 2) 3-Dots Side Menu, 3) 6-Dots Easy Drag */}
+            {/* COMPACT TOP-RIGHT CORNER CONTROLS: Single ⋮ menu on tablet/mobile; compact horizontal [X ⋮ ::] on desktop hover */}
             <div
-                ref={railRef}
-                data-smart-floating="self"
-                style={railStyle}
-                className={`absolute z-30 flex flex-col items-center gap-0.5 bg-white/95 dark:bg-slate-900/95 hover:bg-white dark:hover:bg-slate-900 backdrop-blur-md p-1 rounded-xl shadow-lg border border-slate-200/90 dark:border-slate-700/90 transition-[opacity,top,left] duration-150 touch-manipulation ${
+                className={`absolute top-2.5 right-2.5 z-30 flex flex-row items-center gap-0.5 bg-white/90 dark:bg-slate-900/90 hover:bg-white dark:hover:bg-slate-900 backdrop-blur-md p-0.5 rounded-lg shadow-sm border border-slate-200/80 dark:border-slate-700/80 transition-opacity duration-150 touch-manipulation ${
                     isMenuOpen || isDragged
                         ? 'opacity-100'
-                        : 'opacity-90 lg:opacity-0 lg:group-hover/card:opacity-100 lg:focus-within:opacity-100'
+                        : 'opacity-80 lg:opacity-0 lg:group-hover/card:opacity-100 lg:focus-within:opacity-100'
                 }`}
             >
-                {/* 1. Hide / Remove from Dashboard (X) */}
+                {/* 1. Hide / Remove from Dashboard (X) — Desktop quick shortcut (also inside ⋮ menu for mobile/tablet) */}
                 {onHideWidget && (
                     <button
                         type="button"
@@ -321,13 +290,13 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
                         }}
                         title={isKa ? 'დაშბორდიდან გაქრობა' : 'Hide from dashboard'}
                         aria-label={isKa ? 'დაშბორდიდან გაქრობა' : 'Hide from dashboard'}
-                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
+                        className="hidden lg:flex w-6 h-6 min-h-0 items-center justify-center rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                     >
-                        <X size={14} />
+                        <X size={13} />
                     </button>
                 )}
 
-                {/* 2. 3-Dots Side Popover (1x/2x/3x, Up/Down/Top, Open in Big Window, Go to Module) */}
+                {/* 2. 3-Dots Popover Menu (Width, Move, Open Window, Go to Module, Hide) */}
                 <div className="relative">
                     <button
                         ref={menuTriggerRef}
@@ -336,13 +305,13 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
                         title={isKa ? 'პარამეტრები (ზომა, გადაადგილება, მოდული)' : 'Widget options (size, move, module)'}
                         aria-label={isKa ? 'ვიჯეტის პარამეტრები' : 'Widget options'}
                         aria-expanded={isMenuOpen}
-                        className={`w-7 h-7 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                        className={`w-6 h-6 min-h-0 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
                             isMenuOpen
                                 ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
                         }`}
                     >
-                        <MoreVertical size={14} />
+                        <MoreVertical size={13} />
                     </button>
 
                     {isMenuOpen && (
@@ -473,12 +442,31 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
                                         <span>{isKa ? 'ავტო-სიმაღლე' : 'Reset Auto Height'}</span>
                                     </button>
                                 )}
+
+                                {/* Hide Widget (accessible on mobile & tablet from ⋮ menu) */}
+                                {onHideWidget && (
+                                    <>
+                                        <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setIsMenuOpen(false);
+                                                onHideWidget(widget.id);
+                                            }}
+                                            className="w-full flex items-center gap-2 px-2.5 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 rounded-xl transition-colors cursor-pointer"
+                                        >
+                                            <X size={14} className="shrink-0" />
+                                            <span>{isKa ? 'დაშბორდიდან გაქრობა' : 'Hide Widget'}</span>
+                                        </button>
+                                    </>
+                                )}
                             </div>
                         </>
                     )}
                 </div>
 
-                {/* 3. 6-Dots Drag Handle — Grab & move smoothly to ANY spot on Dashboard */}
+                {/* 3. 6-Dots Drag Handle — Desktop quick drag (mobile/tablet uses Up/Down/Top in ⋮ menu) */}
                 <div
                     role="button"
                     tabIndex={0}
@@ -488,13 +476,13 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
                     }}
                     title={isKa ? 'დააჭირეთ და გადაიტანეთ ნებისმიერ ადგილას დაშბორდზე' : 'Hold and drag anywhere on dashboard'}
                     aria-label={isKa ? 'ვიჯეტის გადატანა' : 'Drag widget'}
-                    className={`w-7 h-7 flex items-center justify-center rounded-lg cursor-grab active:cursor-grabbing touch-none select-none transition-colors ${
+                    className={`hidden lg:flex w-6 h-6 min-h-0 items-center justify-center rounded-md cursor-grab active:cursor-grabbing touch-none select-none transition-colors ${
                         isDragged
                             ? 'bg-emerald-600 text-white shadow-xs'
                             : 'text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/15'
                     }`}
                 >
-                    <GripVertical size={15} />
+                    <GripVertical size={13} />
                 </div>
             </div>
 

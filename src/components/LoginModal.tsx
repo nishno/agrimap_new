@@ -3,6 +3,7 @@ import type { User } from '../types';
 import { XIcon, AlertTriangleIcon, ShieldCheckIcon } from './Icons';
 import { LanguageSwitch } from '../local/EntryControls';
 import { useLanguage } from '../contexts/LanguageContext';
+import { AgriMapLogo } from './common/SacredGeometryVisuals';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -142,13 +143,18 @@ const LoginModal: React.FC<LoginModalProps> = ({
       >
         {/* Top Header */}
         <div className="px-4 py-3.5 sm:px-6 sm:py-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5 bg-white shrink-0">
-          <div className="min-w-0">
-            <h2 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight leading-tight">
-              {isKa ? 'ანგარიშზე წვდომა' : 'Account Access'}
-            </h2>
-            <p className="text-[11px] font-medium text-slate-400 mt-0.5">
-              {isKa ? 'შედით თქვენს სამუშაო სივრცეში' : 'Log in to your workspace'}
-            </p>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-white border border-[#d4a03a]/40 shadow-xs p-1 flex items-center justify-center shrink-0 overflow-hidden">
+              <AgriMapLogo className="w-full h-full object-contain" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-2xl font-black text-[#113b22] tracking-tight leading-tight">
+                {isKa ? 'ანგარიშზე წვდომა' : 'Account Access'}
+              </h2>
+              <p className="text-[11px] font-medium text-slate-500 mt-0.5">
+                {isKa ? 'შედით თქვენს AgriMap სამუშაო სივრცეში' : 'Log in to your AgriMap workspace'}
+              </p>
+            </div>
           </div>
           
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

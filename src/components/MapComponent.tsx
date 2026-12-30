@@ -4,7 +4,7 @@ import L from 'leaflet';
 import 'leaflet-editable';
 import { toast } from 'sonner';
 import { useLanguage } from '../contexts/LanguageContext';
-import type { PlantationFeature, ActiveDrawingTool, FeatureType, Layer, AreaPlantationFeature, LinePlantationFeature, SeedlingPlantationFeature, SeedlingCondition, NotePlantationFeature, Template, User, OperationalLog, HarvestLog, Crop } from '../types';
+import type { PlantationFeature, ActiveDrawingTool, FeatureType, Layer, AreaPlantationFeature, LinePlantationFeature, SeedlingPlantationFeature, SeedlingCondition, NotePlantationFeature, Template, User, OperationalLog, HarvestLog, Crop, WorkAssignment } from '../types';
 import { isValidCoordinate } from '../types';
 import { SearchIcon, XIcon, LeafIcon, TractorIcon, ChevronRightIcon, TagIcon, MapPinIcon } from './Icons';
 import { GripHorizontal, PenTool } from 'lucide-react';
@@ -13,6 +13,7 @@ import type { LiveMapShowcase } from './FloatingCommunicationHub';
 import { safeStorage } from '../services/storageService';
 import type { PlantationCamera, DroneFlightMission } from '../types/hardwareContract';
 import { computeFovConePolygon, computeBlindZonePolygon, computeBlindZoneDistanceM } from '../utils/cameraGeospatial';
+import { isTaskAreaFeature, getTaskVisualStyle, getWorkerActionLabel, detectContainingSector, type TaskAreaCategory } from '../utils/taskMapStyles';
 
 // Fix for default icon issue
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -191,6 +192,243 @@ const createSeedlingIcon = (condition: SeedlingCondition, isSelected: boolean) =
     }
     return icon;
 };
+
+/**
+ * High-performance Canvas layer for rendering hundreds or thousands of seedlings
+ * with viewport culling & zoom-based LOD so tablets stay responsive at 60 FPS.
+ */
+interface MapPaneRenderers {
+    boundarySvg: L.SVG;
+    sectorSvg: L.SVG;
+    taskSvg: L.SVG;
+    trenchSvg: L.SVG;
+    seedlingCanvas: L.Canvas;
+}
+
+const MapPanesInitializer: React.FC<{
+    prioritizeTasks?: boolean;
+    onReady: (map: L.Map, renderers: MapPaneRenderers) => void;
+}> = ({ prioritizeTasks = false, onReady }) => {
+    const map = useMap();
+    const onReadyRef = useRef(onReady);
+    onReadyRef.current = onReady;
+    const renderersRef = useRef<MapPaneRenderers | null>(null);
+
+    useEffect(() => {
+        if (!map) return;
+
+        const ensurePane = (name: string, zIndex: number, pointerEventsNone = true) => {
+            let pane = map.getPane(name);
+            if (!pane) {
+                pane = map.createPane(name);
+            }
+            pane.style.zIndex = String(zIndex);
+            if (pointerEventsNone) {
+                pane.style.pointerEvents = 'none';
+            }
+            return pane;
+        };
+
+        ensurePane('boundaryPane', 405, true);
+        ensurePane('sectorPane', 415, true);
+        ensurePane('trenchPane', prioritizeTasks ? 425 : 435, true);
+        ensurePane('taskPane', prioritizeTasks ? 438 : 426, true);
+        ensurePane('seedlingPane', 445, true);
+
+        if (!renderersRef.current) {
+            renderersRef.current = {
+                boundarySvg: L.svg({ pane: 'boundaryPane', padding: 0.5 }),
+                sectorSvg: L.svg({ pane: 'sectorPane', padding: 0.5 }),
+                taskSvg: L.svg({ pane: 'taskPane', padding: 0.5 }),
+                trenchSvg: L.svg({ pane: 'trenchPane', padding: 0.5 }),
+                seedlingCanvas: L.canvas({ pane: 'seedlingPane', padding: 0.4, tolerance: 8 }),
+            };
+        }
+
+        onReadyRef.current(map, renderersRef.current);
+    }, [map, prioritizeTasks]);
+
+    return null;
+};
+
+const SeedlingCanvasLayer: React.FC<{
+    layerGroup: L.LayerGroup | null;
+    seedlingFeatures: PlantationFeature[];
+    selectedFeatureIds: string[];
+    highlightedFeatureIds: string[];
+    editingGeometryId?: string | null;
+    canvasRenderer?: L.Canvas | null;
+    onPriorityClick?: () => void;
+    onSelectFeature: (id: string | null, options?: { event?: MouseEvent; fromPanel?: boolean }) => void;
+    onContextMenuFeature?: (feature: PlantationFeature, screenPoint: { x: number; y: number }, coordinates?: { lat: number; lng: number }) => void;
+}> = React.memo(({
+    layerGroup,
+    seedlingFeatures,
+    selectedFeatureIds,
+    highlightedFeatureIds,
+    editingGeometryId,
+    canvasRenderer,
+    onPriorityClick,
+    onSelectFeature,
+    onContextMenuFeature
+}) => {
+    const map = useMap();
+    const rendererRef = useRef<L.Canvas | null>(null);
+    const selectRef = useRef(onSelectFeature);
+    const contextRef = useRef(onContextMenuFeature);
+    const priorityClickRef = useRef(onPriorityClick);
+    selectRef.current = onSelectFeature;
+    contextRef.current = onContextMenuFeature;
+    priorityClickRef.current = onPriorityClick;
+
+    const [viewportTick, setViewportTick] = useState(0);
+
+    // Pre-parse valid coordinates once per feature list change
+    const parsedSeedlings = useMemo(() => {
+        const list: { feature: SeedlingPlantationFeature; lat: number; lng: number }[] = [];
+        for (let i = 0; i < seedlingFeatures.length; i++) {
+            const f = seedlingFeatures[i] as SeedlingPlantationFeature;
+            const pt = parseGeometry(f.geometry);
+            if (isLatLngValid(pt)) {
+                list.push({ feature: f, lat: Number(pt[0]), lng: Number(pt[1]) });
+            }
+        }
+        return list;
+    }, [seedlingFeatures]);
+
+    useEffect(() => {
+        if (!map) return;
+        let rafId = 0;
+        const scheduleRefresh = () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(() => {
+                setViewportTick(v => v + 1);
+            });
+        };
+        map.on('moveend zoomend resize', scheduleRefresh);
+        return () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            map.off('moveend zoomend resize', scheduleRefresh);
+        };
+    }, [map]);
+
+    useEffect(() => {
+        if (!map || !layerGroup) return;
+        if (!canvasRenderer && !rendererRef.current) {
+            rendererRef.current = L.canvas({ padding: 0.4, tolerance: 8 });
+        }
+        const renderer = canvasRenderer || rendererRef.current!;
+
+        layerGroup.clearLayers();
+        if (parsedSeedlings.length === 0) return;
+
+        const bounds = map.getBounds().pad(0.2);
+        const zoom = map.getZoom();
+        const selectedSet = new Set(selectedFeatureIds);
+        const highlightedSet = new Set(highlightedFeatureIds);
+
+        const inViewport: typeof parsedSeedlings = [];
+        const priorityItems: typeof parsedSeedlings = [];
+
+        for (let i = 0; i < parsedSeedlings.length; i++) {
+            const item = parsedSeedlings[i];
+            if (editingGeometryId && item.feature.id === editingGeometryId) continue;
+            if (selectedSet.has(item.feature.id) || highlightedSet.has(item.feature.id)) {
+                priorityItems.push(item);
+                continue;
+            }
+            if (bounds.contains([item.lat, item.lng])) {
+                inViewport.push(item);
+            }
+        }
+
+        // Adaptive cap to keep tablet frames smooth even when zoomed far out over huge farms
+        const maxRegularMarkers = zoom < 15 ? 450 : zoom < 17 ? 1400 : 3200;
+        const stride = inViewport.length > maxRegularMarkers ? Math.ceil(inViewport.length / maxRegularMarkers) : 1;
+        const baseRadius = zoom >= 20 ? 6.5 : zoom >= 18 ? 5 : zoom >= 16 ? 3.8 : 2.8;
+        const baseWeight = zoom >= 18 ? 1.5 : 0.75;
+        const enableTooltip = zoom >= 18;
+
+        const addCanvasDot = (
+            item: { feature: SeedlingPlantationFeature; lat: number; lng: number },
+            isSelected: boolean,
+            isHighlighted: boolean
+        ) => {
+            const f = item.feature;
+            const condition = f.condition || 'Good';
+            const fillColor = seedlingColors[condition] || '#10b981';
+
+            const marker = L.circleMarker([item.lat, item.lng], {
+                renderer,
+                radius: isSelected ? Math.max(8, baseRadius + 2) : isHighlighted ? Math.max(7, baseRadius + 1.5) : baseRadius,
+                color: isSelected ? '#ef4444' : isHighlighted ? '#3b82f6' : '#ffffff',
+                weight: isSelected ? 3 : isHighlighted ? 2.5 : baseWeight,
+                fillColor,
+                fillOpacity: 0.95,
+                interactive: true,
+                bubblingMouseEvents: false,
+                ...({ id: f.id } as any)
+            });
+
+            marker.on('click', (e: L.LeafletMouseEvent) => {
+                priorityClickRef.current?.();
+                L.DomEvent.stopPropagation(e);
+                if (e.originalEvent) {
+                    L.DomEvent.stopPropagation(e.originalEvent);
+                }
+                selectRef.current(f.id, { event: e.originalEvent });
+            });
+
+            marker.on('contextmenu', (e: L.LeafletMouseEvent) => {
+                priorityClickRef.current?.();
+                L.DomEvent.stopPropagation(e);
+                if (e.originalEvent) {
+                    L.DomEvent.stopPropagation(e.originalEvent);
+                    e.originalEvent.preventDefault();
+                }
+                selectRef.current(f.id, { event: e.originalEvent });
+                if (contextRef.current && e.originalEvent) {
+                    contextRef.current(
+                        f,
+                        { x: e.originalEvent.clientX, y: e.originalEvent.clientY },
+                        { lat: item.lat, lng: item.lng }
+                    );
+                }
+            });
+
+            if (enableTooltip || isSelected) {
+                const safeName = escapeHtml(f.name || 'Seedling');
+                const safeVariety = f.cropVariety ? escapeHtml(f.cropVariety) : '';
+                const html = `<div style="font-weight:700;font-size:10px;line-height:1.25;">${safeName}${safeVariety ? `<div style="color:#34d399;font-size:9px;margin-top:2px;">${safeVariety}</div>` : ''}</div>`;
+                marker.bindTooltip(html, {
+                    direction: 'top',
+                    offset: [0, -8],
+                    opacity: 0.96,
+                    className: 'bg-slate-900/95 text-white border border-slate-700 shadow-lg rounded-lg px-2 py-1'
+                });
+            }
+
+            layerGroup.addLayer(marker);
+        };
+
+        for (let i = 0; i < inViewport.length; i += stride) {
+            addCanvasDot(inViewport[i], false, false);
+        }
+
+        for (let i = 0; i < priorityItems.length; i++) {
+            const p = priorityItems[i];
+            addCanvasDot(p, selectedSet.has(p.feature.id), highlightedSet.has(p.feature.id));
+        }
+    }, [map, layerGroup, canvasRenderer, parsedSeedlings, selectedFeatureIds, highlightedFeatureIds, editingGeometryId, viewportTick]);
+
+    useEffect(() => {
+        return () => {
+            layerGroup?.clearLayers();
+        };
+    }, [layerGroup]);
+
+    return null;
+});
 
 export const getMarkerColorAndPriority = (feature: any) => {
     const isCompleted = (feature as any).status === 'completed';
@@ -487,17 +725,17 @@ const TouchpadSmoothGuard: React.FC = () => {
   return null;
 };
 
-const CustomZoomControls: React.FC = () => {
+const CustomZoomControls: React.FC<{ topOffsetClass?: string }> = ({ topOffsetClass = 'top-14 right-2.5 sm:right-3' }) => {
   const map = useMap();
   return (
-    <div className="absolute top-16 right-3 md:right-4 z-[1001] flex flex-col bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-slate-200/90 overflow-hidden pointer-events-auto select-none">
+    <div className={`absolute ${topOffsetClass} z-[1001] flex flex-col bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-slate-200/90 overflow-hidden pointer-events-auto select-none`}>
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
           map.zoomIn();
         }}
-        className="w-8 h-8 hover:bg-slate-100 text-slate-800 active:text-blue-600 font-bold text-base flex items-center justify-center transition-colors cursor-pointer border-b border-slate-100"
+        className="w-8 h-8 min-h-0 hover:bg-slate-100 text-slate-800 active:text-blue-600 font-bold text-base flex items-center justify-center transition-colors cursor-pointer border-b border-slate-100"
         title="Zoom In (+)"
         aria-label="Zoom In"
       >
@@ -509,7 +747,7 @@ const CustomZoomControls: React.FC = () => {
           e.stopPropagation();
           map.zoomOut();
         }}
-        className="w-8 h-8 hover:bg-slate-100 text-slate-800 active:text-blue-600 font-bold text-base flex items-center justify-center transition-colors cursor-pointer"
+        className="w-8 h-8 min-h-0 hover:bg-slate-100 text-slate-800 active:text-blue-600 font-bold text-base flex items-center justify-center transition-colors cursor-pointer"
         title="Zoom Out (−)"
         aria-label="Zoom Out"
       >
@@ -1597,12 +1835,12 @@ export const FloatingSearch: React.FC<FloatingSearchProps> = ({ onSearch, planta
     return (
         <div className="flex flex-col items-center gap-2 w-full relative">
             <div className="flex items-center gap-1.5 bg-white/95 backdrop-blur-md p-1.5 rounded-2xl border border-slate-200 w-full shadow-lg" onMouseDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
-                <div className="flex-1 flex items-center bg-slate-50 rounded-xl px-2 py-1 border border-slate-100 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100 transition-all">
-                    <SearchIcon className="h-4 w-4 text-slate-400 mr-1.5 shrink-0" />
+                <div className="flex-1 min-w-0 flex items-center bg-slate-50 rounded-xl px-2 py-0.5 border border-slate-100 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-100 transition-all">
+                    <SearchIcon className="h-3.5 w-3.5 text-slate-400 mr-1.5 shrink-0" />
                     <input 
                         type="text" 
-                        placeholder={isKa ? 'ძიება: ადგილი, კოორდინატები...' : 'Search places or lat, lng...'} 
-                        className="bg-transparent border-none outline-none text-xs font-semibold text-slate-800 w-full py-1.5 placeholder-slate-400"
+                        placeholder={isKa ? 'ძიება: ადგილი, კოორდინატი...' : 'Search places or lat, lng...'} 
+                        className="bg-transparent border-none outline-none text-xs font-semibold text-slate-800 w-full py-1 min-h-0 placeholder-slate-400"
                         value={query}
                         onChange={e => setQuery(e.target.value)}
                         onKeyDown={e => e.key === 'Enter' && handleSearch()}
@@ -1610,18 +1848,20 @@ export const FloatingSearch: React.FC<FloatingSearchProps> = ({ onSearch, planta
                 </div>
                 {/* Search Action Button */}
                 <button 
+                    type="button"
                     onClick={handleSearch} 
                     disabled={loading || !query.trim()} 
-                    className="p-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-md active:scale-95 transition-all disabled:opacity-50 shrink-0"
+                    className="w-8 h-8 min-h-0 flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-sm active:scale-95 transition-all disabled:opacity-50 shrink-0 cursor-pointer"
                     title={isKa ? 'ლოკაციის / კოორდინატების ძიება' : 'Search Location / Coordinates'}
                 >
-                    {loading ? <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" /> : <SearchIcon className="h-3.5 h-3.5" />}
+                    {loading ? <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" /> : <SearchIcon className="h-3.5 w-3.5" />}
                 </button>
                 {/* Geolocation Button */}
                 <button 
+                    type="button"
                     onClick={handleLocateMe}
                     disabled={loading}
-                    className="p-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-md active:scale-95 transition-all shrink-0"
+                    className="w-8 h-8 min-h-0 flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer"
                     title={isKa ? 'ჩემს GPS ლოკაციაზე გადასვლა' : 'Fly to My Live Geolocation'}
                 >
                     <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1640,7 +1880,8 @@ const MapEventsHandler: React.FC<{
     onSetZoom?: (zoom: number) => void;
     onContextMenu?: (screenPoint: { x: number; y: number }, coordinates?: { lat: number; lng: number }) => void;
     onMapContextMenu?: (screenPoint: { x: number; y: number }, coordinates?: { lat: number; lng: number }) => void;
-}> = ({ onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu }) => {
+    lastPriorityClickRef?: React.MutableRefObject<number>;
+}> = ({ onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu, lastPriorityClickRef }) => {
     const map = useMap();
     const moveTimerRef = useRef<any>(null);
     const zoomTimerRef = useRef<any>(null);
@@ -1650,7 +1891,10 @@ const MapEventsHandler: React.FC<{
     callbacksRef.current = { onMapClick, onSetCenter, onSetZoom, onContextMenu, onMapContextMenu };
 
     useMapEvents({
-        click(e) { if (e && e.latlng && callbacksRef.current.onMapClick) callbacksRef.current.onMapClick(e.latlng); },
+        click(e) {
+            if (lastPriorityClickRef && performance.now() - lastPriorityClickRef.current < 80) return;
+            if (e && e.latlng && callbacksRef.current.onMapClick) callbacksRef.current.onMapClick(e.latlng);
+        },
         contextmenu(e) {
             if (e && e.originalEvent) {
                 e.originalEvent.preventDefault();
@@ -1914,12 +2158,18 @@ export interface MapComponentProps {
     onSelectCameraForLiveView?: (cam: PlantationCamera) => void;
     onSelectCameraForProperties?: (cam: PlantationCamera) => void;
     onUpdateCameraPosition?: (cameraId: string, lat: number, lng: number) => void;
+    workAssignments?: WorkAssignment[];
+    onTaskAreaAction?: (feature: PlantationFeature, updates: Partial<WorkAssignment & AreaPlantationFeature>) => void;
+    openPopupFeatureId?: string | null;
+    openPopupRequestKey?: number;
     customSlopes?: any[];
     showCumulativeCoverage?: boolean;
     droneMission?: DroneFlightMission | null;
     showDroneMissions?: boolean;
     onSelectDroneMissionForProperties?: () => void;
     simulatedDronePosition?: { lat: number; lng: number; heading: number } | null;
+    topLeftSlot?: React.ReactNode;
+    zoomTopOffsetClass?: string;
 }
 
 const MapComponentInner: React.FC<MapComponentProps> = (props) => {
@@ -1949,7 +2199,37 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
 
     // Local fallback bounds so map search and GPS Locate work in ALL modules even when parent omits onSetFlyToBounds
     const [localFlyToBounds, setLocalFlyToBounds] = useState<L.LatLngBoundsExpression | null>(null);
+    const [seedlingLayerGroup, setSeedlingLayerGroup] = useState<L.LayerGroup | null>(null);
+    const mapInstanceRef = useRef<L.Map | null>(null);
+    const layerRefsMapRef = useRef<Map<string, L.Layer>>(new Map());
+    const lastPriorityClickRef = useRef<number>(0);
+    const [mapRenderers, setMapRenderers] = useState<MapPaneRenderers | null>(null);
+    const handleMapPanesReady = useCallback((map: L.Map, renderers: MapPaneRenderers) => {
+        mapInstanceRef.current = map;
+        setMapRenderers(renderers);
+    }, []);
+    const markPriorityClick = useCallback(() => {
+        lastPriorityClickRef.current = performance.now();
+    }, []);
     const effectiveFlyToBounds = localFlyToBounds || flyToBounds;
+    const prioritizeTasksPane = appMode === 'tasks' || appMode === 'system';
+
+    // Programmatically open a feature's Leaflet Popup when selected from Registry Entries or Planner list
+    useEffect(() => {
+        const targetId = props.openPopupFeatureId;
+        if (!targetId) return;
+        const timer = window.setTimeout(() => {
+            const layer: any = layerRefsMapRef.current.get(targetId);
+            if (layer && typeof layer.openPopup === 'function') {
+                try {
+                    layer.openPopup();
+                } catch (_) {
+                    // ignore if layer is mid-unmount
+                }
+            }
+        }, 220);
+        return () => window.clearTimeout(timer);
+    }, [props.openPopupFeatureId, props.openPopupRequestKey]);
 
     const handleRequestFlyToBounds = useCallback((b: L.LatLngBoundsExpression | null) => {
         setLocalFlyToBounds(b);
@@ -2156,9 +2436,10 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
         });
     }, [allFeatures, props.layers]);
 
-    // Optimized bucketed features for ultra-fast rendering on tablets & mobile
-    const { areaFeatures, lineFeatures, seedlingFeatures, monitoringFeatures } = useMemo(() => {
-        const area: PlantationFeature[] = [];
+    // Optimized bucketed features: strictly separates Sectors/Boundaries from Task/Work Areas
+    const { sectorFeatures, taskAreaFeatures, lineFeatures, seedlingFeatures, monitoringFeatures } = useMemo(() => {
+        const sectors: PlantationFeature[] = [];
+        const taskAreas: PlantationFeature[] = [];
         const line: PlantationFeature[] = [];
         const seedling: PlantationFeature[] = [];
         const monitoring: PlantationFeature[] = [];
@@ -2167,7 +2448,11 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
             const f = filteredFeatures[i];
             const t = f.type;
             if (t === 'area' || t === 'sector' || t === 'boundary') {
-                area.push(f);
+                if (isTaskAreaFeature(f, props.workAssignments)) {
+                    taskAreas.push(f);
+                } else {
+                    sectors.push(f);
+                }
             } else if (t === 'line' || t === 'trench' || t === 'irrigation_line') {
                 line.push(f);
             } else if (t === 'seedling') {
@@ -2176,80 +2461,215 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                 monitoring.push(f);
             }
         }
-        return { areaFeatures: area, lineFeatures: line, seedlingFeatures: seedling, monitoringFeatures: monitoring };
-    }, [filteredFeatures]);
+        return { sectorFeatures: sectors, taskAreaFeatures: taskAreas, lineFeatures: line, seedlingFeatures: seedling, monitoringFeatures: monitoring };
+    }, [filteredFeatures, props.workAssignments]);
+
+    // Shared pixel-accurate hit test for Canvas-rendered seedlings so seedlingPane (pointer-events: none) never blocks polygons underneath
+    const findSeedlingAtLatLng = useCallback((latlng?: L.LatLng): SeedlingPlantationFeature | null => {
+        const mapInst = mapInstanceRef.current;
+        if (!mapInst || !latlng || seedlingFeatures.length === 0) return null;
+        const clickPt = mapInst.latLngToContainerPoint(latlng);
+        const maxPxSq = 9.5 * 9.5;
+        let closest: SeedlingPlantationFeature | null = null;
+        let closestSq = maxPxSq;
+        for (let i = 0; i < seedlingFeatures.length; i++) {
+            const sf = seedlingFeatures[i] as SeedlingPlantationFeature;
+            const pt = parseGeometry(sf.geometry);
+            if (!isLatLngValid(pt)) continue;
+            const dLat = Math.abs(Number(pt[0]) - latlng.lat);
+            const dLng = Math.abs(Number(pt[1]) - latlng.lng);
+            if (dLat > 0.002 || dLng > 0.002) continue;
+            const sPt = mapInst.latLngToContainerPoint([Number(pt[0]), Number(pt[1])]);
+            const dx = sPt.x - clickPt.x;
+            const dy = sPt.y - clickPt.y;
+            const distSq = dx * dx + dy * dy;
+            if (distSq <= closestSq) {
+                closestSq = distSq;
+                closest = sf;
+            }
+        }
+        return closest;
+    }, [seedlingFeatures]);
 
     const renderFeature = (feature: PlantationFeature): React.ReactNode => {
         const isSelected = selectedFeatureIds.includes(feature.id);
         const isHighlighted = highlightedFeatureIds.includes(feature.id);
         const isEditing = editingGeometryId === feature.id;
         const featureColor = feature.color || DEFAULT_MAP_COLOR;
-        const color = isSelected ? '#ef4444' : isHighlighted ? '#3b82f6' : featureColor;
         
-        // Render Polygon: Area / Sector / Boundary
+        // Render Polygon: Map Planner Sector / Boundary vs Informative Task & Work Area
         if (feature.type === 'area' || feature.type === 'sector' || feature.type === 'boundary') {
             const geometry = parseGeometry(feature.geometry);
             if (!Array.isArray(geometry) || geometry.length < 3) return null;
             const validGeom = geometry.filter(p => isLatLngValid(p)) as [number, number][];
             if (validGeom.length < 3) return null;
 
-            const isSector = feature.type === 'sector';
             const isBoundary = feature.type === 'boundary' || String(feature.id).startsWith('boundary-');
-            const featStatus = (feature as any).status as string | undefined;
-            const isCompleted = featStatus === 'completed';
-            const isTaskOrWorkArea =
-                !isBoundary &&
-                ((feature as any).source === 'planner' ||
-                    (feature as any).source === 'tasks' ||
-                    (feature as any).monitoringType === 'task' ||
-                    (feature as any).monitoringType === 'work' ||
-                    Boolean((feature as any).linkedTaskId) ||
-                    Boolean(featStatus) ||
-                    (feature.type === 'area' &&
-                        !isSector &&
-                        (!Array.isArray((feature as any).children) || (feature as any).children.length === 0) &&
-                        !(feature as any).cropType &&
-                        !(feature as any).cropId));
+            const isTaskOrWorkArea = !isBoundary && isTaskAreaFeature(feature, props.workAssignments);
+            const isSector = !isTaskOrWorkArea && !isBoundary;
 
-            const defaultColor = isBoundary
-                ? '#2563eb'
-                : isTaskOrWorkArea
-                  ? isCompleted
-                      ? '#10b981'
-                      : '#3b82f6'
-                  : isSector
-                    ? '#10b981'
-                    : '#3b82f6';
-            const statusColor = isTaskOrWorkArea && isCompleted ? '#10b981' : (feature.color || defaultColor);
-            const effectiveColor = isSelected ? '#ef4444' : isHighlighted ? '#3b82f6' : statusColor;
-            const fillColor = isSelected ? '#ef4444' : statusColor;
-            const fillOpacity = isSelected ? 0.35 : isBoundary ? 0.08 : isTaskOrWorkArea ? (isCompleted ? 0.26 : 0.22) : isSector ? 0.22 : 0.18;
-            const weight = isSelected ? 3.5 : isBoundary ? 3 : 2.5;
+            // Link with WorkAssignment if available so popup always reflects live task state
+            const linkedWork = isTaskOrWorkArea && props.workAssignments
+                ? props.workAssignments.find(
+                      (w) => w.id === (feature as any).linkedTaskId || w.linkedFeatureId === feature.id || w.sectorIds?.includes(feature.id)
+                  )
+                : undefined;
+
+            const resolvedStatus = linkedWork?.status || (feature as any).status || 'planned';
+            const resolvedPriority = (linkedWork?.priority || feature.priority || 'medium') as 'urgent' | 'high' | 'medium' | 'low';
+            const resolvedUrgent = Boolean(linkedWork?.isUrgent ?? (feature as any).isUrgent ?? resolvedPriority === 'urgent');
+            const resolvedCategory: TaskAreaCategory = (linkedWork?.taskCategory || (feature as any).taskCategory || (resolvedStatus === 'active' ? 'active_work' : resolvedStatus === 'planned' ? 'planning' : 'task')) as TaskAreaCategory;
+            const resolvedAssignedBy = linkedWork?.assignedBy || (feature as any).assignedBy || currentUser?.name || (isKa ? 'მენეჯერი' : 'Manager');
+            const resolvedWorkerCount = Number.isFinite(linkedWork?.workerCount)
+                ? Number(linkedWork?.workerCount)
+                : Number.isFinite((feature as any).workerCount)
+                  ? Number((feature as any).workerCount)
+                  : (linkedWork?.assignedEmployeeIds?.length || 0);
+            const resolvedDateRaw = linkedWork?.date || (feature as any).date || (feature as any).createdAt || new Date().toISOString();
+            const resolvedDateDisplay = (() => {
+                try {
+                    const d = new Date(resolvedDateRaw);
+                    return Number.isNaN(d.getTime()) ? String(resolvedDateRaw) : d.toLocaleDateString();
+                } catch {
+                    return String(resolvedDateRaw);
+                }
+            })();
 
             const areaSqMeters = getSphericalPolygonArea(validGeom);
             const areaHa = areaSqMeters / 10000;
+            const detectedSector = isTaskOrWorkArea
+                ? ((linkedWork?.sectorName || (feature as any).sectorName) || detectContainingSector(validGeom, allFeatures)?.name || '')
+                : '';
+
+            const explicitCustomColor = (feature as any).customColor || linkedWork?.color || (isTaskOrWorkArea ? feature.color : undefined);
+
+            const taskStyle = isTaskOrWorkArea
+                ? getTaskVisualStyle({
+                      status: resolvedStatus,
+                      priority: resolvedPriority,
+                      taskCategory: resolvedCategory,
+                      isUrgent: resolvedUrgent,
+                      customColor: explicitCustomColor,
+                      isKa
+                  })
+                : null;
+
+            const sectorBaseColor = isBoundary
+                ? '#2563eb'
+                : feature.type === 'sector'
+                  ? (feature.color || '#10b981')
+                  : (feature.color || '#0284c7');
+
+            const baseStrokeColor = isTaskOrWorkArea && taskStyle ? taskStyle.color : sectorBaseColor;
+            const effectiveColor = isSelected ? '#ef4444' : isHighlighted ? '#3b82f6' : baseStrokeColor;
+            const fillColor = isSelected ? '#ef4444' : (isTaskOrWorkArea && taskStyle ? taskStyle.fillColor : sectorBaseColor);
+            const fillOpacity = isSelected
+                ? 0.34
+                : isBoundary
+                  ? 0.07
+                  : isTaskOrWorkArea && taskStyle
+                    ? taskStyle.fillOpacity
+                    : 0.18;
+            const weight = isSelected ? 4 : isBoundary ? 2.5 : isTaskOrWorkArea && taskStyle ? taskStyle.weight : 2.5;
+            const dashArray = isBoundary ? '6, 6' : isTaskOrWorkArea && taskStyle ? taskStyle.dashArray : undefined;
+
+            const targetPane = mapRenderers
+                ? (isBoundary ? 'boundaryPane' : isTaskOrWorkArea ? 'taskPane' : 'sectorPane')
+                : undefined;
+            const targetRenderer = mapRenderers
+                ? (isBoundary ? mapRenderers.boundarySvg : isTaskOrWorkArea ? mapRenderers.taskSvg : mapRenderers.sectorSvg)
+                : undefined;
+
+            const applyTaskPatch = (updates: Partial<WorkAssignment & AreaPlantationFeature & { customColor?: string }>) => {
+                const nextStatus = updates.status ?? resolvedStatus;
+                const nextPriority = updates.priority ?? (updates.isUrgent === true ? 'urgent' : updates.isUrgent === false && resolvedPriority === 'urgent' ? 'medium' : resolvedPriority);
+                const nextUrgent = updates.isUrgent ?? (nextPriority === 'urgent');
+                const nextCategory = (updates.taskCategory ?? resolvedCategory) as TaskAreaCategory;
+                const nextCustomColor = updates.customColor ?? updates.color;
+                const nextStyle = getTaskVisualStyle({
+                    status: nextStatus,
+                    priority: nextPriority,
+                    taskCategory: nextCategory,
+                    isUrgent: nextUrgent,
+                    customColor: nextCustomColor,
+                    isKa
+                });
+                const fullUpdates: Partial<WorkAssignment & AreaPlantationFeature> = {
+                    ...updates,
+                    status: nextStatus as any,
+                    priority: nextPriority as any,
+                    isUrgent: nextUrgent,
+                    taskCategory: nextCategory,
+                    color: nextCustomColor || nextStyle.color,
+                    areaHa,
+                    areaSqMeters,
+                    sectorName: detectedSector || (feature as any).sectorName,
+                };
+                if (props.onTaskAreaAction) {
+                    props.onTaskAreaAction(feature, fullUpdates);
+                } else {
+                    onUpdateFeature?.({
+                        ...feature,
+                        ...fullUpdates,
+                        ...(nextCustomColor ? { customColor: nextCustomColor } : {})
+                    } as any);
+                }
+            };
+
+            const isSyncedToWork = Boolean(linkedWork?.addToWorkAssignment || (linkedWork && linkedWork.source !== 'planner'));
+            const workerActionText = getWorkerActionLabel(resolvedStatus, resolvedCategory, isKa);
 
             return (
                 <Polygon
-                    key={feature.id}
+                    key={`${feature.id}-${mapRenderers ? targetPane : 'init'}`}
+                    ref={(layer) => {
+                        if (layer) layerRefsMapRef.current.set(feature.id, layer as any);
+                        else layerRefsMapRef.current.delete(feature.id);
+                    }}
                     positions={validGeom}
+                    pane={targetPane}
+                    renderer={targetRenderer}
+                    interactive={!activeDrawingTool?.tool}
+                    bubblingMouseEvents={false}
                     pathOptions={{
                         color: effectiveColor,
                         fillColor,
                         fillOpacity,
                         weight,
-                        dashArray: isBoundary ? '6, 6' : isTaskOrWorkArea && isCompleted ? '4, 4' : undefined,
+                        dashArray,
                         className: isSelected ? 'leaflet-feature-selected' : '',
                         id: feature.id
                     } as any}
                     eventHandlers={{
                         click: (e) => {
+                            if (activeDrawingTool?.tool) return;
+                            if (!isTaskOrWorkArea && performance.now() - lastPriorityClickRef.current < 80) return;
+                            // In Map Planner (design), check if user tapped directly on a canvas seedling dot over this sector
+                            if (!isTaskOrWorkArea && appMode === 'design') {
+                                const hitSeedling = findSeedlingAtLatLng(e?.latlng);
+                                if (hitSeedling) {
+                                    markPriorityClick();
+                                    L.DomEvent.stopPropagation(e);
+                                    if (e?.originalEvent) L.DomEvent.stopPropagation(e.originalEvent);
+                                    onSelectFeature(hitSeedling.id, { event: e?.originalEvent });
+                                    return;
+                                }
+                            }
+                            if (isTaskOrWorkArea) {
+                                markPriorityClick();
+                            }
+                            L.DomEvent.stopPropagation(e);
                             if (e && e.originalEvent) {
                                 L.DomEvent.stopPropagation(e.originalEvent);
                             }
                             onSelectFeature(feature.id, { event: e?.originalEvent });
                         },
                         contextmenu: (e) => {
+                            if (!isTaskOrWorkArea && performance.now() - lastPriorityClickRef.current < 80) return;
+                            if (isTaskOrWorkArea) {
+                                markPriorityClick();
+                            }
+                            L.DomEvent.stopPropagation(e);
                             if (e && e.originalEvent) {
                                 L.DomEvent.stopPropagation(e.originalEvent);
                                 e.originalEvent.preventDefault();
@@ -2262,152 +2682,328 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                     }}
                     {...({ id: feature.id } as any)}
                 >
-                    <Tooltip direction="center" permanent={false} className="bg-slate-900/90 backdrop-blur-md text-white border border-slate-700 shadow-xl rounded-xl p-2 font-black text-[10px] uppercase tracking-wider pointer-events-none">
+                    <Tooltip direction="center" permanent={false} className="bg-slate-900/95 backdrop-blur-md text-white border border-slate-700 shadow-xl rounded-xl p-2 font-bold text-[10px] tracking-wide pointer-events-none">
                         <div className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: effectiveColor }} />
-                            <span>{feature.name || (isSector ? 'Sector' : isBoundary ? 'Boundary' : 'Area')}</span>
-                            {isTaskOrWorkArea && (
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${isCompleted ? 'bg-emerald-500/25 text-emerald-300' : 'bg-blue-500/25 text-blue-200'}`}>
-                                    {isCompleted ? (isKa ? 'შესრულ.' : 'DONE') : (isKa ? 'მოსალოდნ.' : 'PENDING')}
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: effectiveColor }} />
+                            <span>{linkedWork?.workName || feature.name || (isSector ? (isKa ? 'სექტორი' : 'Sector') : isBoundary ? (isKa ? 'საზღვარი' : 'Boundary') : (isKa ? 'დავალება' : 'Task'))}</span>
+                            {isTaskOrWorkArea && taskStyle && (
+                                <span className={`px-1.5 py-0.5 rounded text-[8.5px] font-extrabold ${
+                                    taskStyle.isCompleted ? 'bg-emerald-500/25 text-emerald-300' :
+                                    taskStyle.isUrgent ? 'bg-red-500/30 text-red-200' :
+                                    taskStyle.isActive ? 'bg-amber-500/25 text-amber-200' :
+                                    'bg-cyan-500/25 text-cyan-200'
+                                }`}>
+                                    {taskStyle.label}
+                                </span>
+                            )}
+                            {!isTaskOrWorkArea && !isBoundary && (
+                                <span className="px-1.5 py-0.5 rounded text-[8.5px] font-extrabold bg-emerald-500/25 text-emerald-200">
+                                    {isKa ? 'სექტორი' : 'SECTOR'}
                                 </span>
                             )}
                         </div>
-                        <div className="text-emerald-400 font-mono text-[9px] mt-0.5">
+                        <div className="text-slate-300 font-mono text-[9px] mt-0.5">
                             {areaHa >= 0.01 ? `${areaHa.toFixed(2)} Ha` : `${areaSqMeters.toFixed(0)} m²`}
-                            {(feature as any).cropType ? ` • ${(feature as any).cropType}` : ''}
+                            {isTaskOrWorkArea && detectedSector ? ` · ${detectedSector}` : ''}
+                            {isTaskOrWorkArea && resolvedWorkerCount > 0 ? ` · ${resolvedWorkerCount} ${isKa ? 'ადამ.' : 'ppl'}` : ''}
+                            {!isTaskOrWorkArea && (feature as any).cropType ? ` · ${(feature as any).cropType}` : ''}
                         </div>
                     </Tooltip>
 
-                    {isTaskOrWorkArea && (
-                        <Popup className="harvest-log-popup" minWidth={230} maxWidth={290}>
+                    {isTaskOrWorkArea && taskStyle && (
+                        <Popup className="harvest-log-popup" minWidth={268} maxWidth={310}>
                             <div
-                                className="p-2 text-slate-900 space-y-2"
+                                className="p-2.5 text-slate-900 space-y-2"
                                 onMouseDown={(e) => e.stopPropagation()}
                                 onDoubleClick={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
                             >
-                                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
+                                {/* Header: Type + Status + Name */}
+                                <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-slate-100">
                                     <div className="min-w-0">
-                                        <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
-                                            {(feature as any).source === 'tasks'
-                                                ? isKa ? 'სამუშაო ფართობი' : 'Work Area'
-                                                : isKa ? 'დავალების ფართობი' : 'Task Area'}
-                                        </span>
-                                        <h4 className="text-xs font-extrabold text-slate-900 leading-snug break-words">
-                                            {feature.name || (isKa ? 'მონიშნული ფართობი' : 'Marked Area')}
+                                        <div className="flex items-center gap-1 flex-wrap mb-1">
+                                            <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${taskStyle.badgeBg} ${taskStyle.badgeText} ${taskStyle.badgeBorder}`}>
+                                                {taskStyle.label}
+                                            </span>
+                                            <span className={`text-[9px] font-black uppercase ${taskStyle.isCompleted ? 'text-emerald-600' : 'text-amber-600'}`}>
+                                                {taskStyle.isCompleted ? (isKa ? '✓ შესრულებული' : '✓ Completed') : (isKa ? '● აქტიური' : '● Active')}
+                                            </span>
+                                        </div>
+                                        <h4 className="text-xs font-black text-slate-900 leading-snug break-words">
+                                            {linkedWork?.workName || feature.name || (isKa ? 'მონიშნული დავალება' : 'Marked Task Area')}
                                         </h4>
                                     </div>
                                     <span
-                                        className={`px-2 py-0.5 rounded-md text-[9px] font-bold uppercase shrink-0 ${
-                                            isCompleted
-                                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                                : 'bg-amber-100 text-amber-800 border border-amber-200'
-                                        }`}
-                                    >
-                                        {isCompleted ? (isKa ? 'შესრულებული' : 'Completed') : (isKa ? 'მოსალოდნელი' : 'Pending')}
-                                    </span>
+                                        className="w-3.5 h-3.5 rounded-full shrink-0 mt-0.5 ring-2 ring-white shadow"
+                                        style={{ backgroundColor: taskStyle.color }}
+                                    />
                                 </div>
 
-                                <div className="grid grid-cols-2 gap-1.5 bg-slate-50 rounded-xl p-2 border border-slate-100 text-[10px]">
-                                    <div>
-                                        <span className="text-[8.5px] font-bold uppercase text-slate-400 block">
-                                            {isKa ? 'ფართობი' : 'Area'}
+                                {/* Compact Meta Grid: Sector/Area, Date, Assigner, Workers */}
+                                <div className="grid grid-cols-2 gap-1.5 bg-slate-50 rounded-xl p-2 border border-slate-200/80 text-[10px]">
+                                    <div className="min-w-0">
+                                        <span className="text-[8px] font-bold uppercase text-slate-400 block">
+                                            {isKa ? 'ფართი / სექტორი' : 'Area / Sector'}
                                         </span>
-                                        <span className="font-mono font-bold text-slate-800 tabular-nums">
-                                            {areaHa >= 0.01 ? `${areaHa.toFixed(2)} Ha` : `${areaSqMeters.toFixed(0)} m²`}
+                                        <span className="font-bold text-slate-800 block truncate" title={detectedSector || undefined}>
+                                            {detectedSector ? `${detectedSector} · ` : ''}
+                                            {areaHa >= 0.01 ? `${areaHa.toFixed(2)} ჰა` : `${areaSqMeters.toFixed(0)} მ²`}
                                         </span>
                                     </div>
-                                    <div>
-                                        <span className="text-[8.5px] font-bold uppercase text-slate-400 block">
-                                            {isKa ? 'თარიღი' : 'Date'}
+                                    <div className="min-w-0">
+                                        <span className="text-[8px] font-bold uppercase text-slate-400 block">
+                                            {isKa ? 'დღე / თარიღი' : 'Date'}
                                         </span>
-                                        <span className="font-mono font-bold text-slate-800 tabular-nums">
-                                            {(feature as any).date ||
-                                                ((feature as any).createdAt
-                                                    ? new Date((feature as any).createdAt).toLocaleDateString()
-                                                    : new Date().toLocaleDateString())}
+                                        <span className="font-mono font-bold text-slate-800 tabular-nums block truncate">
+                                            {resolvedDateDisplay}
                                         </span>
+                                    </div>
+                                    <div className="min-w-0">
+                                        <span className="text-[8px] font-bold uppercase text-slate-400 block">
+                                            {isKa ? 'ვინ დანიშნა' : 'Assigned By'}
+                                        </span>
+                                        <span className="font-bold text-slate-800 block truncate" title={resolvedAssignedBy}>
+                                            {resolvedAssignedBy}
+                                        </span>
+                                    </div>
+                                    <div className="min-w-0">
+                                        <span className="text-[8px] font-bold uppercase text-slate-400 block">
+                                            {workerActionText}
+                                        </span>
+                                        <div className="flex items-center gap-1 mt-0.5">
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    applyTaskPatch({ workerCount: Math.max(0, resolvedWorkerCount - 1) });
+                                                }}
+                                                className="w-5 h-5 rounded bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center cursor-pointer"
+                                            >
+                                                -
+                                            </button>
+                                            <span className="font-mono font-extrabold text-slate-900 tabular-nums px-1">
+                                                {resolvedWorkerCount} {isKa ? 'ადამ.' : 'ppl'}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    applyTaskPatch({ workerCount: resolvedWorkerCount + 1 });
+                                                }}
+                                                className="w-5 h-5 rounded bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center cursor-pointer"
+                                            >
+                                                +
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
 
-                                {((feature as any).notes || (feature as any).description) && (
-                                    <p className="text-[11px] text-slate-600 leading-snug bg-white border border-slate-100 rounded-lg p-2">
-                                        {(feature as any).notes || (feature as any).description}
+                                {((linkedWork?.notes || feature.notes || (feature as any).description)) && (
+                                    <p className="text-[11px] text-slate-600 leading-snug bg-slate-50 border border-slate-200 rounded-lg p-2">
+                                        {linkedWork?.notes || feature.notes || (feature as any).description}
                                     </p>
                                 )}
 
-                                {/* Status Toggle Buttons: Completed / Pending */}
-                                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                                    <button
-                                        type="button"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            onUpdateFeature?.({
-                                                ...feature,
-                                                status: 'completed',
-                                                color: '#10b981'
-                                            } as any);
-                                            toast.success(isKa ? 'მონიშნულია შესრულებულად' : 'Marked as completed');
-                                        }}
-                                        className={`py-1.5 px-2 rounded-xl text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                                            isCompleted
-                                                ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-300'
-                                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                        }`}
-                                    >
-                                        {isKa ? 'შესრულებული' : 'Completed'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            onUpdateFeature?.({
-                                                ...feature,
-                                                status: 'pending',
-                                                color: '#3b82f6'
-                                            } as any);
-                                            toast.info(isKa ? 'სტატუსი: მოსალოდნელი (Pending)' : 'Status set to Pending');
-                                        }}
-                                        className={`py-1.5 px-2 rounded-xl text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                                            !isCompleted
-                                                ? 'bg-blue-600 text-white shadow-sm ring-2 ring-blue-300'
-                                                : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200'
-                                        }`}
-                                    >
-                                        {isKa ? 'მოსალოდნელი' : 'Pending'}
-                                    </button>
+                                {/* Priority & Color Picker (matches Field Marker Popup) */}
+                                <div className="p-2 bg-slate-50/95 rounded-xl border border-slate-200">
+                                    <div className="flex items-center justify-between mb-1.5">
+                                        <span className="text-[9px] font-black text-slate-500 uppercase tracking-wider">
+                                            {isKa ? 'პრიორიტეტი & ფერი' : 'Priority & Color'}
+                                        </span>
+                                        <span className={`text-[8.5px] font-black px-1.5 py-0.5 rounded uppercase ${
+                                            resolvedPriority === 'urgent' ? 'bg-red-100 text-red-700' :
+                                            resolvedPriority === 'high' ? 'bg-rose-100 text-rose-700' :
+                                            resolvedPriority === 'low' ? 'bg-slate-200 text-slate-700' :
+                                            'bg-amber-100 text-amber-700'
+                                        }`}>
+                                            {resolvedPriority.toUpperCase()}
+                                        </span>
+                                    </div>
+
+                                    <div className="grid grid-cols-4 gap-1 mb-2">
+                                        {[
+                                            { id: 'urgent' as const, hex: '#dc2626', dot: 'bg-red-400', label: isKa ? 'სასწრ' : 'Urg', active: 'bg-red-600 text-white shadow-sm ring-2 ring-red-400', idle: 'bg-white border border-red-200 text-red-700 hover:bg-red-50' },
+                                            { id: 'high' as const, hex: '#ef4444', dot: 'bg-rose-400', label: isKa ? 'მაღალი' : 'High', active: 'bg-rose-500 text-white shadow-sm ring-2 ring-rose-300', idle: 'bg-white border border-rose-200 text-rose-700 hover:bg-rose-50' },
+                                            { id: 'medium' as const, hex: '#f59e0b', dot: 'bg-amber-400', label: isKa ? 'საშ' : 'Med', active: 'bg-amber-500 text-white shadow-sm ring-2 ring-amber-300', idle: 'bg-white border border-amber-200 text-amber-700 hover:bg-amber-50' },
+                                            { id: 'low' as const, hex: '#64748b', dot: 'bg-slate-400', label: isKa ? 'დაბალი' : 'Low', active: 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-400', idle: 'bg-white border border-slate-300 text-slate-600 hover:bg-slate-100' },
+                                        ].map(p => (
+                                            <button
+                                                key={p.id}
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    applyTaskPatch({
+                                                        priority: p.id,
+                                                        isUrgent: p.id === 'urgent',
+                                                        color: p.hex,
+                                                        customColor: p.hex
+                                                    });
+                                                    toast.success(isKa ? `პრიორიტეტი: ${p.label}` : `Priority: ${p.label}`);
+                                                }}
+                                                className={`py-1 px-1 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                                    resolvedPriority === p.id ? p.active : p.idle
+                                                }`}
+                                            >
+                                                <span className={`w-1.5 h-1.5 rounded-full ${p.dot}`} />
+                                                {p.label}
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-1 pt-1.5 border-t border-slate-200">
+                                        <span className="text-[8px] font-bold text-slate-400 uppercase">
+                                            {isKa ? 'ფერის არჩევა:' : 'Select Color:'}
+                                        </span>
+                                        <div className="flex items-center gap-1">
+                                            {['#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#64748b'].map(hex => {
+                                                const activeCol = (explicitCustomColor || taskStyle.color) === hex;
+                                                return (
+                                                    <button
+                                                        key={hex}
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            applyTaskPatch({ color: hex, customColor: hex });
+                                                            toast.success(isKa ? 'ფართობის ფერი შეიცვალა' : 'Area color updated');
+                                                        }}
+                                                        style={{ backgroundColor: hex }}
+                                                        className={`w-4 h-4 rounded-full border border-white shadow-sm transition-transform hover:scale-125 cursor-pointer ${
+                                                            activeCol ? 'ring-2 ring-indigo-500 scale-110' : ''
+                                                        }`}
+                                                    />
+                                                );
+                                            })}
+                                            <label
+                                                className="relative w-4 h-4 rounded-full overflow-hidden border border-slate-300 cursor-pointer shadow-sm hover:scale-110 transition-transform"
+                                                title={isKa ? 'საკუთარი ფერი' : 'Custom color'}
+                                                onClick={(e) => e.stopPropagation()}
+                                            >
+                                                <input
+                                                    type="color"
+                                                    value={taskStyle.color || '#ef4444'}
+                                                    onChange={(e) => applyTaskPatch({ color: e.target.value, customColor: e.target.value })}
+                                                    className="absolute -top-2 -left-2 w-8 h-8 opacity-0 cursor-pointer"
+                                                />
+                                                <span className="w-full h-full block bg-gradient-to-tr from-rose-500 via-amber-400 to-indigo-500" />
+                                            </label>
+                                        </div>
+                                    </div>
                                 </div>
 
-                                {/* Open in Module + Delete */}
-                                <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
+                                {/* Stage Classification + Explicit Tasks & Works Transfer */}
+                                <div className="grid grid-cols-3 gap-1">
+                                    {[
+                                        { id: 'planning' as const, status: 'planned' as const, label: isKa ? 'დაგეგმვა' : 'Planning', activeCls: 'bg-violet-600 text-white border-violet-600', idleCls: 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100' },
+                                        { id: 'task' as const, status: 'pending' as const, label: isKa ? 'დავალება' : 'Task', activeCls: 'bg-cyan-600 text-white border-cyan-600', idleCls: 'bg-cyan-50 text-cyan-800 border-cyan-200 hover:bg-cyan-100' },
+                                        { id: 'active_work' as const, status: 'active' as const, label: isKa ? 'მიმდინარე' : 'Active', activeCls: 'bg-amber-500 text-white border-amber-500', idleCls: 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100' },
+                                    ].map((stage) => {
+                                        const activeStage = !taskStyle.isCompleted && resolvedCategory === stage.id;
+                                        return (
+                                            <button
+                                                key={stage.id}
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    applyTaskPatch({
+                                                        taskCategory: stage.id,
+                                                        status: stage.status
+                                                    });
+                                                }}
+                                                className={`py-1 px-1 rounded-lg border text-[9px] font-bold transition-all cursor-pointer truncate ${activeStage ? stage.activeCls : stage.idleCls}`}
+                                            >
+                                                {stage.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* Explicit opt-in transfer button to Tasks & Works */}
+                                {(!linkedWork || linkedWork.source === 'planner') && (
                                     <button
                                         type="button"
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            const targetMode = (feature as any).source === 'tasks' ? 'tasks' : 'planner';
-                                            window.dispatchEvent(
-                                                new CustomEvent('agrimap_navigate_module', {
-                                                    detail: { mode: targetMode, featureId: feature.id }
-                                                })
+                                            const nextSync = !isSyncedToWork;
+                                            applyTaskPatch({ addToWorkAssignment: nextSync });
+                                            toast.success(
+                                                nextSync
+                                                    ? (isKa ? 'გადავიდა Tasks & Works-ში!' : 'Sent to Tasks & Works!')
+                                                    : (isKa ? 'მოიხსნა Tasks & Works-დან (დარჩა Planner-ში)' : 'Removed from Tasks & Works (kept in Planner)')
                                             );
                                         }}
-                                        className="flex-1 py-1.5 px-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                                        className={`w-full py-1.5 px-2.5 rounded-xl border text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                            isSyncedToWork
+                                                ? 'bg-indigo-50 border-indigo-300 text-indigo-800 hover:bg-indigo-100'
+                                                : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-400 hover:text-indigo-700'
+                                        }`}
                                     >
-                                        {isKa ? 'დავალებებში ნახვა' : 'Open in Tasks'}
+                                        <span>{isSyncedToWork ? (isKa ? '✓ გადატანილია Tasks & Works-ში' : '✓ In Tasks & Works') : (isKa ? '→ გადატანა Tasks & Works-ში' : '→ Send to Tasks & Works')}</span>
                                     </button>
+                                )}
+
+                                {/* Primary Action Stack (Exact match to Marker Popup in screenshot) */}
+                                <div className="space-y-1.5 pt-1">
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            const nextCompleted = !taskStyle.isCompleted;
+                                            applyTaskPatch({
+                                                status: nextCompleted ? 'completed' : (resolvedCategory === 'active_work' ? 'active' : 'pending')
+                                            });
+                                            toast.success(
+                                                nextCompleted
+                                                    ? (isKa ? 'მონიშნულია შესრულებულად ✓' : 'Marked as Completed ✓')
+                                                    : (isKa ? 'დაბრუნდა აქტიურ სტატუსზე' : 'Reopened task')
+                                            );
+                                        }}
+                                        className={`w-full py-2 px-3 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-sm ${
+                                            taskStyle.isCompleted
+                                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200'
+                                                : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                                        }`}
+                                    >
+                                        {taskStyle.isCompleted
+                                            ? (isKa ? '✓ შესრულებულია (დაბრუნება)' : '✓ COMPLETED (REOPEN)')
+                                            : (isKa ? 'შესრულებულად მონიშვნა' : 'MARK COMPLETED')}
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (appMode === 'system') {
+                                                onSelectFeature(feature.id, { event: e.nativeEvent as any });
+                                            } else {
+                                                window.dispatchEvent(
+                                                    new CustomEvent('agrimap_navigate_module', {
+                                                        detail: { mode: appMode === 'tasks' ? 'system' : 'tasks', featureId: feature.id }
+                                                    })
+                                                );
+                                            }
+                                        }}
+                                        className="w-full py-1.5 px-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-[10px] font-bold transition-colors cursor-pointer"
+                                    >
+                                        {appMode === 'system'
+                                            ? (isKa ? 'რეესტრში ჩვენება / დეტალები' : 'Show in Registry / Notes')
+                                            : (isKa ? 'გახსნა Tasks & Works / Planner-ში' : 'Open in Planner / Notes')}
+                                    </button>
+
                                     <button
                                         type="button"
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             if (props.onDeleteFeature) {
                                                 props.onDeleteFeature([feature.id]);
-                                                toast.success(isKa ? 'ფართობი წაიშალა რუკიდან' : 'Area deleted from map');
+                                                toast.success(isKa ? 'დავალების ფართობი წაიშალა რუკიდან' : 'Task area removed from map');
                                             } else {
-                                                toast.error(isKa ? 'წაშლა მიუწვდომელია' : 'Deletion not supported here');
+                                                window.dispatchEvent(new CustomEvent('agrimap_delete_features', { detail: { ids: [feature.id] } }));
+                                                toast.success(isKa ? 'დავალების ფართობი წაიშალა რუკიდან' : 'Task area removed from map');
                                             }
                                         }}
-                                        className="py-1.5 px-3 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 rounded-xl text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                                        className="w-full py-1.5 px-3 bg-white hover:bg-red-600 text-red-600 hover:text-white border border-red-200 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer"
                                     >
-                                        {isKa ? 'წაშლა' : 'Delete'}
+                                        {isKa ? 'რუკიდან წაშლა' : 'REMOVE FROM MAP'}
                                     </button>
                                 </div>
                             </div>
@@ -2437,10 +3033,115 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
             const plantCount = (feature as LinePlantationFeature).calculatedPlantCount;
             const midpoint = validGeom[Math.floor(validGeom.length / 2)];
 
+            const findSeedlingUnderClick = (latlng?: L.LatLng): SeedlingPlantationFeature | null => {
+                const mapInst = mapInstanceRef.current;
+                if (!mapInst || !latlng || seedlingFeatures.length === 0) return null;
+                const clickPt = mapInst.latLngToContainerPoint(latlng);
+                const maxPxSq = 9.5 * 9.5;
+                let closest: SeedlingPlantationFeature | null = null;
+                let closestSq = maxPxSq;
+                for (let i = 0; i < seedlingFeatures.length; i++) {
+                    const sf = seedlingFeatures[i] as SeedlingPlantationFeature;
+                    const pt = parseGeometry(sf.geometry);
+                    if (!isLatLngValid(pt)) continue;
+                    const dLat = Math.abs(Number(pt[0]) - latlng.lat);
+                    const dLng = Math.abs(Number(pt[1]) - latlng.lng);
+                    if (dLat > 0.002 || dLng > 0.002) continue;
+                    const sPt = mapInst.latLngToContainerPoint([Number(pt[0]), Number(pt[1])]);
+                    const dx = sPt.x - clickPt.x;
+                    const dy = sPt.y - clickPt.y;
+                    const distSq = dx * dx + dy * dy;
+                    if (distSq <= closestSq) {
+                        closestSq = distSq;
+                        closest = sf;
+                    }
+                }
+                return closest;
+            };
+
+            const handleLineClick = (e: L.LeafletMouseEvent) => {
+                if (activeDrawingTool?.tool) return;
+                markPriorityClick();
+                L.DomEvent.stopPropagation(e);
+                if (e && e.originalEvent) {
+                    L.DomEvent.stopPropagation(e.originalEvent);
+                }
+                const hitSeedling = findSeedlingUnderClick(e?.latlng);
+                if (hitSeedling) {
+                    onSelectFeature(hitSeedling.id, { event: e?.originalEvent });
+                    return;
+                }
+                onSelectFeature(feature.id, { event: e?.originalEvent });
+                if (isPencil && onContextMenuFeature && e && e.originalEvent) {
+                    onContextMenuFeature(feature, { x: e.originalEvent.clientX, y: e.originalEvent.clientY });
+                }
+            };
+
+            const handleLineContextMenu = (e: L.LeafletMouseEvent) => {
+                markPriorityClick();
+                L.DomEvent.stopPropagation(e);
+                if (e && e.originalEvent) {
+                    L.DomEvent.stopPropagation(e.originalEvent);
+                    e.originalEvent.preventDefault();
+                }
+                const hitSeedling = findSeedlingUnderClick(e?.latlng);
+                if (hitSeedling) {
+                    onSelectFeature(hitSeedling.id, { event: e?.originalEvent });
+                    if (onContextMenuFeature && e && e.originalEvent) {
+                        onContextMenuFeature(hitSeedling, { x: e.originalEvent.clientX, y: e.originalEvent.clientY });
+                    }
+                    return;
+                }
+                onSelectFeature(feature.id, { event: e?.originalEvent });
+                if (onContextMenuFeature && e && e.originalEvent) {
+                    onContextMenuFeature(feature, { x: e.originalEvent.clientX, y: e.originalEvent.clientY });
+                }
+            };
+
+            const useWideHitTarget = !prioritizeTasksPane && !activeDrawingTool?.tool && !isEditing;
+            const lineTooltip = (
+                <Tooltip direction="top" className="bg-slate-900/90 backdrop-blur-md text-white border border-slate-700 shadow-xl rounded-xl p-2 font-black text-[10px] uppercase tracking-wider pointer-events-none">
+                    <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: effectiveColor }} />
+                        <span>{feature.name || (isPencil ? '✏️ Pencil Sketch' : isRoad ? '🚗 Road' : isTrench ? 'Trench' : 'Line')}</span>
+                    </div>
+                    <div className="text-amber-400 font-mono text-[9px] mt-0.5">
+                        {`${lineLength.toFixed(1)}m`}
+                        {isPencil ? ' • Left/Right-click for options' : isTrench ? ' • Click to Select • Right-click for Options' : (plantCount ? ` • ${plantCount} plants` : '')}
+                    </div>
+                </Tooltip>
+            );
+
             return (
-                <React.Fragment key={feature.id}>
+                <React.Fragment key={`${feature.id}-${mapRenderers ? 'svg' : 'init'}`}>
+                    {useWideHitTarget && (
+                        <Polyline
+                            positions={validGeom}
+                            pane={mapRenderers ? 'trenchPane' : undefined}
+                            renderer={mapRenderers?.trenchSvg}
+                            interactive={true}
+                            bubblingMouseEvents={false}
+                            pathOptions={{
+                                color: effectiveColor,
+                                weight: 18,
+                                opacity: 0,
+                                lineCap: 'round',
+                                lineJoin: 'round'
+                            } as any}
+                            eventHandlers={{
+                                click: handleLineClick,
+                                contextmenu: handleLineContextMenu
+                            }}
+                        >
+                            {lineTooltip}
+                        </Polyline>
+                    )}
                     <Polyline
                         positions={validGeom}
+                        pane={mapRenderers ? 'trenchPane' : undefined}
+                        renderer={mapRenderers?.trenchSvg}
+                        interactive={!useWideHitTarget && !activeDrawingTool?.tool}
+                        bubblingMouseEvents={false}
                         pathOptions={{
                             color: effectiveColor,
                             weight,
@@ -2451,40 +3152,13 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                             className: isSelected ? 'leaflet-feature-selected' : '',
                             id: feature.id
                         } as any}
-                        eventHandlers={{
-                            click: (e) => {
-                                if (e && e.originalEvent) {
-                                    L.DomEvent.stopPropagation(e.originalEvent);
-                                }
-                                onSelectFeature(feature.id, { event: e?.originalEvent });
-                                // For pencil or clicked lines, provide instant option opening on left-click as requested
-                                if (isPencil && onContextMenuFeature && e && e.originalEvent) {
-                                    onContextMenuFeature(feature, { x: e.originalEvent.clientX, y: e.originalEvent.clientY });
-                                }
-                            },
-                            contextmenu: (e) => {
-                                if (e && e.originalEvent) {
-                                    L.DomEvent.stopPropagation(e.originalEvent);
-                                    e.originalEvent.preventDefault();
-                                }
-                                onSelectFeature(feature.id, { event: e?.originalEvent });
-                                if (onContextMenuFeature && e && e.originalEvent) {
-                                    onContextMenuFeature(feature, { x: e.originalEvent.clientX, y: e.originalEvent.clientY });
-                                }
-                            }
+                        eventHandlers={useWideHitTarget ? undefined : {
+                            click: handleLineClick,
+                            contextmenu: handleLineContextMenu
                         }}
                         {...({ id: feature.id } as any)}
                     >
-                        <Tooltip direction="top" className="bg-slate-900/90 backdrop-blur-md text-white border border-slate-700 shadow-xl rounded-xl p-2 font-black text-[10px] uppercase tracking-wider pointer-events-none">
-                            <div className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: effectiveColor }} />
-                                <span>{feature.name || (isPencil ? '✏️ Pencil Sketch' : isRoad ? '🚗 Road' : isTrench ? 'Trench' : 'Line')}</span>
-                            </div>
-                            <div className="text-amber-400 font-mono text-[9px] mt-0.5">
-                                {`${lineLength.toFixed(1)}m`}
-                                {isPencil ? ' • Left/Right-click for options' : isTrench ? ' • Right-click to Move/Convert/Delete' : (plantCount ? ` • ${plantCount} plants` : '')}
-                            </div>
-                        </Tooltip>
+                        {!useWideHitTarget && lineTooltip}
                     </Polyline>
 
                     {isPencil && midpoint && (
@@ -2559,7 +3233,11 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
             
             return (
                 <Marker 
-                    key={feature.id} 
+                    key={feature.id}
+                    ref={(layer) => {
+                        if (layer) layerRefsMapRef.current.set(feature.id, layer as any);
+                        else layerRefsMapRef.current.delete(feature.id);
+                    }}
                     position={geometry as [number, number]} 
                     icon={createMonitoringIcon(feature as any)} 
                     eventHandlers={{ 
@@ -2998,77 +3676,93 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                 </div>
             )}
 
-            {showSearch && <div className="absolute top-6 left-6 md:top-6 md:left-6 z-[2010] flex flex-col items-center gap-2 w-auto max-w-[280px] md:max-w-xs px-2 md:px-0 mobile-bottom-search transition-all leading-normal">
-                <FloatingSearch 
-                    onSearch={(b) => {
-                        handleRequestFlyToBounds(b);
-                    }} 
-                    plantationFeatures={plantationFeatures} 
-                    onSelectFeature={onSelectFeature} 
-                    crops={crops} 
-                    activeOrgId={props.activeOrgId || props.currentUser?.currentOrgId}
-                    onMyLocation={(lat, lng, isGps, label) => {
-                        setMyLocation({ lat, lng, isGps, label });
-                    }}
-                />
-            </div>}
+            {(showSearch || props.topLeftSlot) && (
+                <div className="absolute top-3 left-3 z-[2010] flex items-center gap-2 max-w-[calc(100%-60px)] pointer-events-none transition-all leading-normal">
+                    {props.topLeftSlot && (
+                        <div className="pointer-events-auto shrink-0">
+                            {props.topLeftSlot}
+                        </div>
+                    )}
+                    {showSearch && (
+                        <div className="pointer-events-auto flex-1 min-w-0 w-[220px] sm:w-[270px] max-w-full">
+                            <FloatingSearch 
+                                onSearch={(b) => {
+                                    handleRequestFlyToBounds(b);
+                                }} 
+                                plantationFeatures={plantationFeatures} 
+                                onSelectFeature={onSelectFeature} 
+                                crops={crops} 
+                                activeOrgId={props.activeOrgId || props.currentUser?.currentOrgId}
+                                onMyLocation={(lat, lng, isGps, label) => {
+                                    setMyLocation({ lat, lng, isGps, label });
+                                }}
+                            />
+                        </div>
+                    )}
+                </div>
+            )}
 
-            {!props.hideUndoRedo && (canUndo || canRedo) && <div className="absolute top-6 right-4 md:right-4 z-[1001] flex items-center gap-1 bg-white/90 backdrop-blur-xl border border-slate-200 shadow-2xl rounded-2xl p-1 animate-in slide-in-from-right-4 transition-all hover:scale-105 active:scale-95 mobile-top-right">
-                <button onClick={onUndo} disabled={!canUndo} className={`p-2.5 rounded-xl transition-all ${canUndo ? 'text-slate-700 hover:bg-slate-100' : 'text-slate-300 cursor-not-allowed'}`} title="Undo Action">
-                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" /></svg>
+            {!props.hideUndoRedo && (canUndo || canRedo) && <div className="absolute top-3 right-14 z-[1001] flex items-center gap-1 bg-white/95 backdrop-blur-xl border border-slate-200 shadow-lg rounded-xl p-1 transition-all">
+                <button type="button" onClick={onUndo} disabled={!canUndo} className={`w-7 h-7 min-h-0 flex items-center justify-center rounded-lg transition-all ${canUndo ? 'text-slate-700 hover:bg-slate-100 cursor-pointer' : 'text-slate-300 cursor-not-allowed'}`} title="Undo Action">
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" /></svg>
                 </button>
-                <div className="w-[1px] h-4 bg-slate-200 mx-0.5" />
-                <button onClick={onRedo} disabled={!canRedo} className={`p-2.5 rounded-xl transition-all ${canRedo ? 'text-slate-700 hover:bg-slate-100' : 'text-slate-300 cursor-not-allowed'}`} title="Redo Action">
-                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M21 10H11a8 8 0 00-8 8v2m18-10l-6 6m6-6l-6-6" /></svg>
+                <div className="w-[1px] h-4 bg-slate-200" />
+                <button type="button" onClick={onRedo} disabled={!canRedo} className={`w-7 h-7 min-h-0 flex items-center justify-center rounded-lg transition-all ${canRedo ? 'text-slate-700 hover:bg-slate-100 cursor-pointer' : 'text-slate-300 cursor-not-allowed'}`} title="Redo Action">
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M21 10H11a8 8 0 00-8 8v2m18-10l-6 6m6-6l-6-6" /></svg>
                 </button>
             </div>}
 
             {/* Dedicated Custom Satellite Toggle & Map Controls Row */}
             {!props.hideBottomControls && (
-                <div className="absolute bottom-6 left-6 z-[2010] flex items-center gap-2 pointer-events-auto leading-none">
+                <div className="absolute bottom-3 left-3 z-[2010] flex flex-wrap items-center gap-1.5 max-w-[calc(100%-156px)] sm:max-w-[calc(100%-180px)] pointer-events-auto leading-none">
                     <button 
+                        type="button"
                         onClick={handleToggleSatellite}
-                        className="flex items-center gap-2 px-3 py-2.5 bg-white/95 backdrop-blur-xl border border-slate-200/80 shadow-2xl rounded-2xl text-[10px] font-black uppercase tracking-widest text-slate-800 hover:bg-slate-50 transition-all hover:scale-105 active:scale-95"
+                        className="min-h-0 flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 bg-white/95 backdrop-blur-xl border border-slate-200/90 shadow-lg rounded-xl text-[10px] sm:text-[11px] font-bold text-slate-800 hover:bg-slate-50 transition-all active:scale-95 whitespace-nowrap cursor-pointer"
                         title={activeIsSatellite ? "Switch to Street Map Style" : "Switch to Satellite Imagery Mode"}
                     >
-                        <svg className={`w-4 h-4 ${activeIsSatellite ? 'text-emerald-600' : 'text-slate-500'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg className={`w-3.5 h-3.5 shrink-0 ${activeIsSatellite ? 'text-emerald-600' : 'text-slate-500'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 002 2h1.5A1.5 1.5 0 0018 10.5V10a2 2 0 012-2h1.065M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
                         <span>{activeIsSatellite ? t('map.satellite') : t('map.street_map')}</span>
                     </button>
 
                     <button 
+                        type="button"
                         onClick={handleMapLocateMe}
                         disabled={gpsLocating}
-                        className="flex items-center gap-2 px-3 py-2.5 bg-white/95 backdrop-blur-xl border border-slate-200/80 shadow-2xl rounded-2xl text-[10px] font-black uppercase tracking-widest text-slate-800 hover:bg-slate-50 transition-all hover:scale-105 active:scale-95 disabled:opacity-55"
-                        title="Find and Fly to My Real-time Geolocation"
+                        className="min-h-0 flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 bg-white/95 backdrop-blur-xl border border-slate-200/90 shadow-lg rounded-xl text-[10px] sm:text-[11px] font-bold text-slate-800 hover:bg-slate-50 transition-all active:scale-95 disabled:opacity-55 whitespace-nowrap cursor-pointer"
+                        title={t('map.fly_to_me')}
                     >
                         {gpsLocating ? (
-                            <div className="w-3.5 h-3.5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                            <div className="w-3.5 h-3.5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin shrink-0" />
                         ) : (
-                            <svg className="w-3.5 h-3.5 text-emerald-600 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg className="w-3.5 h-3.5 text-emerald-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
                             </svg>
                         )}
-                        <span>{gpsLocating ? t('map.locating') : t('map.fly_to_me')}</span>
+                        <span className="hidden sm:inline">{gpsLocating ? t('map.locating') : t('map.fly_to_me')}</span>
+                        <span className="sm:hidden">{isKa ? 'GPS' : 'Me'}</span>
                     </button>
 
                     {/* GPS Telemetry Toggle (Jackets & Vehicles) */}
                     <button 
+                        type="button"
                         onClick={() => setShowGpsFleet(prev => !prev)}
-                        className={`flex items-center gap-1.5 px-3 py-2.5 backdrop-blur-xl border shadow-2xl rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all hover:scale-105 active:scale-95 ${
+                        className={`min-h-0 flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 backdrop-blur-xl border shadow-lg rounded-xl text-[10px] sm:text-[11px] font-bold transition-all active:scale-95 whitespace-nowrap cursor-pointer ${
                             showGpsFleet
-                                ? 'bg-slate-900/95 text-cyan-300 border-cyan-500/40 shadow-cyan-950/30'
-                                : 'bg-white/95 text-slate-500 border-slate-200/80 hover:bg-slate-50'
+                                ? 'bg-slate-900/95 text-cyan-300 border-cyan-500/40'
+                                : 'bg-white/95 text-slate-600 border-slate-200/90 hover:bg-slate-50'
                         }`}
                         title={showGpsFleet ? "Hide GPS Telemetry (Smart Jackets & Vehicles)" : "Show GPS Telemetry (Smart Jackets & Vehicles)"}
                     >
-                        <span className="text-xs">🛰️</span>
-                        <span>{isKa ? 'GPS ტელემეტრია' : 'GPS Fleet'}</span>
+                        <span className="text-xs leading-none">🛰️</span>
+                        <span className="hidden md:inline">{isKa ? 'GPS ტელემეტრია' : 'GPS Fleet'}</span>
+                        <span className="md:hidden">GPS</span>
                         {gpsFleet.length > 0 && (
-                            <span className={`px-1.5 py-0.2 rounded-full text-[8.5px] font-mono font-black ${
-                                showGpsFleet ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40' : 'bg-slate-100 text-slate-600'
+                            <span className={`px-1 py-0.2 rounded text-[9px] font-mono font-bold ${
+                                showGpsFleet ? 'bg-cyan-500/20 text-cyan-200' : 'bg-slate-100 text-slate-600'
                             }`}>
                                 {gpsFleet.length}
                             </span>
@@ -3092,9 +3786,10 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                 zoomControl={false} 
                 doubleClickZoom={!activeDrawingTool?.tool}
                 maxZoom={28}
-                preferCanvas={true}
+                preferCanvas={false}
                 {...{ editable: true, tap: false } as any}
             >
+                <MapPanesInitializer prioritizeTasks={prioritizeTasksPane} onReady={handleMapPanesReady} />
                 {activeIsSatellite ? (
                     <TileLayer 
                         key="sat-layer"
@@ -3120,9 +3815,14 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                     />
                 )}
                 <LayersControl position="topright">
-                    <LayersControl.Overlay checked name={isKa ? "სექტორები" : "Sectors"}>
+                    <LayersControl.Overlay checked name={isKa ? "სექტორები & ფართობები" : "Sectors & Plots"}>
                         <LayerGroup>
-                            {areaFeatures.map(feature => renderFeature(feature))}
+                            {sectorFeatures.map(feature => renderFeature(feature))}
+                        </LayerGroup>
+                    </LayersControl.Overlay>
+                    <LayersControl.Overlay checked name={isKa ? "დავალებები & სამუშაო ზონები" : "Tasks & Work Zones"}>
+                        <LayerGroup>
+                            {taskAreaFeatures.map(feature => renderFeature(feature))}
                         </LayerGroup>
                     </LayersControl.Overlay>
                     <LayersControl.Overlay checked name={isKa ? "ხაზები & თხრილები" : "Lines & Trenches"}>
@@ -3165,8 +3865,22 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                         </LayerGroup>
                     </LayersControl.Overlay>
                     <LayersControl.Overlay checked name={isKa ? "ნერგები" : "Seedlings"}>
-                        <LayerGroup>
-                            {seedlingFeatures.map(feature => renderFeature(feature))}
+                        <LayerGroup ref={setSeedlingLayerGroup}>
+                            <SeedlingCanvasLayer
+                                layerGroup={seedlingLayerGroup}
+                                seedlingFeatures={seedlingFeatures}
+                                selectedFeatureIds={selectedFeatureIds}
+                                highlightedFeatureIds={highlightedFeatureIds}
+                                editingGeometryId={editingGeometryId}
+                                canvasRenderer={mapRenderers?.seedlingCanvas}
+                                onPriorityClick={markPriorityClick}
+                                onSelectFeature={onSelectFeature}
+                                onContextMenuFeature={onContextMenuFeature}
+                            />
+                            {/* Render DOM marker ONLY for the single seedling currently being drag-edited */}
+                            {editingGeometryId && seedlingFeatures
+                                .filter(f => f.id === editingGeometryId)
+                                .map(feature => renderFeature(feature))}
                         </LayerGroup>
                     </LayersControl.Overlay>
                     <LayersControl.Overlay checked name={isKa ? "ჩანაწერები & წერტილები" : "Notes & Checkpoints"}>
@@ -3181,16 +3895,44 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                                 if (!Array.isArray(geom)) return null;
                                 const validGeom = geom.filter(p => isLatLngValid(p));
                                 if (validGeom.length === 0) return null;
-                                const key = `op-log-${log.id || logIdx}`;
-                                const pathOptions = { color: '#f97316', fillColor: '#f97316', fillOpacity: 0.15, dashArray: '5, 5', weight: 3 };
-                                const clickHandler = (e: L.LeafletMouseEvent) => props.onOperationalLogClick?.(log, e.latlng);
+                                const key = `op-log-${log.id || logIdx}-${mapRenderers ? 'svg' : 'init'}`;
+                                const logStyle = getTaskVisualStyle({
+                                    status: log.status || 'active',
+                                    priority: log.priority,
+                                    taskCategory: log.taskCategory || 'active_work',
+                                    isUrgent: log.isUrgent,
+                                    isKa
+                                });
+                                const opColor = log.color || logStyle.color || '#f97316';
+                                const pathOptions: any = {
+                                    color: opColor,
+                                    fillColor: opColor,
+                                    fillOpacity: 0.24,
+                                    dashArray: '5, 5',
+                                    weight: 3
+                                };
+                                const clickHandler = (e: L.LeafletMouseEvent) => {
+                                    if (activeDrawingTool?.tool) return;
+                                    markPriorityClick();
+                                    L.DomEvent.stopPropagation(e);
+                                    if (e?.originalEvent) L.DomEvent.stopPropagation(e.originalEvent);
+                                    props.onOperationalLogClick?.(log, e.latlng);
+                                };
+                                const commonOpProps = {
+                                    pane: mapRenderers ? 'taskPane' : undefined,
+                                    renderer: mapRenderers?.taskSvg,
+                                    interactive: !activeDrawingTool?.tool,
+                                    bubblingMouseEvents: false,
+                                    pathOptions,
+                                    eventHandlers: { click: clickHandler }
+                                };
                                 
                                 if (validGeom.length === 1) {
-                                    return <CircleMarker key={key} center={validGeom[0] as [number, number]} radius={10} pathOptions={pathOptions} eventHandlers={{ click: clickHandler }} />;
+                                    return <CircleMarker key={key} center={validGeom[0] as [number, number]} radius={10} {...commonOpProps} />;
                                 } else if (validGeom.length === 2) {
-                                    return <Polyline key={key} positions={validGeom as [number, number][]} pathOptions={pathOptions} eventHandlers={{ click: clickHandler }} />;
+                                    return <Polyline key={key} positions={validGeom as [number, number][]} {...commonOpProps} />;
                                 } else {
-                                    return <Polygon key={key} positions={validGeom as [number, number][]} pathOptions={pathOptions} eventHandlers={{ click: clickHandler }} />;
+                                    return <Polygon key={key} positions={validGeom as [number, number][]} {...commonOpProps} />;
                                 }
                             })}
                         </LayerGroup>
@@ -3579,14 +4321,25 @@ const MapComponentInner: React.FC<MapComponentProps> = (props) => {
                     isKa={isKa}
                 />
                 <TouchpadSmoothGuard />
-                {showZoomControls && <CustomZoomControls />}
+                {showZoomControls && <CustomZoomControls topOffsetClass={props.zoomTopOffsetClass} />}
                 <MapUpdater lat={safeLat} lng={safeLng} zoom={safeZoom} hasBounds={!!effectiveFlyToBounds} />
                 <FlyToBoundsUpdater bounds={effectiveFlyToBounds} onComplete={handleFlyToComplete} onSyncView={handleSyncViewAfterFly} />
                 <MapEventsHandler 
-                    onMapClick={props.onMapClick} 
+                    onMapClick={(latlng) => {
+                        if (!activeDrawingTool?.tool && appMode === 'design') {
+                            const hitSeedling = findSeedlingAtLatLng(latlng);
+                            if (hitSeedling) {
+                                markPriorityClick();
+                                onSelectFeature(hitSeedling.id);
+                                return;
+                            }
+                        }
+                        props.onMapClick?.(latlng);
+                    }} 
                     onSetCenter={props.onSetMapCenter} 
                     onSetZoom={props.onSetMapZoom} 
                     onMapContextMenu={onMapContextMenu}
+                    lastPriorityClickRef={lastPriorityClickRef}
                 />
                 {activeDrawingTool?.tool && (
                     <DrawingHandler 

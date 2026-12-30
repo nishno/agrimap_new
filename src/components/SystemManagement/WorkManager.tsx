@@ -4,6 +4,7 @@ import WorkAssignmentModal from '../WorkAssignmentModal';
 import WorkDetailsModal from '../WorkDetailsModal';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { WorkAssignment, Employee, AreaPlantationFeature, Machinery, InventoryItem, Permission, MaterialUsed } from '../../types';
+import { getTaskVisualStyle, getWorkerActionLabel, isVisibleInWorkAndTasks } from '../../utils/taskMapStyles';
 
 interface ActionButtonsProps {
     onEdit?: (e: any) => void;
@@ -191,9 +192,11 @@ const WorkManager: React.FC<WorkManagerProps> = ({
             });
             if (inventoryChanged) onSetInventoryItems(newInventory);
         }
-        // Remove linked features on the map if any
+        // Remove ONLY informative task-area features on the map — NEVER delete Map Planner sectors
         if (work) {
-            const idsToDelete = [work.linkedFeatureId, ...(work.sectorIds || [])].filter(Boolean) as string[];
+            const plannerSectorIds = new Set((sectors || []).filter(s => s && (s.type === 'sector' || (s.type === 'area' && !String(s.id).startsWith('task-area-') && !(s as any).linkedTaskId && (s as any).source !== 'planner' && (s as any).source !== 'tasks'))).map(s => s.id));
+            const idsToDelete = [work.linkedFeatureId, ...(work.sectorIds || [])]
+                .filter((fid): fid is string => Boolean(fid) && !plannerSectorIds.has(fid));
             if (idsToDelete.length > 0) {
                 window.dispatchEvent(new CustomEvent('agrimap_delete_features', { detail: { ids: idsToDelete } }));
             }
@@ -202,11 +205,13 @@ const WorkManager: React.FC<WorkManagerProps> = ({
     };
 
     const handleRemoveFromMap = (work: WorkAssignment) => {
-        const idsToDelete = [work.linkedFeatureId, ...(work.sectorIds || [])].filter(Boolean) as string[];
+        const plannerSectorIds = new Set((sectors || []).filter(s => s && (s.type === 'sector' || (s.type === 'area' && !String(s.id).startsWith('task-area-') && !(s as any).linkedTaskId && (s as any).source !== 'planner' && (s as any).source !== 'tasks'))).map(s => s.id));
+        const idsToDelete = [work.linkedFeatureId, ...(work.sectorIds || [])]
+            .filter((fid): fid is string => Boolean(fid) && !plannerSectorIds.has(fid));
         if (idsToDelete.length > 0) {
             window.dispatchEvent(new CustomEvent('agrimap_delete_features', { detail: { ids: idsToDelete } }));
         }
-        onSetWorkAssignments(workAssignments.map(w => w.id === work.id ? { ...w, linkedFeatureId: undefined, sectorIds: [] } : w));
+        onSetWorkAssignments(workAssignments.map(w => w.id === work.id ? { ...w, linkedFeatureId: undefined, sectorIds: (w.sectorIds || []).filter(sid => plannerSectorIds.has(sid)) } : w));
     };
 
     const handleCopy = (work: WorkAssignment) => {
@@ -231,7 +236,7 @@ const WorkManager: React.FC<WorkManagerProps> = ({
 
         const seenIds = new Set<string>();
         return (workAssignments || []).filter(w => {
-            if (!w || !w.id) return false;
+            if (!isVisibleInWorkAndTasks(w)) return false;
             // Prevent duplicate records with identical IDs
             if (seenIds.has(w.id)) return false;
             seenIds.add(w.id);
@@ -293,7 +298,8 @@ const WorkManager: React.FC<WorkManagerProps> = ({
                     const isStanding = standingWorkId === work.id;
                     return (
                         <div 
-                            key={`${work.id}-${idx}`} 
+                            key={`${work.id}-${idx}`}
+                            id={`registry-card-${work.id}`}
                             className={`group bg-white p-4 sm:p-5 rounded-2xl border transition-all cursor-pointer ${
                                 isStanding
                                 ? 'border-indigo-600 shadow-md ring-2 ring-indigo-600/30 bg-indigo-50/20'
@@ -320,6 +326,34 @@ const WorkManager: React.FC<WorkManagerProps> = ({
                                         title={isKa ? "მონიშნეთ ჯამური კალკულაციისთვის" : "Select for Aggregated Calculation"}
                                     />
                                     <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                                            {(() => {
+                                                const vStyle = getTaskVisualStyle({
+                                                    status: work.status,
+                                                    priority: work.priority,
+                                                    taskCategory: work.taskCategory,
+                                                    isUrgent: work.isUrgent,
+                                                    isKa
+                                                });
+                                                return (
+                                                    <>
+                                                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${vStyle.badgeBg} ${vStyle.badgeText} ${vStyle.badgeBorder}`}>
+                                                            {vStyle.label}
+                                                        </span>
+                                                        {vStyle.isUrgent && !vStyle.isCompleted && (
+                                                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-600 text-white">
+                                                                {isKa ? 'სასწრაფო' : 'URGENT'}
+                                                            </span>
+                                                        )}
+                                                    </>
+                                                );
+                                            })()}
+                                            {work.sectorName && (
+                                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 text-slate-700">
+                                                    {work.sectorName}
+                                                </span>
+                                            )}
+                                        </div>
                                         <h5 className="text-base font-black italic text-slate-800 tracking-tight group-hover:text-[#3b36db] transition-colors uppercase truncate">
                                             {typeof work.workName === 'string' ? work.workName : (work.workName as any)?.title || 'Untitled Mission'}
                                         </h5>
@@ -329,11 +363,27 @@ const WorkManager: React.FC<WorkManagerProps> = ({
                                             </p>
                                             <div className="h-1 w-1 bg-slate-200 rounded-full"></div>
                                             <p className={`text-[10px] font-black uppercase tracking-widest ${
-                                                work.status === 'completed' ? 'text-emerald-500' : 
-                                                work.status === 'in-progress' ? 'text-blue-500' : 'text-slate-400'
+                                                work.status === 'completed' ? 'text-emerald-600' : 
+                                                work.status === 'active' || work.status === 'in-progress' ? 'text-amber-600' : 'text-slate-500'
                                             }`}>
                                                 {work.status}
                                             </p>
+                                            {((work.workerCount && work.workerCount > 0) || (work.assignedEmployeeIds && work.assignedEmployeeIds.length > 0)) && (
+                                                <>
+                                                    <div className="h-1 w-1 bg-slate-200 rounded-full"></div>
+                                                    <span className="text-[9.5px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md">
+                                                        {getWorkerActionLabel(work.status, work.taskCategory, isKa)}: {work.workerCount || work.assignedEmployeeIds.length}
+                                                    </span>
+                                                </>
+                                            )}
+                                            {work.assignedBy && (
+                                                <>
+                                                    <div className="h-1 w-1 bg-slate-200 rounded-full"></div>
+                                                    <span className="text-[9.5px] font-semibold text-slate-500">
+                                                        {work.assignedBy}
+                                                    </span>
+                                                </>
+                                            )}
                                             {(() => {
                                                 const costNum = Number(work.totalCost || (Number(work.totalLaborCost) || 0) + (Number(work.totalMaterialCost) || 0));
                                                 if (Number.isFinite(costNum) && costNum > 0) {

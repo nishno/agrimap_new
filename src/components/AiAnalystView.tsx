@@ -95,7 +95,7 @@ import {
 import { isRootSuperAdminEmail } from '../types/aiGovernance';
 import { recordLearnedAiKnowledge } from '../services/smartLocalAiEngine';
 import { godAIKnowledgeEngine } from '../new_engine/ai/GodAIKnowledgeEngine';
-import { getSavedAnalysisConfig, saveAnalysisConfig } from '../services/crossModuleAnalysisService';
+import { AI_ANALYSIS_UPDATED_EVENT, getSavedAnalysisConfig, saveAnalysisConfig } from '../services/crossModuleAnalysisService';
 import { toast } from 'sonner';
 import ResizableDivider from './common/ResizableDivider';
 import { safeStorage } from '../services/storageService';
@@ -268,6 +268,12 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
 
     // Operational Cross-Module Config State
     const [crossConfig, setCrossConfig] = useState<AiAnalysisScheduleConfig>(() => getSavedAnalysisConfig());
+
+    useEffect(() => {
+        const handleSync = () => setCrossConfig(getSavedAnalysisConfig());
+        window.addEventListener(AI_ANALYSIS_UPDATED_EVENT, handleSync);
+        return () => window.removeEventListener(AI_ANALYSIS_UPDATED_EVENT, handleSync);
+    }, []);
 
     // Map vs Panel View State (only relevant for 'agro' and 'market')
     const [viewMode, setViewMode] = useState<'panel' | 'map'>('panel');
@@ -970,7 +976,7 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
             {/* DEFAULT VIEW: CLEAN WIDGET LAUNCHER HUB (INSPIRED BY USER UI)  */}
             {/* ============================================================== */}
             {activeTab === 'hub' ? (
-                <div className="flex-1 overflow-y-auto">
+                <div className="flower-of-life-bg flex-1 overflow-y-auto">
                     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
                         {/* Clean Minimalist Hub Header */}
                         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -1183,7 +1189,9 @@ const AiAnalystView: React.FC<AiAnalystViewProps> = (props) => {
                                         setCrossConfig(next);
                                         saveAnalysisConfig(next);
                                     }}
-                                    onAnalysisCompleted={() => {}}
+                                    onAnalysisCompleted={() => {
+                                        setCrossConfig(getSavedAnalysisConfig());
+                                    }}
                                 />
                             </div>
                         </div>

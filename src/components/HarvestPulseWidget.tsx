@@ -5,6 +5,7 @@ import {
     Calendar, CheckCircle, Plus, FileText, Sparkles 
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
+import { SacredGeometryCardOverlay } from './common/SacredGeometryVisuals';
 
 export interface HarvestPulseWidgetProps {
     events?: HarvestEvent[];
@@ -63,8 +64,9 @@ export const HarvestPulseWidget: React.FC<HarvestPulseWidgetProps> = ({
     }, [events, harvestEntries]);
 
     return (
-        <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 h-full flex flex-col justify-between">
-            <div>
+        <div className="group relative overflow-hidden bg-white dark:bg-[#14271F] p-6 rounded-[2.5rem] shadow-sm border border-[#DCE7E1] dark:border-[#244033] hover:border-[#d4a03a] dark:hover:border-[#f0bd52] transition-all duration-300 h-full flex flex-col justify-between">
+            <SacredGeometryCardOverlay accentGolden variant="panel" />
+            <div className="relative z-10">
                 {/* Header */}
                 <div className="flex justify-between items-start mb-4">
                     <div>

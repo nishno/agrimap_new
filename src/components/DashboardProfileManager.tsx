@@ -16,6 +16,7 @@ import { safeStorage } from '../services/storageService';
 import { ModuleSopGuideModal, MODULE_TO_SOP_ID } from './Help/ModuleSopGuideModal';
 import { HelpAiAssistantChat } from './Help/HelpAiAssistantChat';
 import type { ModuleAiChatContext } from '../utils/moduleAiSuggestions';
+import { SacredGeometryCardOverlay } from './common/SacredGeometryVisuals';
 
 export interface UserOnboardingStatus {
     isProfileVerified: boolean;
@@ -182,9 +183,9 @@ export const ProfileVerificationWidget: React.FC<DashboardProfileManagerProps> =
 
     return (
         <div
-            className={`h-full bg-white rounded-[2.5rem] p-6 sm:p-7 flex flex-col justify-between relative overflow-hidden group transition-all ${
+            className={`h-full bg-white rounded-[2.5rem] p-5 sm:p-6 flex flex-col justify-between relative overflow-hidden group transition-all ${
                 shouldBlink
-                    ? 'border-2 border-amber-400 shadow-lg shadow-amber-200/60 agrimap-blink-alert'
+                    ? 'border-2 border-amber-400 shadow-lg shadow-amber-200/50'
                     : 'border border-slate-200/80 shadow-sm hover:border-indigo-200'
             }`}
         >
@@ -193,9 +194,9 @@ export const ProfileVerificationWidget: React.FC<DashboardProfileManagerProps> =
             }`} />
 
             <div className="relative z-10">
-                {/* Blinking Verification / Role Alert Banner */}
+                {/* Verification / Role Alert Banner */}
                 {shouldBlink && (
-                    <div className="mb-3.5 px-3 py-2 rounded-2xl bg-gradient-to-r from-amber-50 via-rose-50 to-amber-50 border border-amber-300 flex items-center justify-between gap-2 animate-pulse">
+                    <div className="mb-3.5 mr-7 px-3 py-2 rounded-2xl bg-gradient-to-r from-amber-50 via-rose-50 to-amber-50 border border-amber-300 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                             <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
                             <span className="text-[11px] font-black text-rose-700 truncate">
@@ -206,14 +207,14 @@ export const ProfileVerificationWidget: React.FC<DashboardProfileManagerProps> =
                                         : (isKa ? 'გთხოვთ აირჩიოთ თქვენი სამუშაო როლი!' : 'Action Required: Choose Your Operational Role!')}
                             </span>
                         </div>
-                        <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
                     </div>
                 )}
 
                 {/* Header & Badges */}
-                <div className="flex items-start justify-between gap-3 mb-4">
+                <div className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 mb-4 ${!shouldBlink ? 'pr-7' : ''}`}>
                     <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-14 h-14 rounded-2xl text-white flex items-center justify-center font-black text-xl shadow-md uppercase shrink-0 ${
+                        <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl text-white flex items-center justify-center font-black text-lg sm:text-xl shadow-md uppercase shrink-0 ${
                             shouldBlink
                                 ? 'bg-gradient-to-tr from-amber-500 via-orange-500 to-rose-600 shadow-amber-200'
                                 : 'bg-gradient-to-tr from-indigo-600 via-blue-600 to-indigo-700 shadow-indigo-100'
@@ -243,15 +244,15 @@ export const ProfileVerificationWidget: React.FC<DashboardProfileManagerProps> =
                             if (onOpenProfile) onOpenProfile();
                             else if (onNavigateMode) onNavigateMode('profile');
                         }}
-                        className={`px-3.5 py-2 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shrink-0 active:scale-95 cursor-pointer shadow-xs ${
+                        className={`px-3 py-1.5 min-h-0 rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shrink-0 active:scale-95 cursor-pointer shadow-xs ${
                             shouldBlink
-                                ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse shadow-rose-200'
+                                ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-rose-200'
                                 : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700'
                         }`}
                         title={isKa ? 'პროფილის ვერიფიკაცია და მართვა' : 'Verify & Manage Profile'}
                     >
-                        <UserIcon className="w-3.5 h-3.5" />
-                        <span>{shouldBlink ? (isKa ? 'ვერიფიკაცია' : 'Verify Now') : (isKa ? 'პროფილი' : 'Profile')}</span>
+                        <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span className="whitespace-nowrap">{shouldBlink ? (isKa ? 'ვერიფიკაცია' : 'Verify Now') : (isKa ? 'პროფილი' : 'Profile')}</span>
                     </button>
                 </div>
 
@@ -272,10 +273,10 @@ export const ProfileVerificationWidget: React.FC<DashboardProfileManagerProps> =
                     <div className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1.5 ${
                         onboarding.isProfileVerified
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-amber-50 text-amber-700 border border-amber-300 animate-pulse'
+                            : 'bg-amber-50 text-amber-700 border border-amber-300'
                     }`}>
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span className="whitespace-nowrap">
                             {onboarding.isProfileVerified
                                 ? (isKa ? 'ვერიფიცირებული' : 'Verified KYC')
                                 : (isKa ? 'ვერიფიკაცია საჭიროა' : 'KYC Pending')}
@@ -764,7 +765,7 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
 
     return (
         <div
-            className={`bg-[#F4F7F5] dark:bg-[#0D1B15] rounded-[1.75rem] border border-[#DCE7E1] dark:border-[#213B30] shadow-sm transition-colors duration-200 w-full flex flex-col flex-1 min-h-full ${
+            className={`bg-white/78 dark:bg-[#0D1B15]/82 backdrop-blur-xs rounded-[1.75rem] border border-[#DCE7E1] dark:border-[#213B30] shadow-sm transition-colors duration-200 w-full flex flex-col flex-1 min-h-full ${
                 isCollapsed ? 'p-4 sm:p-5' : 'p-4 sm:p-5 lg:p-6'
             }`}
         >
@@ -847,24 +848,19 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
                             });
                         };
 
+                        const isHarvestStation = mod.id === 'harvesting';
+
                         return (
                             <div
                                 key={mod.id}
-                                className="relative p-3.5 rounded-2xl bg-white dark:bg-[#14271F] border border-[#DCE7E1] dark:border-[#244033] hover:border-[#10B981] dark:hover:border-[#34D399] hover:ring-1 hover:ring-[#10B981]/30 dark:hover:ring-[#34D399]/35 hover:shadow-[0_8px_24px_-8px_rgba(16,185,129,0.22)] dark:hover:shadow-[0_10px_28px_-8px_rgba(16,185,129,0.3)] transition-all duration-200 text-left group flex flex-col justify-between min-w-0 overflow-hidden"
+                                className={`relative p-3.5 rounded-2xl border transition-all duration-300 text-left group flex flex-col justify-between min-w-0 overflow-hidden backdrop-blur-xs ${
+                                    isHarvestStation
+                                        ? 'bg-gradient-to-br from-white via-[#fffdf6] to-[#fdf6e2]/70 dark:from-[#14271F] dark:via-[#172c21] dark:to-[#222918] border-[#dfc17a]/80 dark:border-[#b5892d]/55 hover:border-[#d49a24] dark:hover:border-[#f5c851] hover:ring-1 hover:ring-[#eab308]/45 dark:hover:ring-[#facc15]/50 hover:shadow-[0_14px_34px_-8px_rgba(212,160,58,0.40)] dark:hover:shadow-[0_16px_38px_-8px_rgba(234,179,8,0.42)]'
+                                        : 'bg-white/95 dark:bg-[#14271F]/95 border-[#DCE7E1] dark:border-[#244033] hover:border-[#d4a03a] dark:hover:border-[#f0bd52] hover:ring-1 hover:ring-[#eab308]/40 dark:hover:ring-[#facc15]/45 hover:shadow-[0_12px_30px_-8px_rgba(212,160,58,0.32)] dark:hover:shadow-[0_14px_34px_-8px_rgba(234,179,8,0.34)]'
+                                }`}
                             >
-                                {/* Subtle Topographic Contour Lines Motif (Light & Dark Forest) */}
-                                <svg
-                                    aria-hidden="true"
-                                    viewBox="0 0 180 180"
-                                    fill="none"
-                                    className="pointer-events-none absolute -top-2 -right-2 w-40 h-40 text-[#E2EFE8] dark:text-[#214033] opacity-90 dark:opacity-80 group-hover:text-[#CBE6D8] dark:group-hover:text-[#2A5442] transition-colors duration-200"
-                                >
-                                    <circle cx="150" cy="30" r="34" stroke="currentColor" strokeWidth="1.15" />
-                                    <circle cx="150" cy="30" r="56" stroke="currentColor" strokeWidth="1.15" />
-                                    <circle cx="150" cy="30" r="78" stroke="currentColor" strokeWidth="1.15" />
-                                    <circle cx="150" cy="30" r="100" stroke="currentColor" strokeWidth="1.15" />
-                                    <circle cx="150" cy="30" r="122" stroke="currentColor" strokeWidth="1.15" />
-                                </svg>
+                                {/* Sacred Geometry Layer: Left Semicircles + Right-Half Seed of Life + Golden Hover Vector Equilibrium */}
+                                <SacredGeometryCardOverlay accentGolden={isHarvestStation} />
 
                                 {/* Clickable Card Body -> Opens the Module Directly */}
                                 <button
@@ -875,19 +871,19 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
                                 >
                                     <div className="flex items-center gap-2.5 min-w-0">
                                         <div
-                                            className={`w-9 h-9 rounded-xl bg-gradient-to-tr ${mod.color} flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0`}
+                                            className={`w-9 h-9 rounded-xl bg-gradient-to-tr ${mod.color} flex items-center justify-center shadow-xs group-hover:scale-105 group-hover:ring-2 group-hover:ring-[#eab308]/45 transition-all duration-300 shrink-0`}
                                         >
                                             {mod.icon}
                                         </div>
                                         <div className="min-w-0 flex-1">
-                                            <h4 className="font-bold text-[12.5px] text-[#14261E] dark:text-[#EFF7F3] group-hover:text-[#0F7653] dark:group-hover:text-[#6EE7B7] transition-colors leading-snug line-clamp-2 break-words">
+                                            <h4 className="font-bold text-[12.5px] text-[#14261E] dark:text-[#EFF7F3] group-hover:text-[#9a6b12] dark:group-hover:text-[#fde047] transition-colors duration-300 leading-snug line-clamp-2 break-words">
                                                 {mod.title}
                                             </h4>
                                         </div>
                                     </div>
 
                                     {/* Concise Module Annotation */}
-                                    <p className="text-[11.5px] text-[#5B6E64] dark:text-[#8CA89A] font-medium line-clamp-2 leading-relaxed">
+                                    <p className="text-[11.5px] text-[#5B6E64] dark:text-[#9AB5A7] font-medium line-clamp-2 leading-relaxed">
                                         {mod.desc}
                                     </p>
                                 </button>
@@ -897,7 +893,7 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
                                     <button
                                         type="button"
                                         onClick={openSopGuide}
-                                        className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-white dark:bg-[#193127] hover:bg-[#EDF7F2] dark:hover:bg-[#203D31] text-[#145B42] dark:text-[#B4E6CE] border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#10B981] dark:hover:border-[#34D399] text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap overflow-hidden"
+                                        className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-white/90 dark:bg-[#193127]/90 hover:bg-[#fdf6e2] dark:hover:bg-[#243825] text-[#145B42] dark:text-[#B4E6CE] hover:text-[#8c6010] dark:hover:text-[#fde68a] border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#d4a03a] dark:hover:border-[#f0bd52] text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap overflow-hidden"
                                         title={`${mod.title} — ${sopBtnText}`}
                                     >
                                         <BookOpen className="w-3.5 h-3.5 shrink-0" />
@@ -909,7 +905,7 @@ export const SystemCommandCenterWidget: React.FC<DashboardProfileManagerProps> =
                                     <button
                                         type="button"
                                         onClick={openModuleAiGuide}
-                                        className="w-8 h-8 rounded-lg bg-white dark:bg-[#193127] hover:bg-[#EDF7F2] dark:hover:bg-[#203D31] text-[#175B43] dark:text-[#B4E6CE] border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#10B981] dark:hover:border-[#34D399] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                                        className="w-8 h-8 rounded-lg bg-white/90 dark:bg-[#193127]/90 hover:bg-[#fdf6e2] dark:hover:bg-[#243825] text-[#175B43] dark:text-[#B4E6CE] hover:text-[#8c6010] dark:hover:text-[#fde68a] border border-[#CFE1D7] dark:border-[#2B4B3C] hover:border-[#d4a03a] dark:hover:border-[#f0bd52] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                                         title={isKa ? `${mod.title} — ხელოვნური ინტელექტი ასისტენტი და გზამკვლევი` : `AI Assistant & Guide for ${mod.title}`}
                                         aria-label={isKa ? `${mod.title} — AI გზამკვლევი ჩატი` : `AI Guide Chat for ${mod.title}`}
                                     >

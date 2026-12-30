@@ -50,6 +50,7 @@ import { FieldAgronomyIntelligenceModal } from './FieldAgronomyIntelligenceModal
 import { toast } from 'sonner';
 import '../lib/leafletSafety';
 import { extractSafePoints } from '../lib/leafletSafety';
+import { isVisibleInWorkAndTasks, isTaskAreaFeature, isMapPlannerSector, getTaskVisualStyle, getWorkerActionLabel } from '../utils/taskMapStyles';
 
 const parseSafeGeometry = (geom: any): [number, number][] => {
     return extractSafePoints(geom);
@@ -167,6 +168,7 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
     // Selected Registries for Aggregated OPEX / Salaries Calculation
     const [selectedWorkIds, setSelectedWorkIds] = useState<string[]>([]);
     const [standingWorkId, setStandingWorkId] = useState<string | null>(null);
+    const [openPopupTarget, setOpenPopupTarget] = useState<{ featureId: string | null; key: number }>({ featureId: null, key: 0 });
     const [isFieldAgroModalOpen, setIsFieldAgroModalOpen] = useState(false);
     const [isVehiclesModalOpen, setIsVehiclesModalOpen] = useState(false);
     const [isMaterialsModalOpen, setIsMaterialsModalOpen] = useState(false);
@@ -240,7 +242,7 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
 
         const seenIds = new Set<string>();
         return (systemProps.workAssignments || []).filter(w => {
-            if (!w || !w.id) return false;
+            if (!isVisibleInWorkAndTasks(w)) return false;
             if (seenIds.has(w.id)) return false;
             seenIds.add(w.id);
 
@@ -574,11 +576,29 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
         toast.info(isKa ? `დახაზეთ სამუშაო ზონა რუკაზე (${assignment.workName})` : `Draw work zone on the map for: ${assignment.workName}`);
     };
     
+    const scrollRegistryCardIntoView = (workId: string) => {
+        window.setTimeout(() => {
+            const el = document.getElementById(`registry-card-${workId}`);
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }, 80);
+    };
+
     const handleOpLogClick = (log: OperationalLog, latlng: L.LatLng) => {
         if (!latlng || !Number.isFinite(latlng.lat) || !Number.isFinite(latlng.lng)) return;
         const validLogGeom = parseSafeGeometry(log.geometry);
-        if (validLogGeom.length < 3) return;
+        if (validLogGeom.length < 1) return;
         try {
+            // Two-way sync: highlight & scroll matching Registry Entry when clicking a log polygon on map
+            if (log.workAssignmentId) {
+                const matchedWork = (systemProps.workAssignments || []).find(w => w.id === log.workAssignmentId);
+                if (matchedWork) {
+                    setStandingWorkId(matchedWork.id);
+                    scrollRegistryCardIntoView(matchedWork.id);
+                }
+            }
+
             // High-performance Axis-Aligned Bounding Box calculation
             let logMinLat = Infinity, logMaxLat = -Infinity;
             let logMinLng = Infinity, logMaxLng = -Infinity;
@@ -598,7 +618,6 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                 return validTrenchGeom.some((point: [number, number]) => {
                     const lat = point[0];
                     const lng = point[1];
-                    // Check if point is inside Axis-Aligned Bounding Box (identical to logBounds.contains)
                     return lat >= logMinLat && lat <= logMaxLat && lng >= logMinLng && lng <= logMaxLng;
                 });
             }) as LinePlantationFeature[];
@@ -614,6 +633,106 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
         }
     };
 
+    // Two-way sync: Map Feature Click -> Highlight & Scroll matching Registry Entry
+    const handleMapFeatureSelected = (featureId: string | null) => {
+        setHighlightedFeatureId(featureId);
+        if (!featureId) return;
+        const clickedFeat = plantationFeatures.find(f => f.id === featureId);
+        const linkedTaskId = (clickedFeat as any)?.linkedTaskId;
+        const isSectorFeat = isMapPlannerSector(clickedFeat, systemProps.workAssignments);
+
+        const matchedWork = (systemProps.workAssignments || []).find(w => {
+            if (linkedTaskId && w.id === linkedTaskId) return true;
+            if (w.linkedFeatureId === featureId || w.checkpointId === featureId) return true;
+            if (!isSectorFeat && w.sectorIds?.includes(featureId)) return true;
+            return false;
+        });
+
+        if (matchedWork) {
+            setStandingWorkId(matchedWork.id);
+            scrollRegistryCardIntoView(matchedWork.id);
+        }
+    };
+
+    // Two-way sync: Registry Entry Click -> Pan/Zoom Map & Open its Popup
+    const handleSelectStandingWorkAndFocusMap = (workId: string) => {
+        setStandingWorkId(workId);
+        const work = (systemProps.workAssignments || []).find(w => w.id === workId);
+        if (!work) return;
+
+        // 1. Prefer matching PlantationFeature (Task Area polygon or Marker)
+        const matchedFeature = plantationFeatures.find(f => {
+            if (work.linkedFeatureId && f.id === work.linkedFeatureId) return true;
+            if ((f as any).linkedTaskId && (f as any).linkedTaskId === work.id) return true;
+            if (work.checkpointId && f.id === work.checkpointId) return true;
+            if (isTaskAreaFeature(f, systemProps.workAssignments) && work.sectorIds?.includes(f.id)) return true;
+            return false;
+        });
+
+        if (matchedFeature) {
+            setOpLogPopup(null);
+            setHighlightedFeatureId(matchedFeature.id);
+            const pts = parseSafeGeometry(matchedFeature.geometry);
+            if (pts.length >= 2) {
+                mapProps.onSetFlyToBounds?.(pts);
+            } else if (pts.length === 1) {
+                mapProps.onSetFlyToBounds?.([
+                    [pts[0][0] - 0.0008, pts[0][1] - 0.0008],
+                    [pts[0][0] + 0.0008, pts[0][1] + 0.0008]
+                ]);
+            }
+            setOpenPopupTarget({ featureId: matchedFeature.id, key: Date.now() });
+            return;
+        }
+
+        // 2. Fallback to matching OperationalLog polygon on the map
+        const matchedLog = (systemProps.operationalLogs || []).find(l => l.workAssignmentId === work.id);
+        if (matchedLog) {
+            const pts = parseSafeGeometry(matchedLog.geometry);
+            if (pts.length >= 1) {
+                if (pts.length >= 2) {
+                    mapProps.onSetFlyToBounds?.(pts);
+                } else {
+                    mapProps.onSetFlyToBounds?.([
+                        [pts[0][0] - 0.0008, pts[0][1] - 0.0008],
+                        [pts[0][0] + 0.0008, pts[0][1] + 0.0008]
+                    ]);
+                }
+                const avgLat = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+                const avgLng = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+                window.setTimeout(() => {
+                    handleOpLogClick(matchedLog, L.latLng(avgLat, avgLng));
+                }, 220);
+            }
+        }
+    };
+
+    const handlePatchOpLog = (log: OperationalLog, patch: Partial<OperationalLog & WorkAssignment>) => {
+        const nextLog: OperationalLog = { ...log, ...patch };
+        systemProps.onSetOperationalLogs(prev => prev.map(l => l.id === log.id ? nextLog : l));
+        setOpLogPopup(prev => prev && prev.log.id === log.id ? { ...prev, log: nextLog } : prev);
+
+        if (log.workAssignmentId) {
+            const existing = (systemProps.workAssignments || []).find(w => w.id === log.workAssignmentId);
+            if (existing) {
+                const workPatch: Partial<WorkAssignment> = {};
+                if (patch.status !== undefined) workPatch.status = patch.status as any;
+                if (patch.priority !== undefined) workPatch.priority = patch.priority as any;
+                if (patch.isUrgent !== undefined) workPatch.isUrgent = patch.isUrgent;
+                if (patch.color !== undefined) workPatch.color = patch.color;
+                if (patch.taskCategory !== undefined) workPatch.taskCategory = patch.taskCategory;
+                systemProps.onSetWorkAssignments(
+                    systemProps.workAssignments.map(w => w.id === existing.id ? { ...w, ...workPatch } : w)
+                );
+                if (existing.linkedFeatureId) {
+                    const feat = plantationFeatures.find(f => f.id === existing.linkedFeatureId);
+                    if (feat) {
+                        mapProps.onUpdateFeature?.({ ...feat, ...workPatch, customColor: patch.color ?? (feat as any).customColor } as any);
+                    }
+                }
+            }
+        }
+    };
 
     const workAssignmentForLog = opLogPopup ? (systemProps.workAssignments || []).find(w => w && w.id === opLogPopup.log.workAssignmentId) : null;
 
@@ -1228,7 +1347,7 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                                 );
                             }}
                             standingWorkId={standingWorkId || standingWork?.id || null}
-                            onSelectStandingWork={(id) => setStandingWorkId(id)}
+                            onSelectStandingWork={handleSelectStandingWorkAndFocusMap}
                             onOpenRegistryModal={(work) => setSelectedWorkForYieldModal(work)}
                             dayFilter={dayFilter}
                             onSetDayFilter={setDayFilter}
@@ -1432,7 +1551,35 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                      <MapComponent
                         {...mapProps}
                         showSearch={false}
-                        onSelectFeature={() => {}}
+                        appMode="system"
+                        workAssignments={systemProps.workAssignments}
+                        openPopupFeatureId={openPopupTarget.featureId}
+                        openPopupRequestKey={openPopupTarget.key}
+                        onSelectFeature={handleMapFeatureSelected}
+                        onTaskAreaAction={(feature, updates) => {
+                            mapProps.onUpdateFeature?.({ ...feature, ...updates } as any);
+                            const existing = (systemProps.workAssignments || []).find(
+                                w => w.id === (feature as any).linkedTaskId || w.linkedFeatureId === feature.id || (!isMapPlannerSector(feature, systemProps.workAssignments) && w.sectorIds?.includes(feature.id))
+                            );
+                            if (existing) {
+                                systemProps.onSetWorkAssignments(
+                                    systemProps.workAssignments.map(w => w.id === existing.id ? { ...w, ...updates } : w)
+                                );
+                                systemProps.onSetOperationalLogs(prev => prev.map(l =>
+                                    l.workAssignmentId === existing.id
+                                        ? {
+                                            ...l,
+                                            status: (updates.status as any) ?? l.status,
+                                            priority: (updates.priority as any) ?? l.priority,
+                                            isUrgent: updates.isUrgent ?? l.isUrgent,
+                                            color: updates.color ?? l.color,
+                                            taskCategory: updates.taskCategory ?? l.taskCategory,
+                                            workerCount: updates.workerCount ?? l.workerCount
+                                        }
+                                        : l
+                                ));
+                            }
+                        }}
                         highlightedFeatureIds={highlightedFeatureId ? [highlightedFeatureId] : []}
                         activeDrawingTool={activeDrawingTool}
                         onFeatureDrawn={handleFeatureDrawn}
@@ -1443,44 +1590,179 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                             setMapContextMenu({ x: screenPoint.x, y: screenPoint.y, coordinates: coords });
                         }}
                     >
-                        {opLogPopup && (
-                            <Popup position={opLogPopup.latlng} eventHandlers={{ remove: () => setOpLogPopup(null) }} className="harvest-log-popup">
-                                <div className="p-3">
-                                    <div className="flex justify-between items-center mb-2 pb-2 border-b">
-                                        <h3 className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2"><BriefcaseIcon className="h-4 w-4 text-blue-500" /> Work Log Detail</h3>
-                                        <button onClick={() => setOpLogPopup(null)} className="p-1 rounded-full hover:bg-slate-100"><XIcon className="h-3 w-3"/></button>
-                                    </div>
-                                    <div className="text-[11px] space-y-2">
-                                        <div className="flex justify-between">
-                                            <span className="font-bold text-slate-400 uppercase">Task:</span> 
-                                            <span className="font-bold text-slate-800 truncate">
-                                                {typeof workAssignmentForLog?.workName === 'string' ? workAssignmentForLog.workName : (workAssignmentForLog?.workName as any)?.title || 'N/A'}
-                                            </span>
-                                        </div>
-                                        <div className="flex justify-between"><span className="font-bold text-slate-400 uppercase">Date:</span> <span className="font-bold text-slate-800">{new Date(opLogPopup.log.date).toLocaleDateString()}</span></div>
-                                        <div className="flex justify-between"><span className="font-bold text-slate-400 uppercase">Area:</span> <span className="font-bold text-slate-800">{opLogPopup.log.areaHa?.toFixed(4)} ha</span></div>
-                                        <div className="flex justify-between"><span className="font-bold text-slate-400 uppercase">Trenches:</span> <span className="font-bold text-slate-800">{opLogPopup.trenchCount}</span></div>
-                                        <div className="flex justify-between"><span className="font-bold text-slate-400 uppercase">Crops:</span> <span className="font-bold text-slate-800">{opLogPopup.cropCount}</span></div>
-                                        {opLogPopup.log.trenchRange && (
-                                            <div className="flex justify-between"><span className="font-bold text-slate-400 uppercase">{isKa ? 'თხრილები:' : 'Trench Range:'}</span> <span className="font-bold text-indigo-600">{opLogPopup.log.trenchRange}</span></div>
-                                        )}
-                                        {opLogPopup.log.sectorName && (
-                                            <div className="flex justify-between"><span className="font-bold text-slate-400 uppercase">{isKa ? 'სექტორი:' : 'Sector:'}</span> <span className="font-bold text-slate-700">{opLogPopup.log.sectorName}</span></div>
-                                        )}
-                                        {opLogPopup.log.notes && (
-                                            <div className="pt-1 border-t border-slate-100 text-[10px] text-slate-600 italic">
-                                                {opLogPopup.log.notes}
+                        {opLogPopup && (() => {
+                            const st = workAssignmentForLog?.status || opLogPopup.log.status || 'active';
+                            const pr = (workAssignmentForLog?.priority || opLogPopup.log.priority || 'medium') as 'urgent' | 'high' | 'medium' | 'low';
+                            const urg = Boolean(workAssignmentForLog?.isUrgent ?? opLogPopup.log.isUrgent ?? pr === 'urgent');
+                            const cat = workAssignmentForLog?.taskCategory || opLogPopup.log.taskCategory || 'active_work';
+                            const curColor = opLogPopup.log.color || workAssignmentForLog?.color;
+                            const vStyle = getTaskVisualStyle({ status: st, priority: pr, taskCategory: cat, isUrgent: urg, customColor: curColor, isKa });
+                            const taskTitle = typeof workAssignmentForLog?.workName === 'string'
+                                ? workAssignmentForLog.workName
+                                : (opLogPopup.log.taskName || (workAssignmentForLog?.workName as any)?.title || (isKa ? 'სამუშაო ფართობი' : 'Work Area Log'));
+                            const workerCnt = workAssignmentForLog?.workerCount || opLogPopup.log.workerCount || workAssignmentForLog?.assignedEmployeeIds?.length || 0;
+
+                            return (
+                                <Popup position={opLogPopup.latlng} eventHandlers={{ remove: () => setOpLogPopup(null) }} className="harvest-log-popup" minWidth={268} maxWidth={310}>
+                                    <div className="p-2.5 text-slate-900 space-y-2" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+                                        {/* Header */}
+                                        <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-slate-100">
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-1 flex-wrap mb-1">
+                                                    <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${vStyle.badgeBg} ${vStyle.badgeText} ${vStyle.badgeBorder}`}>
+                                                        {vStyle.label}
+                                                    </span>
+                                                    <span className={`text-[9px] font-black uppercase ${vStyle.isCompleted ? 'text-emerald-600' : 'text-amber-600'}`}>
+                                                        {vStyle.isCompleted ? (isKa ? '✓ შესრულებული' : '✓ Completed') : (isKa ? '● აქტიური' : '● Active')}
+                                                    </span>
+                                                </div>
+                                                <h4 className="text-xs font-black text-slate-900 leading-snug break-words">{taskTitle}</h4>
                                             </div>
+                                            <button type="button" onClick={() => setOpLogPopup(null)} className="p-1 rounded-full hover:bg-slate-100 cursor-pointer shrink-0">
+                                                <XIcon className="h-3.5 w-3.5 text-slate-400" />
+                                            </button>
+                                        </div>
+
+                                        {/* Meta grid */}
+                                        <div className="grid grid-cols-2 gap-1.5 bg-slate-50 rounded-xl p-2 border border-slate-200/80 text-[10px]">
+                                            <div>
+                                                <span className="text-[8px] font-bold uppercase text-slate-400 block">{isKa ? 'ფართი / სექტორი' : 'Area / Sector'}</span>
+                                                <span className="font-bold text-slate-800 block truncate">
+                                                    {opLogPopup.log.sectorName ? `${opLogPopup.log.sectorName} · ` : ''}
+                                                    {(opLogPopup.log.areaHa || 0) >= 0.01 ? `${opLogPopup.log.areaHa?.toFixed(2)} ჰა` : `${Math.round((opLogPopup.log.areaHa || 0) * 10000)} მ²`}
+                                                </span>
+                                            </div>
+                                            <div>
+                                                <span className="text-[8px] font-bold uppercase text-slate-400 block">{isKa ? 'თარიღი' : 'Date'}</span>
+                                                <span className="font-mono font-bold text-slate-800 block truncate">{new Date(opLogPopup.log.date).toLocaleDateString()}</span>
+                                            </div>
+                                            {(workAssignmentForLog?.assignedBy || opLogPopup.log.assignedBy) && (
+                                                <div>
+                                                    <span className="text-[8px] font-bold uppercase text-slate-400 block">{isKa ? 'ვინ დანიშნა' : 'Assigned By'}</span>
+                                                    <span className="font-bold text-slate-800 block truncate">{workAssignmentForLog?.assignedBy || opLogPopup.log.assignedBy}</span>
+                                                </div>
+                                            )}
+                                            <div>
+                                                <span className="text-[8px] font-bold uppercase text-slate-400 block">{getWorkerActionLabel(st, cat, isKa)}</span>
+                                                <span className="font-bold text-slate-800 block truncate">
+                                                    {workerCnt > 0 ? `${workerCnt} ${isKa ? 'ადამ.' : 'ppl'}` : `${opLogPopup.trenchCount} ${isKa ? 'ბაზო' : 'rows'}`}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        {opLogPopup.log.notes && (
+                                            <p className="text-[11px] text-slate-600 leading-snug bg-slate-50 border border-slate-200 rounded-lg p-2">
+                                                {opLogPopup.log.notes}
+                                            </p>
                                         )}
-                                        
-                                        <div className="flex flex-col gap-2 pt-2">
-                                            <button 
-                                                onClick={() => {
+
+                                        {/* Priority & Color Picker (matches Field Marker Popup) */}
+                                        <div className="p-2 bg-slate-50/95 rounded-xl border border-slate-200">
+                                            <div className="flex items-center justify-between mb-1.5">
+                                                <span className="text-[9px] font-black text-slate-500 uppercase tracking-wider">
+                                                    {isKa ? 'პრიორიტეტი & ფერი' : 'Priority & Color'}
+                                                </span>
+                                                <span className={`text-[8.5px] font-black px-1.5 py-0.5 rounded uppercase ${
+                                                    pr === 'urgent' ? 'bg-red-100 text-red-700' :
+                                                    pr === 'high' ? 'bg-rose-100 text-rose-700' :
+                                                    pr === 'low' ? 'bg-slate-200 text-slate-700' :
+                                                    'bg-amber-100 text-amber-700'
+                                                }`}>
+                                                    {pr.toUpperCase()}
+                                                </span>
+                                            </div>
+
+                                            <div className="grid grid-cols-4 gap-1 mb-2">
+                                                {[
+                                                    { id: 'urgent' as const, hex: '#dc2626', dot: 'bg-red-400', label: isKa ? 'სასწრ' : 'Urg', active: 'bg-red-600 text-white shadow-sm ring-2 ring-red-400', idle: 'bg-white border border-red-200 text-red-700 hover:bg-red-50' },
+                                                    { id: 'high' as const, hex: '#ef4444', dot: 'bg-rose-400', label: isKa ? 'მაღალი' : 'High', active: 'bg-rose-500 text-white shadow-sm ring-2 ring-rose-300', idle: 'bg-white border border-rose-200 text-rose-700 hover:bg-rose-50' },
+                                                    { id: 'medium' as const, hex: '#f59e0b', dot: 'bg-amber-400', label: isKa ? 'საშ' : 'Med', active: 'bg-amber-500 text-white shadow-sm ring-2 ring-amber-300', idle: 'bg-white border border-amber-200 text-amber-700 hover:bg-amber-50' },
+                                                    { id: 'low' as const, hex: '#64748b', dot: 'bg-slate-400', label: isKa ? 'დაბალი' : 'Low', active: 'bg-slate-600 text-white shadow-sm ring-2 ring-slate-400', idle: 'bg-white border border-slate-300 text-slate-600 hover:bg-slate-100' },
+                                                ].map(p => (
+                                                    <button
+                                                        key={p.id}
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handlePatchOpLog(opLogPopup.log, {
+                                                                priority: p.id,
+                                                                isUrgent: p.id === 'urgent',
+                                                                color: p.hex
+                                                            });
+                                                            toast.success(isKa ? `პრიორიტეტი: ${p.label}` : `Priority: ${p.label}`);
+                                                        }}
+                                                        className={`py-1 px-1 rounded-lg text-[8px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                                                            pr === p.id ? p.active : p.idle
+                                                        }`}
+                                                    >
+                                                        <span className={`w-1.5 h-1.5 rounded-full ${p.dot}`} />
+                                                        {p.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+
+                                            <div className="flex items-center justify-between gap-1 pt-1.5 border-t border-slate-200">
+                                                <span className="text-[8px] font-bold text-slate-400 uppercase">{isKa ? 'ფერის არჩევა:' : 'Select Color:'}</span>
+                                                <div className="flex items-center gap-1">
+                                                    {['#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#64748b'].map(hex => (
+                                                        <button
+                                                            key={hex}
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                handlePatchOpLog(opLogPopup.log, { color: hex });
+                                                                toast.success(isKa ? 'ფერი შეიცვალა' : 'Color updated');
+                                                            }}
+                                                            style={{ backgroundColor: hex }}
+                                                            className={`w-4 h-4 rounded-full border border-white shadow-sm transition-transform hover:scale-125 cursor-pointer ${
+                                                                (curColor || vStyle.color) === hex ? 'ring-2 ring-indigo-500 scale-110' : ''
+                                                            }`}
+                                                        />
+                                                    ))}
+                                                    <label className="relative w-4 h-4 rounded-full overflow-hidden border border-slate-300 cursor-pointer shadow-sm hover:scale-110 transition-transform" onClick={e => e.stopPropagation()}>
+                                                        <input
+                                                            type="color"
+                                                            value={vStyle.color || '#ef4444'}
+                                                            onChange={e => handlePatchOpLog(opLogPopup.log, { color: e.target.value })}
+                                                            className="absolute -top-2 -left-2 w-8 h-8 opacity-0 cursor-pointer"
+                                                        />
+                                                        <span className="w-full h-full block bg-gradient-to-tr from-rose-500 via-amber-400 to-indigo-500" />
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Action stack matching Marker Popup */}
+                                        <div className="space-y-1.5 pt-1">
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    const nextCompleted = !vStyle.isCompleted;
+                                                    handlePatchOpLog(opLogPopup.log, {
+                                                        status: nextCompleted ? 'completed' : 'active',
+                                                        color: nextCompleted ? '#10b981' : '#f59e0b'
+                                                    });
+                                                    toast.success(nextCompleted ? (isKa ? 'მონიშნულია შესრულებულად ✓' : 'Marked as Completed ✓') : (isKa ? 'დაბრუნდა მიმდინარე სტატუსზე' : 'Reopened work'));
+                                                }}
+                                                className={`w-full py-2 px-3 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-sm ${
+                                                    vStyle.isCompleted
+                                                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200'
+                                                        : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                                                }`}
+                                            >
+                                                {vStyle.isCompleted ? (isKa ? '✓ შესრულებულია (დაბრუნება)' : '✓ COMPLETED (REOPEN)') : (isKa ? 'შესრულებულად მონიშვნა' : 'MARK COMPLETED')}
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
                                                     const targetTask = workAssignmentForLog || {
                                                         id: opLogPopup.log.workAssignmentId || `work-${Date.now()}`,
-                                                        workName: opLogPopup.log.notes || 'Field Operation Log',
+                                                        workName: opLogPopup.log.taskName || opLogPopup.log.notes || 'Field Operation Log',
                                                         date: opLogPopup.log.date,
-                                                        status: 'completed',
+                                                        status: st as any,
                                                         assignedEmployeeIds: [],
                                                         notes: opLogPopup.log.notes || '',
                                                         source: 'tasks',
@@ -1494,30 +1776,30 @@ const TasksAndWorksView: React.FC<TasksAndWorksViewProps> = (props) => {
                                                     } as WorkAssignment;
                                                     setSelectedWorkForYieldModal(targetTask);
                                                 }}
-                                                className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm flex items-center justify-center gap-1.5"
+                                                className="w-full py-1.5 px-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-[10px] font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                                             >
-                                                <SlidersHorizontal size={13} />
-                                                {isKa ? "დეტალები, აღრიცხვა და ხელფასი" : "Work Details, Payroll & Yield"}
+                                                <SlidersHorizontal size={12} />
+                                                <span>{isKa ? 'რეესტრის დეტალები და ხელფასი' : 'Open Registry Details / Payroll'}</span>
                                             </button>
 
-                                            <button 
+                                            <button
                                                 id="delete-work-log-btn"
-                                                onClick={() => {
-                                                    if (window.confirm(isKa ? "დარწმუნებული ხართ რომ გსურთ ამ ოპერაციული ლოგის წაშლა?" : "Are you sure you want to delete this operational log?")) {
-                                                        systemProps.onSetOperationalLogs(prev => prev.filter(l => l.id !== opLogPopup.log.id));
-                                                        setOpLogPopup(null);
-                                                        toast.success(isKa ? "ოპერაციული ლოგი წაიშალა." : "Operational log deleted successfully.");
-                                                    }
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    systemProps.onSetOperationalLogs(prev => prev.filter(l => l.id !== opLogPopup.log.id));
+                                                    setOpLogPopup(null);
+                                                    toast.success(isKa ? 'სამუშაო ფართობი წაიშალა რუკიდან' : 'Work area removed from map');
                                                 }}
-                                                className="w-full py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors shadow-sm flex items-center justify-center gap-1.5"
+                                                className="w-full py-1.5 px-3 bg-white hover:bg-red-600 text-red-600 hover:text-white border border-red-200 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer"
                                             >
-                                                {isKa ? "ლოგის წაშლა" : "Delete Log"}
+                                                {isKa ? 'რუკიდან წაშლა' : 'REMOVE FROM MAP'}
                                             </button>
                                         </div>
                                     </div>
-                                </div>
-                            </Popup>
-                        )}
+                                </Popup>
+                            );
+                        })()}
                     </MapComponent>
 
                     <MapContextMenu

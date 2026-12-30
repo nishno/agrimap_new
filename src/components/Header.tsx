@@ -67,6 +67,7 @@ import {
   Shield
 } from 'lucide-react';
 import { getEffectiveUserAiQuota, isUnlimitedPrivilegeUser } from '../services/geminiService';
+import { AgriMapAppIcon } from './common/SacredGeometryVisuals';
 
 interface HeaderProps {
   currentUser: User | null;
@@ -370,43 +371,46 @@ const Header: React.FC<HeaderProps> = ({
       {/* COMPACT 52PX MOBILE TOP BAR (< lg) — Strictly <= 15% sticky budget  */}
       {/* =================================================================== */}
       <header
-        className={`lg:hidden relative flex-shrink-0 h-[52px] flex items-center justify-between px-3 z-[2400] border-b gap-2 transition-colors ${
+        className={`lg:hidden relative flex-shrink-0 h-[56px] flex items-center justify-between px-2.5 sm:px-3.5 z-[2400] border-b gap-2 transition-colors ${
           isDark
             ? 'bg-slate-950 border-slate-800 text-slate-100'
             : 'bg-white border-slate-200 text-slate-900'
         }`}
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="flex items-center gap-2 min-w-0 flex-1 h-full">
           {canGoBack && onGoBack ? (
             <button
               type="button"
               onClick={onGoBack}
-              className={`min-w-[44px] min-h-[44px] -ml-1.5 flex items-center justify-center rounded-xl shrink-0 cursor-pointer active:scale-95 ${
+              className={`w-9 h-9 sm:w-10 sm:h-10 min-h-0 -ml-1 flex items-center justify-center rounded-xl shrink-0 cursor-pointer active:scale-95 ${
                 isDark ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
               }`}
               aria-label={isKa ? 'უკან' : 'Back'}
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
           ) : (
             <button
               type="button"
               onClick={onOpenHomepage}
-              className="font-bold text-emerald-700 dark:text-emerald-400 text-sm tracking-tight shrink-0 cursor-pointer whitespace-nowrap"
+              className="min-h-0 py-1 inline-flex items-center gap-1.5 font-extrabold text-[#113b22] dark:text-[#e8f4ed] text-sm tracking-tight shrink-0 cursor-pointer whitespace-nowrap"
             >
-              AgriMap
+              <AgriMapAppIcon sizeClass="w-7 h-7" roundedClass="rounded-lg" />
+              <span translate="no" className="notranslate">
+                Agri<span className="text-[#c58f2b] dark:text-[#eab308]">Map</span>
+              </span>
             </button>
           )}
 
-          <div className="min-w-0 flex-1 relative" ref={moduleMenuMobileRef}>
+          <div className="min-w-0 flex-1 relative flex flex-col justify-center gap-0.5 leading-none" ref={moduleMenuMobileRef}>
             {moduleSections.length > 0 ? (
               <button
                 type="button"
                 onClick={() => setIsModuleMenuOpen(v => !v)}
                 aria-expanded={isModuleMenuOpen}
-                className="flex items-center gap-1 max-w-full text-left cursor-pointer group"
+                className="min-h-0 h-auto py-0.5 inline-flex items-center gap-1 max-w-full w-fit text-left cursor-pointer group"
               >
-                <span className="text-sm font-semibold truncate leading-tight">
+                <span className="text-[13px] sm:text-sm font-bold truncate leading-tight">
                   {activeModuleTitle || activeOrgName || 'AgriMap Pro'}
                 </span>
                 <ChevronDown
@@ -416,7 +420,7 @@ const Header: React.FC<HeaderProps> = ({
                 />
               </button>
             ) : (
-              <p className="text-sm font-semibold truncate leading-tight">
+              <p className="text-[13px] sm:text-sm font-bold truncate leading-tight">
                 {activeModuleTitle || activeOrgName || 'AgriMap Pro'}
               </p>
             )}
@@ -424,7 +428,7 @@ const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={onOpenTicketManager}
-                className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-0.5 max-w-full cursor-pointer"
+                className="min-h-0 h-auto py-0 text-[11px] leading-tight text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-0.5 max-w-full w-fit cursor-pointer hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
               >
                 <span className="truncate">{activeOrgName}</span>
                 <ChevronDown className="w-3 h-3 shrink-0" />
@@ -902,7 +906,7 @@ const Header: React.FC<HeaderProps> = ({
                     : 'bg-[#F4F7F5] border-[#D6E3DC] text-[#14261E] hover:border-emerald-500 hover:bg-emerald-50/60'
               }`}
             >
-              <Leaf className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <AgriMapAppIcon sizeClass="w-5 h-5" roundedClass="rounded-md" />
               <span className="truncate max-w-[180px]">
                 {activeModuleTitle || (isKa ? 'დაფა' : 'Dashboard')}
               </span>

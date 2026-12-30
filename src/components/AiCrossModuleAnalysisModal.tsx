@@ -37,7 +37,13 @@ import {
     Wrench,
     X
 } from 'lucide-react';
-import { runMultiModuleAiAnalysis, saveAnalysisConfig } from '../services/crossModuleAnalysisService';
+import {
+    getSavedAnalysisConfig,
+    getShortestActiveCadenceDays,
+    getStoredAnalysisReports,
+    runMultiModuleAiAnalysis,
+    saveAnalysisConfig
+} from '../services/crossModuleAnalysisService';
 import { useLanguage } from '../contexts/LanguageContext';
 import { toast } from 'sonner';
 
@@ -228,7 +234,21 @@ export const AiCrossModuleAnalysisModal: React.FC<AiCrossModuleAnalysisModalProp
     const [targetFilter, setTargetFilter] = useState('');
     const [autoDisplay, setAutoDisplay] = useState(config.autoDisplayOnDashboard ?? true);
     const [isAnalyzing, setIsAnalyzing] = useState(false);
-    const [currentReport, setCurrentReport] = useState<AiAnalysisReport | null>(null);
+    const [currentReport, setCurrentReport] = useState<AiAnalysisReport | null>(() => {
+        const stored = getStoredAnalysisReports();
+        return stored.length > 0 ? stored[0] : null;
+    });
+
+    useEffect(() => {
+        setCadence(config.cadence || 'weekly');
+        if (config.selectedModules?.length) {
+            setSelectedModules(config.selectedModules);
+        }
+        if (config.moduleCadences) {
+            setModuleCadences(config.moduleCadences);
+        }
+        setAutoDisplay(config.autoDisplayOnDashboard ?? true);
+    }, [config.cadence, config.autoDisplayOnDashboard, config.lastRunAt]);
 
     useEffect(() => {
         if (preselectedModule && !selectedModules.includes(preselectedModule)) {
@@ -280,7 +300,7 @@ export const AiCrossModuleAnalysisModal: React.FC<AiCrossModuleAnalysisModalProp
         selectedModules.forEach((m) => {
             resolvedCadences[m] = getEffectiveModuleCadence(m);
         });
-        const updatedConfig: AiAnalysisScheduleConfig = {
+        const draftConfig: AiAnalysisScheduleConfig = {
             ...config,
             isEnabled: true,
             cadence,
@@ -288,9 +308,11 @@ export const AiCrossModuleAnalysisModal: React.FC<AiCrossModuleAnalysisModalProp
             moduleCadences: resolvedCadences,
             autoDisplayOnDashboard: autoDisplay,
             dateRange: { startDate, endDate },
-            nextRunAt: new Date(
-                Date.now() + 3600 * 1000 * 24 * (cadence === 'weekly' ? 7 : cadence === 'monthly' ? 30 : 365)
-            ).toISOString()
+        };
+        const shortestDays = getShortestActiveCadenceDays(draftConfig);
+        const updatedConfig: AiAnalysisScheduleConfig = {
+            ...draftConfig,
+            nextRunAt: new Date(Date.now() + 3600 * 1000 * 24 * shortestDays).toISOString()
         };
         onUpdateConfig(updatedConfig);
         saveAnalysisConfig(updatedConfig);
@@ -308,6 +330,17 @@ export const AiCrossModuleAnalysisModal: React.FC<AiCrossModuleAnalysisModalProp
             selectedModules.forEach((m) => {
                 resolvedCadences[m] = getEffectiveModuleCadence(m);
             });
+            // Persist selected modules & cadences before running so Dashboard reflects the latest scope immediately
+            const preRunConfig: AiAnalysisScheduleConfig = {
+                ...config,
+                cadence,
+                selectedModules,
+                moduleCadences: resolvedCadences,
+                autoDisplayOnDashboard: autoDisplay,
+                dateRange: { startDate, endDate },
+            };
+            saveAnalysisConfig(preRunConfig);
+
             const report = await runMultiModuleAiAnalysis({
                 triggerMode: mode,
                 cadence,
@@ -328,6 +361,7 @@ export const AiCrossModuleAnalysisModal: React.FC<AiCrossModuleAnalysisModalProp
             });
 
             setCurrentReport(report);
+            onUpdateConfig(getSavedAnalysisConfig());
             onAnalysisCompleted(report);
             toast.success(isKa ? 'ოპერაციული AI ანალიზი დასრულდა' : 'Operational AI Analysis Complete');
         } catch (error) {

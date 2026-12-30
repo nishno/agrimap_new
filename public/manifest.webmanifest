@@ -1,0 +1,23 @@
+{
+  "name": "AgriMap Pro",
+  "short_name": "AgriMap",
+  "description": "Agricultural Mapping & Spatial Geometry Platform — precision plantation design, harvest weigh station, warehouse inventory, agronomy, and HR management.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d2618",
+  "theme_color": "#103821",
+  "icons": [
+    {
+      "src": "/assets/aistudio/Gemini_Generated_Image_0cdc89915c293dca_3968b414.jpeg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/aistudio/Gemini_Generated_Image_0cdc89915c293dca_3968b414.jpeg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

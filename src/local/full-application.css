@@ -72,8 +72,8 @@
   font-weight: 600 !important;
 }
 .agrimap-modern .agrimap-app-content :is(button, input, select) {
-  min-height: 44px;
-  font-size: max(13px, 1em);
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .agrimap-modern .agrimap-app-content :is(input, select, textarea) {
   border-radius: 8px !important;

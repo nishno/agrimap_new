@@ -52,7 +52,7 @@ interface DesignViewProps {
   mapProps: MapComponentProps;
   onSetFlyToBounds: (bounds: L.LatLngBoundsExpression) => void;
   onGenerateTrenches: (params: { parentFeature: AreaPlantationFeature; distance: number; angle: number; plantSpacing: number; from: number; to: number; startNumber?: number; customPolygons?: [number, number][][]; }) => void;
-  onGenerateSeedlings: (trenchId: string, rules: VarietyRule[], spacing: number) => void;
+  onGenerateSeedlings: (trenchId: string, rules: VarietyRule[], spacing: number, replaceExisting?: boolean) => void;
   onMoveFeature?: (id: string, deltaLat: number, deltaLng: number) => void;
   onReparentFeature: (featureId: string, newParentId: string | null) => void;
   // FIX: Removed onAddSeedlingManually from DesignViewProps as it's implemented internally and not required from App.tsx.
@@ -188,8 +188,10 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
         filteredItems.forEach(processItem);
 
         const roots: TreeItem[] = [];
+        const childIdsByParent = new Map<string, Set<string>>();
+        const assignedChildIds = new Set<string>();
 
-        // Second pass: Link parents and children
+        // Second pass (O(N)): Link parents and children using O(1) Set lookups
         itemMap.forEach(node => {
             const item = node.original;
             let pId: string | null = null;
@@ -200,30 +202,33 @@ const MapComponents: React.FC<MapComponentsProps> = (props) => {
                 pId = (item as Layer).parentId || 'root';
             }
 
-            if (pId && pId !== 'root' && itemMap.has(pId)) {
+            if (pId && pId !== 'root' && pId !== node.id && itemMap.has(pId)) {
                 const parentNode = itemMap.get(pId)!;
-                if (!parentNode.children.some(c => c.id === node.id)) {
+                let parentChildSet = childIdsByParent.get(pId);
+                if (!parentChildSet) {
+                    parentChildSet = new Set<string>();
+                    childIdsByParent.set(pId, parentChildSet);
+                }
+                if (!parentChildSet.has(node.id)) {
+                    parentChildSet.add(node.id);
                     parentNode.children.push(node);
                 }
-            } else {
-                // Check if it's already a child via bundle to avoid duplicate roots
-                let isAlreadyAChild = false;
-                itemMap.forEach(otherNode => {
-                    if (otherNode.children.some(c => c.id === node.id)) isAlreadyAChild = true;
-                });
-                
-                if (!isAlreadyAChild) {
-                    roots.push(node);
-                }
+                assignedChildIds.add(node.id);
+            }
+        });
+
+        itemMap.forEach(node => {
+            if (!assignedChildIds.has(node.id)) {
+                roots.push(node);
             }
         });
 
         // Third pass: Calculate total children counts recursively
         const calculateChildren = (node: TreeItem): number => {
             let count = node.children.length;
-            node.children.forEach(child => {
-                count += calculateChildren(child);
-            });
+            for (let i = 0; i < node.children.length; i++) {
+                count += calculateChildren(node.children[i]);
+            }
             node.totalChildrenCount = count;
             return count;
         };
@@ -823,21 +828,30 @@ const TreeNode: React.FC<{
     onBringToFront?: (id: string) => void;
     forceExpand?: boolean;
     highlightQuery?: string;
-}> = ({ item, level, selectedIds, onSelect, onContextMenu, onUpdateFeature, onUpdateLayer, onReparentFeature, activeLayerId, onSetActiveLayer, onSendToBack, onBringToFront, forceExpand, highlightQuery }) => {
+}> = React.memo(({ item, level, selectedIds, onSelect, onContextMenu, onUpdateFeature, onUpdateLayer, onReparentFeature, activeLayerId, onSetActiveLayer, onSendToBack, onBringToFront, forceExpand, highlightQuery }) => {
     const { language } = useLanguage();
     const isKa = language === 'ka';
+    const hasChildren = item.children.length > 0;
+    const isRowContainer = item.type === 'line' || item.type === 'trench' || item.type === 'irrigation_line';
+
     const [isExpanded, setIsExpanded] = useState(() => {
+        if (!hasChildren) return false;
         const stored = safeStorage.getItem(`expanded-node-${item.id}`);
-        return stored === null ? true : stored === 'true';
+        if (stored !== null) return stored === 'true';
+        // Collapse trenches/rows by default so hundreds of seedlings never flood the sidebar DOM
+        return !isRowContainer;
     });
+    const [visibleChildrenCount, setVisibleChildrenCount] = useState(40);
 
     const effectiveExpanded = forceExpand ? true : isExpanded;
 
     useEffect(() => {
+        if (!hasChildren) return;
         safeStorage.setItem(`expanded-node-${item.id}`, isExpanded.toString());
-    }, [isExpanded, item.id]);
+    }, [isExpanded, item.id, hasChildren]);
 
     useEffect(() => {
+        if (!hasChildren) return;
         const handleCollapseAll = () => {
             setIsExpanded(false);
             safeStorage.setItem(`expanded-node-${item.id}`, 'false');
@@ -852,26 +866,7 @@ const TreeNode: React.FC<{
             window.removeEventListener('collapse-all-assets', handleCollapseAll);
             window.removeEventListener('expand-all-assets', handleExpandAll);
         };
-    }, [item.id]); // Re-subscribe if ID changes
-
-    const handleDragStart = (e: React.DragEvent, id: string) => {
-        e.dataTransfer.setData('sourceId', id);
-        e.stopPropagation();
-    };
-
-    const handleDragOver = (e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-    };
-
-    const handleDrop = (e: React.DragEvent, targetId: string) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const sourceId = e.dataTransfer.getData('sourceId');
-        if (sourceId && sourceId !== targetId) {
-            onReparentFeature(sourceId, targetId === 'root' ? null : targetId);
-        }
-    };
+    }, [item.id, hasChildren]);
 
     const isSelected = selectedIds.includes(item.id);
     const isFolder = item.type === 'layer' && (item.original as Layer).isFolder;
@@ -883,16 +878,21 @@ const TreeNode: React.FC<{
         }
     }, [isSelected]);
 
-    // Auto-expand if a child is selected
+    // Auto-expand only when a descendant is actively selected
     useEffect(() => {
+        if (!hasChildren || selectedIds.length === 0) return;
+        const selectedSet = new Set(selectedIds);
         const hasSelectedChild = (node: TreeItem): boolean => {
-            if (selectedIds.includes(node.id)) return true;
-            return node.children.some(child => hasSelectedChild(child));
+            for (let i = 0; i < node.children.length; i++) {
+                const child = node.children[i];
+                if (selectedSet.has(child.id) || hasSelectedChild(child)) return true;
+            }
+            return false;
         };
         if (hasSelectedChild(item)) {
             setIsExpanded(true);
         }
-    }, [selectedIds, item]);
+    }, [selectedIds, item, hasChildren]);
 
     const getIcon = () => {
         if (isFolder) return <FolderIcon size={14} className="text-amber-500" />;
@@ -1003,28 +1003,47 @@ const TreeNode: React.FC<{
                     {item.isVisible ? <EyeIcon size={14} /> : <EyeSlashIcon size={14} />}
                 </button>
             </div>
-            {effectiveExpanded && item.children.map(child => (
-                <TreeNode 
-                    key={child.id} 
-                    item={child} 
-                    level={level + 1} 
-                    selectedIds={selectedIds} 
-                    onSelect={onSelect} 
-                    onContextMenu={onContextMenu} 
-                    onUpdateFeature={onUpdateFeature} 
-                    onUpdateLayer={onUpdateLayer} 
-                    onReparentFeature={onReparentFeature} 
-                    activeLayerId={activeLayerId}
-                    onSetActiveLayer={onSetActiveLayer}
-                    onSendToBack={onSendToBack}
-                    onBringToFront={onBringToFront}
-                    forceExpand={forceExpand}
-                    highlightQuery={highlightQuery}
-                />
-            ))}
+            {effectiveExpanded && hasChildren && (
+                <>
+                    {item.children.slice(0, visibleChildrenCount).map(child => (
+                        <TreeNode 
+                            key={child.id} 
+                            item={child} 
+                            level={level + 1} 
+                            selectedIds={selectedIds} 
+                            onSelect={onSelect} 
+                            onContextMenu={onContextMenu} 
+                            onUpdateFeature={onUpdateFeature} 
+                            onUpdateLayer={onUpdateLayer} 
+                            onReparentFeature={onReparentFeature} 
+                            activeLayerId={activeLayerId}
+                            onSetActiveLayer={onSetActiveLayer}
+                            onSendToBack={onSendToBack}
+                            onBringToFront={onBringToFront}
+                            forceExpand={forceExpand}
+                            highlightQuery={highlightQuery}
+                        />
+                    ))}
+                    {item.children.length > visibleChildrenCount && (
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setVisibleChildrenCount(prev => prev + 50);
+                            }}
+                            style={{ marginLeft: `${(level + 1) * 12}px` }}
+                            className="my-1 px-2.5 py-1 min-h-0 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-blue-300 cursor-pointer transition-colors"
+                        >
+                            {isKa
+                                ? `+ კიდევ 50-ის ჩვენება (${item.children.length - visibleChildrenCount} დარჩა)`
+                                : `+ Show 50 more (${item.children.length - visibleChildrenCount} left)`}
+                        </button>
+                    )}
+                </>
+            )}
         </div>
     );
-};
+});
 
 interface TreeItem {
     id: string;
@@ -2506,7 +2525,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
     };
 
     // Simulation Seedling Generator (Stores seedlings locally in trench.bundledSeedlings without Firestore writes)
-    const handleGenerateSeedlingsLocal = (trenchId: string, rules: VarietyRule[], spacing: number) => {
+    const handleGenerateSeedlingsLocal = (trenchId: string, rules: VarietyRule[], spacing: number, replaceExisting: boolean = true) => {
         let foundTrench: LinePlantationFeature | null = null;
         let parentArea: AreaPlantationFeature | null = null;
 
@@ -2550,7 +2569,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                 }
 
                 const parsedGeom = typeof foundTrench.geometry === 'string' ? JSON.parse(foundTrench.geometry) : foundTrench.geometry;
-                const plantSpacing = spacing || foundTrench.defaultPlantSpacing || 1.0;
+                const plantSpacing = Math.max(0.1, spacing || foundTrench.defaultPlantSpacing || 1.0);
                 const seedlingCoords = generateSeedlingCoordinates(parsedGeom, plantSpacing);
 
                 const newSeedlings: SeedlingPlantationFeature[] = seedlingCoords.map((coord, idx) => {
@@ -2571,11 +2590,15 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                     };
                 });
 
+                const nextSeedlings = replaceExisting
+                    ? newSeedlings
+                    : [...(foundTrench.bundledSeedlings || []), ...newSeedlings];
+
                 const updatedTrench: LinePlantationFeature = {
                     ...foundTrench,
                     defaultPlantSpacing: plantSpacing,
-                    calculatedPlantCount: seedlingCoords.length,
-                    bundledSeedlings: [...(foundTrench.bundledSeedlings || []), ...newSeedlings],
+                    calculatedPlantCount: nextSeedlings.length,
+                    bundledSeedlings: nextSeedlings,
                     isDraft: true,
                     isSimulated: true
                 };
@@ -2625,7 +2648,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
             }
         }
 
-        props.onGenerateSeedlings(trenchId, rules, spacing);
+        props.onGenerateSeedlings(trenchId, rules, spacing, replaceExisting);
     };
 
     // Feature updates in DesignView (routes draft features to draftFeatures, live to props)
@@ -2936,7 +2959,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
     return (
         <main className="flex-1 relative flex overflow-hidden h-full bg-[#f8fafc]">
             <div className="flex-1 relative">
-                <div className="absolute inset-0 z-0">
+                <div className="absolute inset-0 z-0 design-map-has-hud">
                     <MapComponent 
                         {...mapProps} 
                         showSearch={false}
@@ -2953,6 +2976,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                         hideUndoRedo={true}
                         showMeasurementGuide={displayPrefs.showMeasurementGuide}
                         showZoomControls={displayPrefs.showZoomControls}
+                        zoomTopOffsetClass="top-[96px] right-2.5 sm:right-3"
                         onContextMenuFeature={handleOpenMapContextMenu}
                         onMapContextMenu={handleMapContextMenu}
                         cameras={cameras}
@@ -3103,19 +3127,34 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                     </MapComponent>
                 </div>
 
-                {/* Floating Online Weather & Microclimate Badge on Map Planner (Movable) */}
-                <div className="absolute top-4 left-14 sm:left-16 z-[2500]">
-                    <FloatingOnlineWeatherBadge
-                        plantationFeatures={plantationFeatures}
-                        activeOrgId={null}
-                        isKa={isKa}
-                        storageKey="agrimap_planner_weather_pos"
-                        onFlyToCoords={(coords, name) => {
-                            if (mapProps?.center) {
-                                window.dispatchEvent(new CustomEvent('agrimap:fly-to-location', { detail: { center: coords, name } }));
-                            }
-                        }}
-                    />
+                {/* Top-Left Coordinated HUD Row: Mobile Edge Toggles + Online Weather Badge */}
+                <div className="absolute top-2.5 left-2.5 sm:left-3 z-[2250] flex items-center gap-1.5 pointer-events-none max-w-[calc(100%-84px)] sm:max-w-[calc(100%-190px)]">
+                    <div className="sm:hidden flex items-center gap-1.5 pointer-events-auto shrink-0">
+                        <button 
+                            type="button"
+                            onClick={() => { if (isHubOpen) setIsHubOpen(false); else openHub(); }}
+                            className={`w-9 h-9 min-h-0 flex items-center justify-center rounded-xl shadow-lg transition-all border border-white/10 cursor-pointer ${isHubOpen ? 'bg-blue-600 text-white' : 'bg-slate-900/85 text-white backdrop-blur-md'}`}
+                            title={isKa ? "კომპონენტების გადართვა" : "Toggle Components"}
+                        >
+                            <RectangleStackIcon size={16} />
+                        </button>
+                        <button 
+                            type="button"
+                            onClick={() => { if (isInfoOpen) setIsInfoOpen(false); else openInfo(); }}
+                            className={`w-9 h-9 min-h-0 flex items-center justify-center rounded-xl shadow-lg transition-all border border-slate-200 cursor-pointer ${isInfoOpen ? 'bg-blue-600 text-white' : 'bg-white/95 text-slate-800 backdrop-blur-md'}`}
+                            title={isKa ? "თვისებების გადართვა" : "Toggle Properties"}
+                        >
+                            <InfoIcon size={16} />
+                        </button>
+                    </div>
+                    <div className="pointer-events-auto min-w-0">
+                        <FloatingOnlineWeatherBadge
+                            plantationFeatures={plantationFeatures}
+                            activeOrgId={null}
+                            isKa={isKa}
+                            storageKey="agrimap_planner_weather_pos"
+                        />
+                    </div>
                 </div>
                 
                 {/* Always-Visible Slide-Out Toggles (Tablet/Desktop) */}
@@ -3123,11 +3162,11 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                     <div className="absolute top-1/2 left-0 -translate-y-1/2 z-[2100] hidden sm:block">
                         <button 
                             onClick={openHub}
-                            className="py-6 px-2 bg-[#1a2b4b] text-white rounded-r-2xl shadow-2xl border-y border-r border-white/10 transition-all hover:bg-blue-600 flex items-center gap-2 group cursor-pointer"
+                            className="py-5 px-2 bg-[#1a2b4b] text-white rounded-r-2xl shadow-2xl border-y border-r border-white/10 transition-all hover:bg-blue-600 flex items-center gap-1.5 group cursor-pointer"
                             title={isKa ? "კომპონენტების პანელის გახსნა" : "Open Components Panel"}
                         >
                             <span className="[writing-mode:vertical-lr] font-black uppercase tracking-[0.2em] text-[10px]">{isKa ? 'კომპონენტები' : 'Components'}</span>
-                            <ChevronRightIcon size={16} className="group-hover:translate-x-1" />
+                            <ChevronRightIcon size={15} className="group-hover:translate-x-1" />
                         </button>
                     </div>
                 )}
@@ -3136,36 +3175,18 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                     <div className="absolute top-1/2 right-0 -translate-y-1/2 z-[2100] hidden sm:block">
                         <button 
                             onClick={openInfo}
-                            className="py-6 px-2 bg-white text-slate-800 rounded-l-2xl shadow-2xl border-y border-l border-slate-200 transition-all hover:bg-slate-50 flex items-center gap-2 group cursor-pointer"
+                            className="py-5 px-2 bg-white text-slate-800 rounded-l-2xl shadow-2xl border-y border-l border-slate-200 transition-all hover:bg-slate-50 flex items-center gap-1.5 group cursor-pointer"
                             title={isKa ? "თვისებების პანელის გახსნა" : "Open Properties Panel"}
                         >
-                            <ChevronDownIcon size={16} className="rotate-90 group-hover:-translate-x-1 text-blue-600" />
+                            <ChevronDownIcon size={15} className="rotate-90 group-hover:-translate-x-1 text-blue-600" />
                             <span className="[writing-mode:vertical-rl] font-black uppercase tracking-[0.2em] text-[10px]">{isKa ? 'თვისებები' : 'Properties'}</span>
                         </button>
                     </div>
                 )}
 
-                {/* Mobile/Small Tablet Edge Toggles */}
-                <div className="sm:hidden absolute top-4 left-3 z-[2100] flex items-center gap-2">
-                    <button 
-                        onClick={() => { if (isHubOpen) setIsHubOpen(false); else openHub(); }}
-                        className={`p-2.5 rounded-2xl shadow-xl transition-all border border-white/10 ${isHubOpen ? 'bg-blue-600 text-white' : 'bg-slate-900/80 text-white backdrop-blur-md'}`}
-                        title={isKa ? "კომპონენტების გადართვა" : "Toggle Components"}
-                    >
-                        <RectangleStackIcon size={18} />
-                    </button>
-                    <button 
-                        onClick={() => { if (isInfoOpen) setIsInfoOpen(false); else openInfo(); }}
-                        className={`p-2.5 rounded-2xl shadow-xl transition-all border border-slate-200 ${isInfoOpen ? 'bg-blue-600 text-white' : 'bg-white/90 text-slate-800 backdrop-blur-md'}`}
-                        title={isKa ? "თვისებების გადართვა" : "Toggle Properties"}
-                    >
-                        <InfoIcon size={18} />
-                    </button>
-                </div>
-
                 {/* Top-Right Unified Tools & Layers Visibility Control Dropdown */}
-                <div className={`absolute top-4 z-[2150] pointer-events-auto transition-all duration-300 ${
-                    isInfoOpen ? 'right-4 sm:right-[380px]' : 'right-4 sm:right-6'
+                <div className={`absolute top-2.5 z-[2250] pointer-events-auto transition-all duration-300 ${
+                    isInfoOpen ? 'right-2.5 lg:right-[380px]' : 'right-2.5 sm:right-3'
                 }`}>
                     <MapDisplayVisibilityControl 
                         preferences={displayPrefs} 
@@ -3183,14 +3204,14 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                         zIndex: 2200,
                         ...(toolbarPos 
                             ? { left: `${toolbarPos.x}px`, top: `${toolbarPos.y}px` } 
-                            : { left: '50%', top: '2.5rem', transform: 'translateX(-50%)' }
+                            : { left: '50%', top: '3.6rem', transform: 'translateX(-50%)' }
                         ),
                         ...(toolbarScale !== 1 ? {
                             transform: toolbarPos ? `scale(${toolbarScale})` : `translateX(-50%) scale(${toolbarScale})`,
                             transformOrigin: toolbarPos ? 'top left' : 'top center'
                         } : {})
                     }}
-                    className="flex flex-col items-center gap-2 max-w-[calc(100vw-24px)] select-none pointer-events-auto"
+                    className="flex flex-col items-center gap-2 max-w-[calc(100vw-88px)] sm:max-w-[calc(100%-104px)] select-none pointer-events-auto"
                 >
                     {isToolbarMinimized ? (
                         /* Minimized Floating Pill */
@@ -3238,7 +3259,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                                 backgroundColor: `rgba(255, 255, 255, ${toolbarTransparency / 100})`,
                                 backdropFilter: 'blur(16px)'
                             }}
-                            className="border border-slate-200/80 shadow-2xl rounded-2xl p-1 flex items-center gap-1 w-auto max-w-[calc(100vw-24px)] transition-colors duration-150"
+                            className="border border-slate-200/80 shadow-2xl rounded-2xl p-1 flex items-center gap-1 w-auto max-w-full transition-colors duration-150"
                         >
                             {/* Drag Handle (Touch & Mouse) */}
                             <div 
@@ -3502,34 +3523,36 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                         zIndex: 2200,
                         ...(historyPos 
                             ? { left: `${historyPos.x}px`, top: `${historyPos.y}px`, bottom: 'auto', right: 'auto' } 
-                            : { bottom: '5.5rem', right: '1.25rem' }
+                            : { bottom: '4.5rem', right: '0.75rem' }
                         )
                     }}
-                    className="flex flex-col items-center gap-1.5 pointer-events-auto select-none"
+                    className="flex flex-col items-center gap-1 pointer-events-auto select-none"
                 >
                     <div 
                         onPointerDown={handleHistoryPointerDown}
                         onPointerMove={handleHistoryPointerMove}
                         onPointerUp={handleHistoryPointerUp}
-                        className="bg-white/90 backdrop-blur-xl border border-slate-200 shadow-2xl rounded-xl md:rounded-[1.2rem] p-1 md:p-1.5 flex flex-col items-center gap-0.5 md:gap-1 cursor-grab active:cursor-grabbing"
+                        className="bg-white/95 backdrop-blur-xl border border-slate-200 shadow-xl rounded-xl p-1 flex flex-col items-center gap-0.5 cursor-grab active:cursor-grabbing"
                         title={isKa ? "გადაათრიეთ ისტორიის პანელი" : "Hold and drag to move History panel anywhere"}
                     >
-                        <div className="w-5 h-1.5 bg-slate-300 rounded-full my-0.5 cursor-grab active:cursor-grabbing hover:bg-slate-400 transition-colors" />
+                        <div className="w-4 h-1 bg-slate-300 rounded-full my-0.5 cursor-grab active:cursor-grabbing hover:bg-slate-400 transition-colors" />
                         <button 
+                            type="button"
                             onClick={onUndo} 
                             disabled={!canUndo} 
-                            className={`p-2 md:p-3 rounded-lg md:rounded-xl transition-all cursor-pointer ${canUndo ? 'text-slate-800 hover:bg-slate-100 active:scale-90 bg-white shadow-sm' : 'text-slate-300 bg-slate-50 cursor-not-allowed'}`} 
+                            className={`p-1.5 md:p-2 min-h-0 rounded-lg transition-all cursor-pointer ${canUndo ? 'text-slate-800 hover:bg-slate-100 active:scale-90 bg-white shadow-sm' : 'text-slate-300 bg-slate-50 cursor-not-allowed'}`} 
                             title={isKa ? "მოქმედების გაუქმება (Undo)" : "Undo Action"}
                         >
-                            <ArrowUturnLeftIcon size={16} className="md:w-[20px] md:h-[20px] -scale-x-100"/>
+                            <ArrowUturnLeftIcon size={15} className="md:w-[17px] md:h-[17px] -scale-x-100"/>
                         </button>
                         <button 
+                            type="button"
                             onClick={onRedo} 
                             disabled={!canRedo} 
-                            className={`p-2 md:p-3 rounded-lg md:rounded-xl transition-all cursor-pointer ${canRedo ? 'text-slate-800 hover:bg-slate-100 active:scale-90 bg-white shadow-sm' : 'text-slate-300 bg-slate-50 cursor-not-allowed'}`} 
+                            className={`p-1.5 md:p-2 min-h-0 rounded-lg transition-all cursor-pointer ${canRedo ? 'text-slate-800 hover:bg-slate-100 active:scale-90 bg-white shadow-sm' : 'text-slate-300 bg-slate-50 cursor-not-allowed'}`} 
                             title={isKa ? "მოქმედების დაბრუნება (Redo)" : "Redo Action"}
                         >
-                            <ArrowUturnLeftIcon size={16} className="md:w-[20px] md:h-[20px]"/>
+                            <ArrowUturnLeftIcon size={15} className="md:w-[17px] md:h-[17px]"/>
                         </button>
                     </div>
                     <div 
@@ -3612,8 +3635,8 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                         bottom: 'auto',
                         zIndex: 2100
                     } : undefined}
-                    className={`absolute bottom-4 sm:bottom-6 z-[2010] pointer-events-auto transition-all duration-300 ${
-                        mapToolsPos ? '' : (isHubOpen ? 'left-4 sm:left-[380px]' : 'left-4 sm:left-6')
+                    className={`absolute bottom-3 sm:bottom-4 z-[2010] pointer-events-auto transition-all duration-300 ${
+                        mapToolsPos ? '' : (isHubOpen ? 'left-3 sm:left-[274px] lg:left-[338px]' : 'left-3 sm:left-4')
                     }`}
                 >
                     <div className="relative flex items-center gap-1">
@@ -3622,7 +3645,7 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                             onPointerDown={handleMapToolsPointerDown}
                             onPointerMove={handleMapToolsPointerMove}
                             onPointerUp={handleMapToolsPointerUp}
-                            className="bg-slate-900/90 border border-slate-700/80 p-2.5 rounded-2xl cursor-grab active:cursor-grabbing hover:bg-slate-800 text-slate-400 hover:text-white transition-colors shadow-2xl backdrop-blur-md shrink-0 flex items-center justify-center select-none"
+                            className="bg-slate-900/90 border border-slate-700/80 p-2 min-h-0 rounded-xl cursor-grab active:cursor-grabbing hover:bg-slate-800 text-slate-400 hover:text-white transition-colors shadow-xl backdrop-blur-md shrink-0 flex items-center justify-center select-none"
                             title={isKa ? "გადაათრიეთ რუკის ხელსაწყოების პანელი ეკრანზე" : "Hold and drag to move Map Tools anywhere on screen"}
                         >
                             <GripVerticalIcon size={14} />
@@ -4129,11 +4152,12 @@ const DesignView: React.FC<DesignViewProps> = (props) => {
                     storageKey="design_properties_panel"
                     anchor="right"
                     baseWidth={342}
-                    defaultWidthDesktop={338}
-                    defaultWidthTablet={264}
-                    defaultWidthMobile={230}
-                    minWidth={202}
+                    defaultWidthDesktop={348}
+                    defaultWidthTablet={296}
+                    defaultWidthMobile={256}
+                    minWidth={248}
                     maxWidth={510}
+                    scaleContent={false}
                     topOffset={56}
                     bottomOffset={64}
                     zIndexClass="z-[2001]"

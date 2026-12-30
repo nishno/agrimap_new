@@ -438,6 +438,18 @@ export interface BasePlantationFeature {
     comment?: string;
     showCommentOnMap?: boolean;
     bundledLines?: LinePlantationFeature[];
+    source?: string;
+    monitoringType?: string;
+    taskCategory?: 'task' | 'planning' | 'active_work';
+    assignedBy?: string;
+    workerCount?: number;
+    isUrgent?: boolean;
+    sectorName?: string;
+    sectorId?: string;
+    areaHa?: number;
+    areaSqMeters?: number;
+    linkedTaskId?: string;
+    date?: string;
 }
 
 export interface AreaPlantationFeature extends BasePlantationFeature {
@@ -905,7 +917,7 @@ export interface EmployeeGroup {
     employeeIds: string[];
 }
 
-export type TaskStatus = 'planned' | 'active' | 'in-progress' | 'completed' | 'paused';
+export type TaskStatus = 'planned' | 'pending' | 'active' | 'in-progress' | 'completed' | 'paused';
 export type TaskType = 'Irrigation' | 'Fertilization' | 'Pesticide' | 'Harvest' | 'Pruning' | 'Planting' | 'Other';
 export const TASK_TYPES: TaskType[] = ['Irrigation', 'Fertilization', 'Pesticide', 'Harvest', 'Pruning', 'Planting', 'Other'];
 
@@ -958,6 +970,12 @@ export interface WorkAssignment {
     trenchRange?: string;
     measuredAreaM2?: number;
     totalAreaCovered?: number;
+    taskCategory?: 'task' | 'planning' | 'active_work';
+    assignedBy?: string;
+    workerCount?: number;
+    isUrgent?: boolean;
+    sectorName?: string;
+    areaHa?: number;
 }
 
 export interface EmployeeWorkLog {
@@ -1009,6 +1027,14 @@ export interface OperationalLog {
     materialsUsed?: MaterialUsed[];
     assignedVehicles?: AssignedVehicle[];
     changeHistory?: WorkAssignmentAuditEntry[];
+    taskName?: string;
+    assignedBy?: string;
+    workerCount?: number;
+    status?: string;
+    priority?: 'low' | 'medium' | 'high' | 'urgent';
+    isUrgent?: boolean;
+    taskCategory?: 'task' | 'planning' | 'active_work';
+    color?: string;
 }
 
 export interface DailyLogEntry {

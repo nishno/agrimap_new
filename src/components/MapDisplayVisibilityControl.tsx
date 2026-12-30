@@ -171,25 +171,26 @@ export const MapDisplayVisibilityControl: React.FC<MapDisplayVisibilityControlPr
         <div ref={menuRef} className="relative select-none pointer-events-auto">
             {/* Top-Right Trigger Button */}
             <button
+                type="button"
                 onClick={() => setIsOpen(!isOpen)}
-                className={`flex items-center gap-2 px-3 py-2 rounded-2xl border text-xs font-black uppercase tracking-wider shadow-xl transition-all cursor-pointer backdrop-blur-md active:scale-95 ${
+                className={`min-h-0 h-9 flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] font-bold shadow-lg transition-all cursor-pointer backdrop-blur-md active:scale-95 whitespace-nowrap ${
                     isOpen 
-                        ? 'bg-blue-600 border-blue-400 text-white shadow-blue-900/40' 
-                        : 'bg-slate-900/90 border-slate-700/80 text-slate-200 hover:border-slate-500 hover:text-white'
+                        ? 'bg-emerald-600 border-emerald-400 text-white' 
+                        : 'bg-slate-900/90 border-slate-700/80 text-slate-100 hover:border-slate-500 hover:text-white'
                 }`}
                 title={isKa ? "ხელსაწყოების, ღილაკებისა და შრეების ხილვადობის მართვა" : "Toggle visible tools, buttons and map layers"}
             >
-                <SlidersHorizontal size={14} className="text-emerald-400" />
-                <span className="hidden sm:inline">{isKa ? "ხელსაწყოები & შრეები" : "Tools & Layers"}</span>
-                <span className="px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[9px] font-mono border border-slate-700">
+                <SlidersHorizontal size={13} className="text-emerald-400 shrink-0" />
+                <span className="hidden md:inline">{isKa ? "ხელსაწყოები & შრეები" : "Tools & Layers"}</span>
+                <span className="px-1.5 py-0.5 rounded-md bg-slate-800 text-slate-200 text-[10px] font-mono border border-slate-700 tabular-nums leading-none">
                     {activeToolsCount}/{toolItems.length}
                 </span>
-                <ChevronDown size={14} className={`text-slate-400 transition-transform ${isOpen ? 'rotate-180 text-white' : ''}`} />
+                <ChevronDown size={13} className={`text-slate-400 shrink-0 transition-transform ${isOpen ? 'rotate-180 text-white' : ''}`} />
             </button>
 
             {/* Dropdown Panel */}
             {isOpen && (
-                <div className="absolute top-full right-0 mt-2 w-80 sm:w-96 bg-slate-950/95 backdrop-blur-2xl border border-slate-700/90 rounded-3xl shadow-2xl p-4 text-white z-[2300] animate-in fade-in slide-in-from-top-2">
+                <div className="absolute top-full right-0 mt-2 w-[min(320px,calc(100vw-24px))] sm:w-96 bg-slate-950/95 backdrop-blur-2xl border border-slate-700/90 rounded-2xl shadow-2xl p-4 text-white z-[2300] animate-in fade-in slide-in-from-top-2">
                     
                     {/* Header */}
                     <div className="flex items-center justify-between pb-3 border-b border-slate-800">

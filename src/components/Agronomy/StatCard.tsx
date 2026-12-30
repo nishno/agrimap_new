@@ -1,4 +1,5 @@
 import React from 'react';
+import { toast } from 'sonner';
 import WidgetActionToolbar from '../WidgetActionToolbar';
 
 interface StatCardProps {
@@ -16,7 +17,7 @@ const StatCard: React.FC<StatCardProps> = ({ title, value, color, onAddToDashboa
             <div className="opacity-0 group-hover:opacity-100 transition-opacity">
                 <WidgetActionToolbar 
                     onAddToDashboard={onAddToDashboard} 
-                    onShare={() => alert(`Shared stats: ${title} - ${value}`)} 
+                    onShare={() => toast.info(`${title}: ${value}`)} 
                 />
             </div>
         )}

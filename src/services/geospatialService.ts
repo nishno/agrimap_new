@@ -357,32 +357,61 @@ export const getNextTrenchStartNumber = (existingLines?: Array<{ name?: string; 
 };
 
 /**
- * Generates seedling coordinates along a line.
+ * Generates seedling coordinates along a line in a single O(V + K) pass.
+ * Enforces safe minimum spacing (0.1m) and a 2,500-plant per-row safety cap
+ * so mobile/tablet browsers never freeze during spacing edits or generation.
  */
 export const generateSeedlingCoordinates = (lineCoords: [number, number][], spacingMeters: number): [number, number][] => {
     if (!lineCoords || lineCoords.length < 2) return [];
-    if (!spacingMeters || spacingMeters <= 0) return [];
-    
-    try {
-        const line = turf.lineString(lineCoords.map(c => [c[1], c[0]]));
-        const lengthMeters = turf.length(line, { units: 'meters' });
-        const seedlings: [number, number][] = [];
-        
-        // Safety break
-        const maxSeedlings = 5000;
-        let count = 0;
+    const safeSpacing = Math.max(0.1, Number(spacingMeters) || 0);
+    if (!Number.isFinite(safeSpacing) || safeSpacing < 0.1) return [];
 
-        for (let i = 0; i <= lengthMeters; i += spacingMeters) {
-            count++;
-            if (count > maxSeedlings) break;
-            
-            const point = turf.along(line, i, { units: 'meters' });
-            const coords = point.geometry.coordinates;
-            if (Number.isFinite(coords[0]) && Number.isFinite(coords[1])) {
-                seedlings.push([coords[1], coords[0]]);
+    try {
+        const cleanPts: [number, number][] = [];
+        for (let i = 0; i < lineCoords.length; i++) {
+            const lat = Number(lineCoords[i][0]);
+            const lng = Number(lineCoords[i][1]);
+            if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                cleanPts.push([lat, lng]);
             }
         }
-        
+        if (cleanPts.length < 2) return [];
+
+        const EARTH_RADIUS_M = 6371008.8;
+        const toRad = (deg: number) => (deg * Math.PI) / 180;
+        const haversineMeters = (a: [number, number], b: [number, number]): number => {
+            const dLat = toRad(b[0] - a[0]);
+            const dLng = toRad(b[1] - a[1]);
+            const lat1 = toRad(a[0]);
+            const lat2 = toRad(b[0]);
+            const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+            return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
+        };
+
+        const seedlings: [number, number][] = [cleanPts[0]];
+        const maxSeedlings = 2500;
+        let nextTargetDist = safeSpacing;
+        let accumulatedDist = 0;
+
+        for (let i = 0; i < cleanPts.length - 1; i++) {
+            const p1 = cleanPts[i];
+            const p2 = cleanPts[i + 1];
+            const segLen = haversineMeters(p1, p2);
+            if (segLen <= 0.0001) continue;
+
+            while (accumulatedDist + segLen >= nextTargetDist - 1e-6) {
+                if (seedlings.length >= maxSeedlings) return seedlings;
+                const t = Math.max(0, Math.min(1, (nextTargetDist - accumulatedDist) / segLen));
+                const lat = p1[0] + (p2[0] - p1[0]) * t;
+                const lng = p1[1] + (p2[1] - p1[1]) * t;
+                if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                    seedlings.push([lat, lng]);
+                }
+                nextTargetDist += safeSpacing;
+            }
+            accumulatedDist += segLen;
+        }
+
         return seedlings;
     } catch (e) {
         console.error("Seedling coordinate generation failed", e);

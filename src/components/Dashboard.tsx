@@ -24,8 +24,9 @@ import CreateOrganizationModal from './CreateOrganizationModal';
 import DashboardAiStream from './DashboardAiStream';
 const AiCrossModuleAnalysisModal = React.lazy(() => import('./AiCrossModuleAnalysisModal'));
 import { 
+  AI_ANALYSIS_UPDATED_EVENT,
   detectCrossModuleAnomalies, getSavedAnalysisConfig, 
-  getStoredAnalysisReports, runMultiModuleAiAnalysis 
+  getStoredAnalysisReports, isScheduledAnalysisDue, runMultiModuleAiAnalysis 
 } from '../services/crossModuleAnalysisService';
 import {
   ProfileVerificationWidget,
@@ -836,18 +837,97 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   };
 
   // AI Stream & Anomaly Engine State
-  const [aiConfig, setAiConfig] = useState<AiAnalysisScheduleConfig>(getSavedAnalysisConfig());
+  const [aiConfig, setAiConfig] = useState<AiAnalysisScheduleConfig>(() => getSavedAnalysisConfig());
   const [latestReport, setLatestReport] = useState<AiAnalysisReport | null>(() => {
     const stored = getStoredAnalysisReports();
     return stored.length > 0 ? stored[0] : null;
   });
-  const [anomalies, setAnomalies] = useState<AiAnomalyAlert[]>([]);
+  const [anomalies, setAnomalies] = useState<AiAnomalyAlert[]>(() => {
+    const stored = getStoredAnalysisReports();
+    return stored.length > 0 ? (stored[0].anomalies || []) : [];
+  });
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [aiModalMode, setAiModalMode] = useState<AnalysisTriggerMode>('scheduled');
   const [aiModalModule, setAiModalModule] = useState<AnalysisModuleScope | undefined>(undefined);
   const [isAiLoading, setIsAiLoading] = useState(false);
+  const autoScheduledRunKeyRef = useRef<string | null>(null);
 
-  // Cross-module anomalies are computed strictly on demand (when user clicks Scan Now or opens AI Hub)
+  // Live sync whenever Operational Analyzer & Anomalies (in AI Analyst or Modal) updates schedule or runs an audit
+  useEffect(() => {
+    const syncAiAnalysisState = () => {
+      const freshConfig = getSavedAnalysisConfig();
+      const stored = getStoredAnalysisReports();
+      const freshLatest = stored.length > 0 ? stored[0] : null;
+      setAiConfig(freshConfig);
+      setLatestReport(freshLatest);
+      if (freshLatest) {
+        setAnomalies(freshLatest.anomalies || []);
+      }
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key || e.key.includes('agrimap_ai_analysis_')) {
+        syncAiAnalysisState();
+      }
+    };
+
+    window.addEventListener(AI_ANALYSIS_UPDATED_EVENT, syncAiAnalysisState);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener(AI_ANALYSIS_UPDATED_EVENT, syncAiAnalysisState);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  const executeDashboardAnalysis = async (triggerMode: AnalysisTriggerMode = 'on_demand') => {
+    setIsAiLoading(true);
+    try {
+      const activeConfig = getSavedAnalysisConfig();
+      const report = await runMultiModuleAiAnalysis({
+        triggerMode,
+        cadence: activeConfig.cadence,
+        moduleCadences: activeConfig.moduleCadences,
+        selectedModules: activeConfig.selectedModules,
+        inventoryItems: props.inventoryItems,
+        nutritionPlans: props.nutritionPlans,
+        planExecutions: [],
+        workAssignments: props.workAssignments,
+        dailyLogs: props.dailyLogs,
+        harvests: props.harvestEvents,
+        accounts: props.accounts,
+        plantationFeatures: props.plantationFeatures,
+        language: language === 'ka' ? 'ka' : 'en'
+      });
+      setLatestReport(report);
+      setAnomalies(report.anomalies || []);
+      setAiConfig(getSavedAnalysisConfig());
+    } catch (e) {
+      console.error("AI Analysis refresh error:", e);
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  // Automatically execute scheduled analysis on Dashboard when configured schedule is due
+  useEffect(() => {
+    if (!aiConfig.isEnabled || aiConfig.autoDisplayOnDashboard === false) return;
+    if (isAiLoading) return;
+    if (!isScheduledAnalysisDue(latestReport, aiConfig)) return;
+
+    const runKey = `${aiConfig.cadence}|${(aiConfig.selectedModules || []).join(',')}|${latestReport?.id || 'initial'}`;
+    if (autoScheduledRunKeyRef.current === runKey) return;
+    autoScheduledRunKeyRef.current = runKey;
+
+    executeDashboardAnalysis('scheduled');
+  }, [
+    aiConfig.isEnabled,
+    aiConfig.autoDisplayOnDashboard,
+    aiConfig.cadence,
+    aiConfig.selectedModules,
+    latestReport?.id,
+    latestReport?.createdAt,
+  ]);
+
   const handleOpenAiHub = (mode: AnalysisTriggerMode = 'scheduled', preselectedModule?: AnalysisModuleScope) => {
     const detected = detectCrossModuleAnomalies({
       inventoryItems: props.inventoryItems,
@@ -859,35 +939,16 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
       accounts: props.accounts,
       language: language === 'ka' ? 'ka' : 'en'
     });
-    setAnomalies(detected);
+    if (detected.length > 0 || !latestReport) {
+      setAnomalies(detected);
+    }
     setAiModalMode(mode);
     setAiModalModule(preselectedModule);
     setIsAiModalOpen(true);
   };
 
   const handleRefreshAnalysis = async () => {
-    setIsAiLoading(true);
-    try {
-      const report = await runMultiModuleAiAnalysis({
-        triggerMode: 'scheduled',
-        cadence: aiConfig.cadence,
-        selectedModules: aiConfig.selectedModules,
-        inventoryItems: props.inventoryItems,
-        nutritionPlans: props.nutritionPlans,
-        planExecutions: [],
-        workAssignments: props.workAssignments,
-        dailyLogs: props.dailyLogs,
-        harvests: props.harvestEvents,
-        accounts: props.accounts,
-        language: language === 'ka' ? 'ka' : 'en'
-      });
-      setLatestReport(report);
-      setAnomalies(report.anomalies);
-    } catch (e) {
-      console.error("AI Analysis refresh error:", e);
-    } finally {
-      setIsAiLoading(false);
-    }
+    await executeDashboardAnalysis('on_demand');
   };
 
 
@@ -1728,7 +1789,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   );
     
   return (
-      <main className={`module-dashboard flex-1 bg-slate-50 dark:bg-slate-950 overflow-y-auto overflow-x-hidden ${isMapFullScreen ? 'p-0' : 'p-4 md:p-6 lg:p-8'} safe-area-bottom`}>
+      <main className={`module-dashboard flower-of-life-bg flex-1 bg-[#f4f7f4] dark:bg-[#0b1913] overflow-y-auto overflow-x-hidden ${isMapFullScreen ? 'p-0' : 'p-4 md:p-6 lg:p-8'} safe-area-bottom`}>
         <div className={isMapFullScreen ? "h-full w-full" : "max-w-6xl mx-auto space-y-5 pb-20 lg:pb-8"}>
           {isMapFullScreen ? (
             renderMapSection()
@@ -2108,11 +2169,13 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
               dailyLogs={props.dailyLogs}
               harvestEvents={props.harvestEvents}
               accounts={props.accounts}
+              plantationFeatures={props.plantationFeatures}
               config={aiConfig}
               onUpdateConfig={setAiConfig}
               onAnalysisCompleted={(report) => {
                   setLatestReport(report);
-                  setAnomalies(report.anomalies);
+                  setAnomalies(report.anomalies || []);
+                  setAiConfig(getSavedAnalysisConfig());
               }}
           />
           </React.Suspense>

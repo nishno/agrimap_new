@@ -152,7 +152,8 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
     employees = [],
     onOpenExecutionDetail
 }) => {
-    const { formatCurrency } = useLanguage();
+    const { formatCurrency, language } = useLanguage();
+    const isKa = language === 'ka';
 
     const eligibleEmployees = useMemo(() => getAgronomyEligibleEmployees(employees), [employees]);
     const agronomyItems = useMemo(() => getAgronomyInventoryItems(inventoryItems), [inventoryItems]);
@@ -578,7 +579,7 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
     // Delete a Tank
     const handleDeleteTank = (tankId: string) => {
         if (tanks.length <= 1) {
-            alert('System must have at least one tank.');
+            toast.warning(isKa ? 'სისტემაში მინიმუმ ერთი ავზი უნდა იყოს.' : 'System must have at least one tank.');
             return;
         }
         if (window.confirm('Are you sure you want to delete this tank?')) {
@@ -849,15 +850,17 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
                     <div>
                         <div className="flex items-center gap-2 flex-wrap">
                             <span className="px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                                Live Fertigation Engine / ფერტიგაციის მართვა
+                                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                                {isKa ? 'ფერტიგაციის მართვა' : 'Live Fertigation Engine'}
                             </span>
                             <span className="px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-[10px] font-black uppercase tracking-widest">
-                                Cycle #{activeCycle.feedings.length + 1} • {activeCycle.feedings.length} Feedings Done / ჩატარებული კვება
+                                {isKa
+                                    ? `ციკლი #${activeCycle.feedings.length + 1} • ჩატარებული: ${activeCycle.feedings.length}`
+                                    : `Cycle #${activeCycle.feedings.length + 1} • ${activeCycle.feedings.length} Feedings Done`}
                             </span>
                             {cycleCumulativeStats.allEnabledDepleted && (
-                                <span className="px-3 py-1 rounded-full bg-amber-500/30 border border-amber-400/50 text-amber-300 text-[10px] font-black uppercase tracking-widest animate-bounce">
-                                    🏆 All Tanks Finished / ყველა ავზი დაცლილია
+                                <span className="px-3 py-1 rounded-full bg-amber-500/30 border border-amber-400/50 text-amber-300 text-[10px] font-black uppercase tracking-widest">
+                                    {isKa ? 'ყველა ავზი დაცლილია' : 'All Tanks Finished'}
                                 </span>
                             )}
                         </div>
@@ -1489,16 +1492,23 @@ export const SystemFeedingTankMonitor: React.FC<SystemFeedingTankMonitorProps> =
                 </div>
 
                 {/* Final Execution Button */}
-                <div className="pt-4 border-t border-[#D8E3D4] flex flex-col sm:flex-row justify-between items-center gap-4">
-                    <p className="text-xs text-[#4A6753] text-center sm:text-left">
-                        * Pushing Finish completes 1 feeding run, logs treatment history with AC & pH, and writes down exact fertilizer kg from the warehouse. / ღილაკზე დაჭერით დასრულდება 1 კვება, აღირიცხება ისტორიაში და ჩამოიწერება სასუქები საწყობიდან.
+                <div className="pt-4 border-t border-[#D8E3D4] flex flex-col sm:flex-row justify-between items-center gap-3">
+                    <p className="text-xs text-[#4A6753] text-center sm:text-left leading-relaxed">
+                        {isKa
+                            ? '* ღილაკზე დაჭერით დასრულდება 1 კვება, აღირიცხება ისტორიაში (EC & pH) და ჩამოიწერება სასუქები საწყობიდან.'
+                            : '* Pushing Finish completes 1 feeding run, logs treatment history with EC & pH, and deducts exact fertilizer kg from inventory.'}
                     </p>
                     <button
                         type="button"
                         onClick={handleCommitFeedingRun}
-                        className="w-full sm:w-auto px-8 py-4 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs uppercase tracking-widest rounded-2xl shadow-xl shadow-emerald-950/50 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full sm:w-auto shrink-0 px-5 py-3 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs sm:text-sm rounded-xl shadow-lg shadow-emerald-950/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
                     >
-                        <ShieldCheckIcon className="w-5 h-5" /> Finish Feeding #{activeCycle.feedings.length + 1} & Log Stock Charge / კვების დასრულება & ჩამოწერა
+                        <ShieldCheckIcon className="w-4 h-4 shrink-0" />
+                        <span>
+                            {isKa
+                                ? `კვება #${activeCycle.feedings.length + 1}-ის დასრულება და ჩამოწერა`
+                                : `Finish Feeding #${activeCycle.feedings.length + 1} & Charge Stock`}
+                        </span>
                     </button>
                 </div>
             </div>

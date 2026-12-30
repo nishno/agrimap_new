@@ -180,9 +180,13 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
         }
         setSelectedLocationId(locId);
         const loc = locations.find(l => l.id === locId);
-        if (loc && onFlyToCoords) {
-            onFlyToCoords([loc.lat, loc.lng], loc.name);
-            toast.success(isKa ? `რუკა გადაფრინდა: ${loc.name}` : `Flying map to: ${loc.name}`);
+        if (loc) {
+            if (onFlyToCoords) {
+                onFlyToCoords([loc.lat, loc.lng], loc.name);
+                toast.success(isKa ? `რუკა გადაფრინდა: ${loc.name}` : `Flying map to: ${loc.name}`);
+            } else {
+                toast.success(isKa ? `ამინდი განახლდა: ${loc.name}` : `Weather updated: ${loc.name}`);
+            }
         }
     };
 
@@ -245,28 +249,28 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
             <button
                 type="button"
                 onClick={() => toggleWeatherHidden(false)}
-                className="group bg-[#FAFBF8]/95 hover:bg-white text-[#1E3B2B] hover:text-sky-700 px-2.5 py-1.5 rounded-full border border-[#D8E3D4] hover:border-sky-400 shadow-lg backdrop-blur-md text-[10px] font-bold flex items-center gap-1.5 pointer-events-auto cursor-pointer transition-all"
+                className="min-h-0 h-9 group bg-[#FAFBF8]/95 hover:bg-white text-[#1E3B2B] hover:text-sky-700 px-2.5 py-1.5 rounded-xl border border-[#D8E3D4] hover:border-sky-400 shadow-lg backdrop-blur-md text-[11px] font-bold flex items-center gap-1.5 pointer-events-auto cursor-pointer transition-all whitespace-nowrap"
                 title={isKa ? 'ამინდის პანელის ჩვენება' : 'Show Weather Tools'}
             >
-                <CloudRain size={13} className="text-sky-600 shrink-0" />
-                {weather && <span className="font-black text-[#163022]">{weather.tempC}°C</span>}
-                <Eye size={11} className="text-[#5F7A69] group-hover:text-sky-600 transition-colors" />
+                <CloudRain size={14} className="text-sky-600 shrink-0" />
+                {weather && <span className="font-bold text-[#163022] tabular-nums">{weather.tempC}°C</span>}
+                <Eye size={12} className="text-[#5F7A69] group-hover:text-sky-600 transition-colors shrink-0" />
             </button>
         );
     }
 
     if (!weather) {
         return (
-            <div className="bg-[#FAFBF8]/95 text-[#163022] px-2.5 py-1.5 rounded-2xl border border-[#D8E3D4] shadow-xl backdrop-blur-md text-[10px] flex items-center gap-1.5 font-bold pointer-events-auto">
-                <CloudRain size={13} className="text-sky-600 animate-pulse" />
-                <span>{isKa ? 'ამინდის სინქრონიზაცია...' : 'Syncing weather...'}</span>
+            <div className="h-9 bg-[#FAFBF8]/95 text-[#163022] px-2.5 py-1.5 rounded-xl border border-[#D8E3D4] shadow-lg backdrop-blur-md text-[11px] flex items-center gap-1.5 font-bold pointer-events-auto whitespace-nowrap">
+                <CloudRain size={13} className="text-sky-600 shrink-0" />
+                <span className="hidden sm:inline">{isKa ? 'ამინდი...' : 'Weather...'}</span>
                 <button
                     type="button"
                     onClick={() => toggleWeatherHidden(true)}
-                    className="ml-1 p-1 text-[#6A8272] hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors cursor-pointer"
+                    className="min-h-0 p-1 text-[#6A8272] hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                     title={isKa ? 'ამინდის პანელის დამალვა' : 'Hide Weather Tools'}
                 >
-                    <EyeOff size={11} />
+                    <EyeOff size={12} />
                 </button>
             </div>
         );
@@ -281,38 +285,38 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
                 top: `${badgePos.y}px`,
                 zIndex: 3200
             } : undefined}
-            className={`bg-[#FAFBF8]/95 border border-[#D8E3D4] text-[#163022] rounded-2xl shadow-2xl backdrop-blur-xl transition-all select-none w-[310px] sm:w-[350px] pointer-events-auto ${badgePos ? '' : 'relative'}`}
+            className={`bg-[#FAFBF8]/95 border border-[#D8E3D4] text-[#163022] rounded-xl shadow-lg backdrop-blur-xl transition-all select-none w-auto max-w-[calc(100vw-88px)] sm:max-w-[380px] lg:max-w-[440px] pointer-events-auto ${badgePos ? '' : 'relative'}`}
         >
             {/* Top Bar with Drag Handle, Collapsed Header, & Hide Control */}
-            <div className="p-2 flex items-center justify-between gap-1.5 text-xs border-b border-[#D8E3D4] bg-[#EEF3EA] rounded-t-2xl">
+            <div className="px-1.5 py-1 flex items-center justify-between gap-1.5 text-xs border-b border-[#D8E3D4] bg-[#EEF3EA] rounded-t-xl">
                 {/* Drag Handle */}
                 <div
                     onPointerDown={handlePointerDown}
-                    className="p-2 rounded-xl hover:bg-white text-[#6A8272] hover:text-[#1E3B2B] cursor-grab active:cursor-grabbing transition-colors shrink-0 touch-none min-w-[36px] min-h-[36px] flex items-center justify-center"
+                    className="w-6 h-7 rounded-lg hover:bg-white text-[#6A8272] hover:text-[#1E3B2B] cursor-grab active:cursor-grabbing transition-colors shrink-0 touch-none flex items-center justify-center"
                     title={isKa ? 'გადაათრიეთ ამინდის პანელი ეკრანზე' : 'Drag to move weather widget anywhere'}
                 >
-                    <GripVertical size={16} />
+                    <GripVertical size={13} />
                 </div>
 
-                {/* Weather Pill Summary */}
+                {/* Weather Pill Summary — shrink-0 so temperature is ALWAYS 100% legible */}
                 <button
                     type="button"
                     onClick={() => setIsExpanded(!isExpanded)}
-                    className="flex-1 flex items-center gap-2 text-left cursor-pointer hover:opacity-90 transition-opacity min-w-0"
+                    className="min-h-0 py-0.5 shrink-0 flex items-center gap-1.5 text-left cursor-pointer hover:opacity-90 transition-opacity"
                     title={isKa ? 'დააწკაპუნეთ გასაშლელად/ჩასაკეცად' : 'Click to expand/collapse'}
                 >
-                    <div className="p-1.5 bg-white text-sky-600 border border-[#D8E3D4] rounded-xl shrink-0 shadow-2xs">
-                        <CloudRain size={14} />
+                    <div className="p-1 bg-white text-sky-600 border border-[#D8E3D4] rounded-lg shrink-0">
+                        <CloudRain size={13} />
                     </div>
-                    <div className="min-w-0">
+                    <div className="leading-tight">
                         <div className="flex items-center gap-1.5">
-                            <span className="font-black text-[#163022] text-xs">
+                            <span className="font-bold text-[#163022] text-xs tabular-nums whitespace-nowrap">
                                 {weather.tempC}°C
                             </span>
-                            <span className="text-[10px] text-[#3B5B47] font-bold">
-                                {weather.humidityPct}% 💧
+                            <span className="hidden sm:inline text-[10px] text-[#3B5B47] font-semibold tabular-nums whitespace-nowrap">
+                                {weather.humidityPct}%
                             </span>
-                            <span className={`px-1 py-0.2 rounded text-[8px] font-black uppercase ${
+                            <span className={`hidden lg:inline px-1 py-0.5 rounded text-[8px] font-bold uppercase whitespace-nowrap ${
                                 weather.frostRisk === 'CRITICAL' ? 'bg-rose-100 text-rose-800 border border-rose-300' :
                                 weather.frostRisk === 'HIGH' ? 'bg-orange-100 text-orange-800 border border-orange-300' :
                                 weather.frostRisk === 'MEDIUM' ? 'bg-amber-100 text-amber-800 border border-amber-300' :
@@ -321,19 +325,19 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
                                 {weather.frostRisk}
                             </span>
                         </div>
-                        <span className="text-[9px] text-[#4F6C5B] font-bold block truncate">
-                            📍 {currentLocation.name}
+                        <span className="hidden sm:block md:hidden text-[9px] text-[#4F6C5B] font-semibold truncate max-w-[110px]">
+                            {currentLocation.name}
                         </span>
                     </div>
                 </button>
 
                 {/* Location Selector, Expand Arrow, Position Reset & Hide */}
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center justify-end gap-0.5 min-w-0 flex-1">
                     <select
                         value={selectedLocationId}
                         onChange={(e) => handleSelectLocation(e.target.value)}
-                        className="bg-white border border-[#CFDCCB] hover:border-sky-500 rounded-xl px-1.5 py-1 text-[10px] font-bold text-[#1E3B2B] outline-none cursor-pointer max-w-[90px] truncate shadow-2xs"
-                        title={isKa ? 'ლოკაციის არჩევა' : 'Choose location'}
+                        className="hidden md:block min-h-0 h-7 w-[118px] lg:w-[142px] !max-w-[142px] bg-white border border-[#CFDCCB] hover:border-sky-500 rounded-lg px-1.5 py-0 text-[10px] font-semibold text-[#1E3B2B] outline-none cursor-pointer truncate shrink"
+                        title={currentLocation.name}
                     >
                         {locations.map(loc => (
                             <option key={loc.id} value={loc.id} className="bg-white text-[#163022]">
@@ -348,10 +352,10 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
                     <button
                         type="button"
                         onClick={() => setIsExpanded(!isExpanded)}
-                        className="p-1 text-[#5F7A69] hover:text-[#1E3B2B] rounded-lg hover:bg-white transition-colors cursor-pointer"
+                        className="min-h-0 w-6 h-7 flex items-center justify-center text-[#5F7A69] hover:text-[#1E3B2B] rounded-lg hover:bg-white transition-colors cursor-pointer"
                         title={isExpanded ? (isKa ? 'ჩაკეცვა' : 'Collapse') : (isKa ? 'გაშლა' : 'Expand')}
                     >
-                        <ChevronDown size={14} className={isExpanded ? 'rotate-180 transition-transform' : 'transition-transform'} />
+                        <ChevronDown size={13} className={isExpanded ? 'rotate-180 transition-transform' : 'transition-transform'} />
                     </button>
 
                     {badgePos && (
@@ -362,20 +366,20 @@ export const FloatingOnlineWeatherBadge: React.FC<FloatingOnlineWeatherBadgeProp
                                 try { safeStorage.removeItem(storageKey); } catch (_) {}
                                 toast.success(isKa ? 'ამინდის პანელის პოზიცია აღდგენილია' : 'Weather widget position reset');
                             }}
-                            className="p-1 text-teal-600 hover:text-teal-800 hover:bg-white rounded-lg transition-colors cursor-pointer"
+                            className="min-h-0 w-6 h-7 flex items-center justify-center text-teal-600 hover:text-teal-800 hover:bg-white rounded-lg transition-colors cursor-pointer"
                             title={isKa ? 'პოზიციის აღდგენა' : 'Reset Position'}
                         >
-                            <RefreshCw size={12} />
+                            <RefreshCw size={11} />
                         </button>
                     )}
 
                     <button
                         type="button"
                         onClick={() => toggleWeatherHidden(true)}
-                        className="p-1 text-[#6A8272] hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                        className="min-h-0 w-6 h-7 flex items-center justify-center text-[#6A8272] hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                         title={isKa ? 'ამინდის პანელის დამალვა' : 'Hide Weather Tools'}
                     >
-                        <EyeOff size={13} />
+                        <EyeOff size={12} />
                     </button>
                 </div>
             </div>

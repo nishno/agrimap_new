@@ -10,6 +10,135 @@ import {
 
 const STORAGE_KEY_CONFIG = 'agrimap_ai_analysis_config_v1';
 const STORAGE_KEY_REPORTS = 'agrimap_ai_analysis_reports_v1';
+export const AI_ANALYSIS_UPDATED_EVENT = 'agrimap_ai_analysis_updated';
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+export const ANALYSIS_MODULE_LABELS: Record<AnalysisModuleScope, { ka: string; en: string }> = {
+    stock: { ka: 'საწყობი & მარაგები', en: 'Stock & Inventory' },
+    agronomy: { ka: 'აგრონომია & კვება', en: 'Agronomy & Nutrition' },
+    tasks: { ka: 'დავალებები & სამუშაოები', en: 'Tasks & Field Works' },
+    harvest: { ka: 'მოსავლის აღება', en: 'Harvest & Yield' },
+    weigh_station: { ka: 'ამწონი & საცივრე', en: 'Weigh Station' },
+    accounting: { ka: 'ფინანსები & ბუღალტერია', en: 'Accounting & Finance' },
+    machinery: { ka: 'ტექნიკა & ფლოტი', en: 'Machinery & Fleet' },
+    plantation: { ka: 'რუკა & სექტორები', en: 'Map & Sectors' },
+    hr: { ka: 'HR & პერსონალი', en: 'HR & Payroll' },
+    irrigation_weather: { ka: 'მორწყვა & ამინდი', en: 'Irrigation & Weather' },
+    marketplace: { ka: 'მარკეტი & გაყიდვები', en: 'Marketplace & Sales' },
+    diagnostics: { ka: 'დიაგნოსტიკა & ფენოლოგია', en: 'Diagnostics & Phenology' },
+};
+
+export const getCadenceDays = (cadence?: AnalysisIntervalCadence): number => {
+    switch (cadence) {
+        case 'weekly': return 7;
+        case 'monthly': return 30;
+        case 'annual': return 365;
+        case 'custom': return 30;
+        default: return 7;
+    }
+};
+
+export const getShortestActiveCadenceDays = (config: AiAnalysisScheduleConfig): number => {
+    const modules = config.selectedModules?.length ? config.selectedModules : [];
+    if (modules.length === 0) return getCadenceDays(config.cadence);
+    const daysList = modules.map((m) => getCadenceDays(config.moduleCadences?.[m] || config.cadence));
+    return Math.min(...daysList);
+};
+
+export interface ReportFreshnessInfo {
+    hasReport: boolean;
+    ageDays: number;
+    ageHours: number;
+    lastRunAt: string | null;
+    nextRunAt: string | null;
+    cadenceDays: number;
+    daysUntilNextRun: number | null;
+    isOverdue: boolean;
+    freshnessStatus: 'fresh' | 'aging' | 'stale' | 'none';
+}
+
+const startOfLocalDayMs = (ms: number): number => {
+    const d = new Date(ms);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+};
+
+export const computeReportFreshness = (
+    report: AiAnalysisReport | null,
+    config: AiAnalysisScheduleConfig,
+    nowMs: number = Date.now()
+): ReportFreshnessInfo => {
+    const cadenceDays = getShortestActiveCadenceDays(config);
+
+    if (!report || !report.createdAt) {
+        const nextRunAt = config.isEnabled
+            ? (config.nextRunAt || new Date(nowMs + cadenceDays * MS_PER_DAY).toISOString())
+            : null;
+        return {
+            hasReport: false,
+            ageDays: 0,
+            ageHours: 0,
+            lastRunAt: null,
+            nextRunAt,
+            cadenceDays,
+            daysUntilNextRun: config.isEnabled ? 0 : null,
+            isOverdue: Boolean(config.isEnabled),
+            freshnessStatus: 'none',
+        };
+    }
+
+    const reportMs = Date.parse(report.createdAt);
+    const validReportMs = Number.isFinite(reportMs) ? reportMs : nowMs;
+    const elapsedMs = Math.max(0, nowMs - validReportMs);
+    const ageHours = Math.floor(elapsedMs / (60 * 60 * 1000));
+    // Calendar-day aging so the counter increments cleanly every new day
+    const calendarDayDiff = Math.floor((startOfLocalDayMs(nowMs) - startOfLocalDayMs(validReportMs)) / MS_PER_DAY);
+    const ageDays = Math.max(0, calendarDayDiff);
+
+    const nextDueMs = validReportMs + cadenceDays * MS_PER_DAY;
+    const nextRunAt = config.isEnabled ? new Date(nextDueMs).toISOString() : null;
+    const daysUntilNextRun = config.isEnabled
+        ? Math.ceil((nextDueMs - nowMs) / MS_PER_DAY)
+        : null;
+    const isOverdue = Boolean(config.isEnabled && nowMs >= nextDueMs);
+
+    let freshnessStatus: 'fresh' | 'aging' | 'stale' = 'fresh';
+    if (isOverdue || ageDays >= cadenceDays) {
+        freshnessStatus = 'stale';
+    } else if (ageDays >= Math.max(2, Math.floor(cadenceDays * 0.6))) {
+        freshnessStatus = 'aging';
+    }
+
+    return {
+        hasReport: true,
+        ageDays,
+        ageHours,
+        lastRunAt: report.createdAt,
+        nextRunAt,
+        cadenceDays,
+        daysUntilNextRun,
+        isOverdue,
+        freshnessStatus,
+    };
+};
+
+export const isScheduledAnalysisDue = (
+    report: AiAnalysisReport | null,
+    config: AiAnalysisScheduleConfig,
+    nowMs: number = Date.now()
+): boolean => {
+    if (!config.isEnabled || config.autoDisplayOnDashboard === false) return false;
+    if (!report || !report.createdAt) return true;
+    const reportMs = Date.parse(report.createdAt);
+    if (!Number.isFinite(reportMs)) return true;
+    const cadenceDays = getShortestActiveCadenceDays(config);
+    return nowMs >= reportMs + cadenceDays * MS_PER_DAY;
+};
+
+const emitAnalysisUpdated = (kind: 'config' | 'report') => {
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(AI_ANALYSIS_UPDATED_EVENT, { detail: { kind, timestamp: Date.now() } }));
+    }
+};
 
 export const DEFAULT_SCHEDULE_CONFIG: AiAnalysisScheduleConfig = {
     isEnabled: true,
@@ -31,10 +160,10 @@ export const DEFAULT_SCHEDULE_CONFIG: AiAnalysisScheduleConfig = {
     },
     specificItems: [],
     autoDisplayOnDashboard: true,
-    lastRunAt: new Date().toISOString(),
-    nextRunAt: new Date(Date.now() + 3600 * 1000 * 24 * 7).toISOString(),
+    lastRunAt: undefined,
+    nextRunAt: new Date(Date.now() + 7 * MS_PER_DAY).toISOString(),
     dateRange: {
-        startDate: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().split('T')[0],
+        startDate: new Date(Date.now() - 30 * MS_PER_DAY).toISOString().split('T')[0],
         endDate: new Date().toISOString().split('T')[0]
     }
 };
@@ -42,7 +171,17 @@ export const DEFAULT_SCHEDULE_CONFIG: AiAnalysisScheduleConfig = {
 export const getSavedAnalysisConfig = (): AiAnalysisScheduleConfig => {
     try {
         const saved = localStorage.getItem(STORAGE_KEY_CONFIG);
-        if (saved) return JSON.parse(saved);
+        if (saved) {
+            const parsed = JSON.parse(saved);
+            return {
+                ...DEFAULT_SCHEDULE_CONFIG,
+                ...parsed,
+                moduleCadences: {
+                    ...DEFAULT_SCHEDULE_CONFIG.moduleCadences,
+                    ...(parsed.moduleCadences || {}),
+                },
+            };
+        }
     } catch (e) {
         console.error("Failed to load AI analysis config", e);
     }
@@ -52,6 +191,7 @@ export const getSavedAnalysisConfig = (): AiAnalysisScheduleConfig => {
 export const saveAnalysisConfig = (config: AiAnalysisScheduleConfig): void => {
     try {
         localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(config));
+        emitAnalysisUpdated('config');
     } catch (e) {
         console.error("Failed to save AI analysis config", e);
     }
@@ -72,6 +212,7 @@ export const saveAnalysisReport = (report: AiAnalysisReport): void => {
         const existing = getStoredAnalysisReports();
         const updated = [report, ...existing.filter(r => r.id !== report.id)].slice(0, 30);
         localStorage.setItem(STORAGE_KEY_REPORTS, JSON.stringify(updated));
+        emitAnalysisUpdated('report');
     } catch (e) {
         console.error("Failed to save AI analysis report", e);
     }
@@ -657,6 +798,25 @@ Provide a crisp executive summary and 3 concrete operational recommendations in 
     }
 
     saveAnalysisReport(report);
+
+    // Sync schedule timestamps (lastRunAt / nextRunAt) so Dashboard & Operational Analyzer stay aligned
+    try {
+        const currentConfig = getSavedAnalysisConfig();
+        const nextDays = getShortestActiveCadenceDays({
+            ...currentConfig,
+            cadence: cadence || currentConfig.cadence,
+            selectedModules: selectedModules.length > 0 ? selectedModules : currentConfig.selectedModules,
+            moduleCadences: moduleCadences ? { ...currentConfig.moduleCadences, ...moduleCadences } : currentConfig.moduleCadences,
+        });
+        const reportTimeMs = Date.parse(report.createdAt) || Date.now();
+        saveAnalysisConfig({
+            ...currentConfig,
+            lastRunAt: report.createdAt,
+            nextRunAt: new Date(reportTimeMs + nextDays * MS_PER_DAY).toISOString(),
+        });
+    } catch (e) {
+        console.warn("[CrossModuleAudit] Failed to update schedule timestamps:", e);
+    }
 
     // Feed completed audit into Local AI & God AI learning memory
     recordLearnedAiKnowledge({

@@ -824,16 +824,34 @@ const App: React.FC = () => {
         toast.info("Action redone locally");
     }, [redoStack, plantationFeatures]);
 
-    // Push to history when features change significantly
-    // (Note: we should debounce or be careful with real-time updates)
+    const featureCacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const scheduleFeatureCacheSave = useCallback((featuresToCache: PlantationFeature[]) => {
+        if (featureCacheTimerRef.current) clearTimeout(featureCacheTimerRef.current);
+        featureCacheTimerRef.current = setTimeout(() => {
+            const persist = () => {
+                try {
+                    safeStorage.setItem('mock_plantationFeatures', JSON.stringify(featuresToCache));
+                } catch {
+                    // Ignore serialization/quota issues; state & Firestore remain authoritative
+                }
+            };
+            if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+                (window as any).requestIdleCallback(persist, { timeout: 1500 });
+            } else {
+                persist();
+            }
+        }, 850);
+    }, []);
+
+    // Push to history without blocking main thread via JSON.stringify
     const pushToHistory = useCallback((newState: PlantationFeature[]) => {
         setHistoryStack(prev => {
             const last = prev[prev.length - 1];
-            if (JSON.stringify(last) === JSON.stringify(newState)) return prev;
-            return [...prev.slice(-19), plantationFeatures]; // Keep last 20
+            if (last === newState) return prev;
+            return [...prev.slice(-11), newState]; // Keep last 12 snapshots lightweight in RAM
         });
         setRedoStack([]);
-    }, [plantationFeatures]);
+    }, []);
 
     // Floating Communication & Live Map Showcase States
     const [isCommunicationHubOpen, setIsCommunicationHubOpen] = useState<boolean>(false);
@@ -2784,7 +2802,7 @@ const App: React.FC = () => {
 
         const nextFeatures = recursiveUpdateFeatureList(plantationFeatures, cleanedFeature);
         setPlantationFeatures(nextFeatures);
-        localStorage.setItem('mock_plantationFeatures', JSON.stringify(nextFeatures));
+        scheduleFeatureCacheSave(nextFeatures);
 
         // Sync linked work assignments if priority/color/status changed
         setWorkAssignments(prev => (prev || []).map(w => {
@@ -4204,7 +4222,7 @@ const App: React.FC = () => {
         logActivity("Trench Generation", 'design', 'success', `Generated ${newTrenches.length} bundled production lines (#${labelStart}-#${endLabel}) for ${parentFeature.name}.`);
     };
 
-    const handleGenerateSeedlings = async (trenchId: string, rules: VarietyRule[], spacing?: number) => {
+    const handleGenerateSeedlings = async (trenchId: string, rules: VarietyRule[], spacing?: number, replaceExisting: boolean = true) => {
         // Find the trench and its path (if bundled)
         const result = findFeatureAndPath(plantationFeatures, trenchId);
         
@@ -4242,15 +4260,16 @@ const App: React.FC = () => {
             return;
         }
 
-        const plantSpacing = spacing !== undefined ? spacing : (trench.defaultPlantSpacing || 1.0);
+        const plantSpacing = Math.max(0.1, spacing !== undefined ? spacing : (trench.defaultPlantSpacing || 1.0));
         const seedlingCoords = generateSeedlingCoordinates(parsedGeom, plantSpacing);
         const targetOrgId = trench.organizationId || activeOrgId || null;
 
+        const baseTimestamp = Date.now();
         const newSeedlings: SeedlingPlantationFeature[] = seedlingCoords.map((coord, idx) => {
             const rule = rules.find(r => (idx + 1) >= r.from && (idx + 1) <= r.to) || rules[0];
             const variety = rule?.variety || 'Standard';
             return {
-                id: `seedling-${Date.now()}-${idx}`,
+                id: `seedling-${baseTimestamp}-${idx}`,
                 name: `${variety.toUpperCase()} ${idx + 1}`,
                 type: 'seedling',
                 geometry: coord,
@@ -4264,12 +4283,16 @@ const App: React.FC = () => {
             };
         });
 
-        // Update the feature state with new seedlings
+        const finalSeedlings = replaceExisting
+            ? newSeedlings
+            : [...(trench.bundledSeedlings || []), ...newSeedlings];
+
+        // Update the feature state with new seedlings (replaces existing by default to prevent duplicates)
         const updatedTrench: LinePlantationFeature = {
             ...trench,
             defaultPlantSpacing: plantSpacing,
-            calculatedPlantCount: seedlingCoords.length,
-            bundledSeedlings: [...(trench.bundledSeedlings || []), ...newSeedlings]
+            calculatedPlantCount: finalSeedlings.length,
+            bundledSeedlings: finalSeedlings
         };
 
         if (result.path.length > 1) {
@@ -6219,7 +6242,26 @@ const App: React.FC = () => {
         const handleDeleteFeaturesEvent = (e: any) => {
             const ids = e.detail?.ids;
             if (Array.isArray(ids) && ids.length > 0) {
-                handleDeleteItems(ids);
+                const safeIds = appMode === 'design'
+                    ? ids
+                    : ids.filter((fid: string) => {
+                        const feat = plantationFeatures.find(f => f.id === fid);
+                        if (!feat) return true;
+                        // Strictly prevent deleting Map Planner sectors/boundaries outside Map Planner
+                        if (feat.type === 'sector' || feat.type === 'boundary' || String(feat.id).startsWith('boundary-')) return false;
+                        if (feat.type === 'area') {
+                            const ff: any = feat;
+                            const isTask = String(feat.id).startsWith('task-area-') || String(feat.id).startsWith('work-area-') ||
+                                ff.source === 'planner' || ff.source === 'tasks' || ff.source === 'remainder' ||
+                                ff.monitoringType === 'task' || ff.monitoringType === 'work' ||
+                                Boolean(ff.linkedTaskId) || Boolean(ff.taskCategory);
+                            return isTask;
+                        }
+                        return true;
+                    });
+                if (safeIds.length > 0) {
+                    handleDeleteItems(safeIds);
+                }
             }
         };
 
@@ -6240,7 +6282,7 @@ const App: React.FC = () => {
             window.removeEventListener('agrimap_add_map_note', handleAddNoteEvent);
             window.removeEventListener('agrimap_delete_features', handleDeleteFeaturesEvent);
         };
-    }, [activeOrgId, currentUser, handleDeleteItems, handleAddNote]);
+    }, [activeOrgId, currentUser, handleDeleteItems, handleAddNote, appMode, plantationFeatures]);
 
     const handleAddReminder = async (content: string) => {
         if (!activeOrgId) return;
@@ -6715,6 +6757,8 @@ const App: React.FC = () => {
             externalOrganizations: currentUser?.isGuest ? organizations.filter(o => o.isDiscoverable) : organizations,
             operationalLogs: currentOperationalLogs,
             harvestLogs: currentHarvestLogs,
+            workAssignments: workAssignments || [],
+            appMode,
             onOperationalLogClick: (log, latlng) => {
                 if (latlng && Number.isFinite(latlng.lat) && Number.isFinite(latlng.lng)) {
                     setSelectedOperationalLog(log);
@@ -7248,6 +7292,8 @@ const App: React.FC = () => {
                 checkpoints={checkpoints || []}
                 notes={notes || []}
                 currentUser={currentUser}
+                operationalLogs={operationalLogs || []}
+                onSetOperationalLogs={handleSetOperationalLogs}
             />;
             case 'community': return (
                 <CommunicationHubPanel 

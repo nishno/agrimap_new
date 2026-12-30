@@ -12,6 +12,7 @@ import {
 } from '../Icons';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { getAgronomyEligibleEmployees } from '../../utils/employeeFilters';
+import { toast } from 'sonner';
 
 interface ExecutionDetailModalProps {
     isOpen: boolean;
@@ -118,7 +119,7 @@ export const ExecutionDetailModal: React.FC<ExecutionDetailModalProps> = ({
     // Save changes after entering reason
     const handleConfirmSaveWithReason = () => {
         if (!editReasonText.trim()) {
-            alert(isKa ? 'გთხოვთ მიუთითოთ ცვლილების მიზეზი.' : 'Please provide a reason explaining why this log is being edited.');
+            toast.warning(isKa ? 'გთხოვთ მიუთითოთ ცვლილების მიზეზი.' : 'Please provide a reason explaining why this log is being edited.');
             return;
         }
 

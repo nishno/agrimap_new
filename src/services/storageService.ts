@@ -93,11 +93,16 @@ export const safeStorage = {
   setItem: (key: string, value: string): boolean => {
     inMemoryStorage.set(key, value);
 
+    // Highly transient UI tree-expansion flags belong purely in RAM (avoids thousands of IDB writes)
+    if (key.startsWith('expanded-node-')) {
+      return true;
+    }
+
     // Save to IndexedDB asynchronously for high-capacity persistence
     idbSet(key, value);
 
-    // For highly transient UI states or large fb_cache payloads (>50KB), keep them in RAM + IndexedDB
-    if (key.startsWith('expanded-node-') || (key.startsWith('fb_cache_') && value.length > 50000)) {
+    // Keep large payloads (>180KB) in RAM + IndexedDB to avoid synchronous localStorage stalls & 5MB quota errors
+    if (value.length > 180000 || (key.startsWith('fb_cache_') && value.length > 50000)) {
       return true;
     }
 

@@ -8,6 +8,7 @@ import {
     BeakerIcon, SparklesIcon 
 } from './Icons';
 import { useLanguage } from '../contexts/LanguageContext';
+import { toast } from 'sonner';
 
 interface NutritionPlanModalProps {
     isOpen: boolean;
@@ -206,7 +207,7 @@ const NutritionPlanModal: React.FC<NutritionPlanModalProps> = ({ isOpen, onClose
 
     const handleDeleteTank = (tankIndex: number) => {
         if (activeTanks.length <= 1) {
-            alert(isKa ? 'რეცეპტში მინიმუმ ერთი ავზი უნდა იყოს.' : 'Recipe must have at least one tank.');
+            toast.warning(isKa ? 'რეცეპტში მინიმუმ ერთი ავზი უნდა იყოს.' : 'Recipe must have at least one tank.');
             return;
         }
         setActiveTanks(prev => prev.filter((_, i) => i !== tankIndex));

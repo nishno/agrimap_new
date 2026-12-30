@@ -10,6 +10,7 @@ import { OfferServiceModal } from './OfferServiceModal';
 import { createPersistedJoinRequest, useJoinRequests } from '../worker/joinRequestsService';
 import { toast } from 'sonner';
 import { useLanguage } from '../contexts/LanguageContext';
+import { SacredGeometryCardOverlay } from './common/SacredGeometryVisuals';
 
 export interface ChooseYourGoalWidgetProps {
     currentUser?: User | null;
@@ -122,11 +123,10 @@ export const ChooseYourGoalWidget: React.FC<ChooseYourGoalWidgetProps> = ({
     };
 
     return (
-        <div className="bg-white dark:bg-[#14271F] p-5 sm:p-6 rounded-2xl shadow-sm border border-[#DCE7E1] dark:border-[#244033] hover:border-[#10B981] dark:hover:border-[#34D399] transition-colors h-full flex flex-col justify-between relative overflow-hidden">
-            {/* Top Glow Accent */}
-            <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-50/50 dark:bg-emerald-500/5 rounded-full blur-2xl pointer-events-none -mr-6 -mt-6" />
+        <div className="group bg-white dark:bg-[#14271F] p-5 sm:p-6 rounded-2xl shadow-sm border border-[#DCE7E1] dark:border-[#244033] hover:border-[#d4a03a] dark:hover:border-[#f0bd52] transition-all duration-300 h-full flex flex-col justify-between relative overflow-hidden">
+            <SacredGeometryCardOverlay variant="panel" />
 
-            <div className="min-w-0">
+            <div className="relative z-10 min-w-0">
                 {/* Header with Title & Goal Badges */}
                 <div className="flex items-start justify-between gap-2.5 mb-4 min-w-0">
                     <div className="flex items-center gap-2.5 min-w-0">

@@ -47,6 +47,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { useAppTheme } from '../contexts/ThemeContext';
 import { useRuntimeConfig } from '../contexts/RuntimeConfigContext';
 import { getRoleLabelKa, resolveEffectiveRole } from '../utils/roleAccessPolicy';
+import { AgriMapLogo } from './common/SacredGeometryVisuals';
 
 interface SidebarProps {
   appMode: AppMode;
@@ -457,14 +458,23 @@ const Sidebar: React.FC<SidebarProps> = ({
               onOpenHomepage?.();
               if (isAutoHidden) setIsPeekOpen(false);
             }}
-            className="text-left cursor-pointer group min-w-0 flex-1"
+            className="text-left cursor-pointer group min-w-0 flex-1 flex items-center gap-2.5"
           >
-            <span translate="no" className={`notranslate text-lg font-bold tracking-tight whitespace-nowrap ${isDark ? 'text-white' : 'text-slate-900'}`}>
+            <span
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 overflow-hidden p-0.5 transition-transform duration-200 group-hover:scale-105 ${
+                isDark
+                  ? 'bg-white/95 ring-1 ring-[#d4a03a]/60 shadow-sm'
+                  : 'bg-white ring-1 ring-[#d4a03a]/40 shadow-xs'
+              }`}
+            >
+              <AgriMapLogo className="w-full h-full object-contain" />
+            </span>
+            <span translate="no" className={`notranslate text-base font-extrabold tracking-tight whitespace-nowrap truncate ${isDark ? 'text-white' : 'text-[#113b22]'}`}>
               {customBrandTitle ? (
                 customBrandTitle
               ) : (
                 <>
-                  AgriMap <span className="text-emerald-600 dark:text-emerald-400">Pro</span>
+                  Agri<span className="text-[#c58f2b] dark:text-[#eab308]">Map</span>
                 </>
               )}
             </span>
