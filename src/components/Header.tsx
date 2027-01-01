@@ -38,6 +38,7 @@ import {
   Sparkles,
   ArrowLeft,
   Menu,
+  LayoutGrid,
   X,
   Sun,
   Moon,
@@ -359,8 +360,11 @@ const Header: React.FC<HeaderProps> = ({
 
   const toggleLanguage = () => {
     const newLang = language === 'en' ? 'ka' : 'en';
+    setIsModuleMenuOpen(false);
+    setIsQuickMenuOpen(false);
+    setIsAccountMenuOpen(false);
+    setIsMobileSheetOpen(false);
     setLanguage(newLang);
-    setCurrency(newLang === 'ka' ? 'GEL' : 'USD');
   };
 
   const userInitial = (currentUser?.name || currentUser?.email || 'U').trim().charAt(0).toUpperCase();
@@ -371,18 +375,18 @@ const Header: React.FC<HeaderProps> = ({
       {/* COMPACT 52PX MOBILE TOP BAR (< lg) — Strictly <= 15% sticky budget  */}
       {/* =================================================================== */}
       <header
-        className={`lg:hidden relative flex-shrink-0 h-[56px] flex items-center justify-between px-2.5 sm:px-3.5 z-[2400] border-b gap-2 transition-colors ${
+        className={`lg:hidden relative flex-shrink-0 h-[56px] sm:h-[60px] flex items-center justify-between px-2.5 sm:px-4 z-[2400] border-b gap-2 transition-colors ${
           isDark
             ? 'bg-slate-950 border-slate-800 text-slate-100'
             : 'bg-white border-slate-200 text-slate-900'
         }`}
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1 h-full">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 h-full">
           {canGoBack && onGoBack ? (
             <button
               type="button"
               onClick={onGoBack}
-              className={`w-9 h-9 sm:w-10 sm:h-10 min-h-0 -ml-1 flex items-center justify-center rounded-xl shrink-0 cursor-pointer active:scale-95 ${
+              className={`w-9 h-9 min-h-0 -ml-1 flex items-center justify-center rounded-xl shrink-0 cursor-pointer active:scale-95 ${
                 isDark ? 'text-slate-200 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
               }`}
               aria-label={isKa ? 'უკან' : 'Back'}
@@ -393,110 +397,136 @@ const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenHomepage}
-              className="min-h-0 py-1 inline-flex items-center gap-1.5 font-extrabold text-[#113b22] dark:text-[#e8f4ed] text-sm tracking-tight shrink-0 cursor-pointer whitespace-nowrap"
+              translate="no"
+              className="notranslate min-h-0 h-9 px-1 inline-flex items-center gap-1.5 font-extrabold text-[#113b22] dark:text-[#e8f4ed] text-sm tracking-tight shrink-0 cursor-pointer whitespace-nowrap rounded-lg hover:bg-emerald-50/60 dark:hover:bg-slate-800/70 transition-colors"
             >
-              <AgriMapAppIcon sizeClass="w-8 h-8" roundedClass="rounded-lg" />
-              <span translate="no" className="notranslate text-[15px]">
+              <AgriMapAppIcon sizeClass="w-7 h-7 sm:w-8 sm:h-8" roundedClass="rounded-lg" />
+              <span translate="no" className="notranslate text-[14px] sm:text-[15px] leading-none">
                 Agri<span className="text-[#c58f2b] dark:text-[#eab308]">Map</span>
               </span>
             </button>
           )}
 
-          <div className="min-w-0 flex-1 relative flex flex-col justify-center gap-0.5 leading-none" ref={moduleMenuMobileRef}>
-            {moduleSections.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => setIsModuleMenuOpen(v => !v)}
-                aria-expanded={isModuleMenuOpen}
-                className="min-h-0 h-auto py-0.5 inline-flex items-center gap-1 max-w-full w-fit text-left cursor-pointer group"
-              >
-                <span className="text-[13px] sm:text-sm font-bold truncate leading-tight">
-                  {activeModuleTitle || activeOrgName || 'AgriMap Pro'}
-                </span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 transition-transform duration-150 ${
-                    isModuleMenuOpen ? 'rotate-180' : ''
+          <span
+            className={`hidden sm:block h-5 w-px shrink-0 ${isDark ? 'bg-slate-800' : 'bg-slate-200'}`}
+            aria-hidden="true"
+          />
+
+          {/* Side-by-side crisp buttons beside AgriMap: Module Menu Dropdown + Company Switcher */}
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <div className="relative min-w-0 shrink" ref={moduleMenuMobileRef}>
+              {moduleSections.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setIsModuleMenuOpen(v => !v)}
+                  aria-expanded={isModuleMenuOpen}
+                  title={isKa ? 'მოდულების მენიუ' : 'Modules menu'}
+                  className={`h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 max-w-full text-left cursor-pointer transition-colors ${
+                    isModuleMenuOpen
+                      ? isDark
+                        ? 'bg-[#1B352B] border-[#34D399] text-white'
+                        : 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                      : isDark
+                        ? 'bg-[#152921] border-[#264638] text-[#EFF7F3] hover:border-[#34D399]'
+                        : 'bg-[#F4F7F5] border-[#D6E3DC] text-[#14261E] hover:border-emerald-500'
                   }`}
-                />
-              </button>
-            ) : (
-              <p className="text-[13px] sm:text-sm font-bold truncate leading-tight">
-                {activeModuleTitle || activeOrgName || 'AgriMap Pro'}
-              </p>
-            )}
-            {activeOrgName && !isGuest && activeModuleTitle && (
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span className="text-xs font-semibold truncate max-w-[92px] sm:max-w-[165px] leading-tight">
+                    {activeModuleTitle || (isKa ? 'მენიუ' : 'Menu')}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 opacity-75 transition-transform duration-150 ${
+                      isModuleMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              ) : (
+                <span className="text-xs sm:text-sm font-bold truncate leading-tight px-1">
+                  {activeModuleTitle || ''}
+                </span>
+              )}
+
+              {moduleSections.length > 0 && isModuleMenuOpen && (
+                <div
+                  className={`absolute left-0 top-full mt-2 w-72 max-w-[85vw] rounded-2xl border shadow-2xl p-1.5 z-[2700] ${
+                    isDark
+                      ? 'bg-[#11231B] border-[#264638] text-[#ECF4F0]'
+                      : 'bg-white border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <div className={`px-2.5 py-1.5 mb-1 border-b ${isDark ? 'border-[#234033]' : 'border-slate-100'}`}>
+                    <span className="text-[11px] font-bold text-slate-500 dark:text-[#8CA89A] truncate">
+                      {isKa ? 'მოდულები' : 'Modules'}
+                    </span>
+                  </div>
+                  <div className="max-h-[62vh] overflow-y-auto space-y-2 py-0.5">
+                    {moduleSections.map(section => (
+                      <div key={section.key}>
+                        <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-[#7DA08E]">
+                          {section.title}
+                        </div>
+                        <div className="space-y-0.5">
+                          {section.items.map(item => {
+                            const isActive = isModuleModeActive(item.mode);
+                            return (
+                              <button
+                                key={item.mode}
+                                type="button"
+                                onClick={() => handleSelectModule(item.mode)}
+                                className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                                  isActive
+                                    ? isDark
+                                      ? 'bg-[#193528] text-emerald-300'
+                                      : 'bg-emerald-50 text-emerald-800'
+                                    : isDark
+                                      ? 'hover:bg-[#173025] text-[#DCECE4]'
+                                      : 'hover:bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
+                                      isActive
+                                        ? isDark
+                                          ? 'bg-[#132920] border-emerald-500/50 text-emerald-300'
+                                          : 'bg-white border-emerald-200 text-emerald-700'
+                                        : isDark
+                                          ? 'bg-[#152921] border-[#264638] text-[#A9C9BA]'
+                                          : 'bg-slate-50 border-slate-200/80 text-slate-500'
+                                    }`}
+                                  >
+                                    {item.icon}
+                                  </span>
+                                  <span className="text-xs font-semibold truncate">{item.label}</span>
+                                </div>
+                                {isActive && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {activeOrgName && !isGuest && (
               <button
                 type="button"
                 onClick={onOpenTicketManager}
-                className="min-h-0 h-auto py-0 text-[11px] leading-tight text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-0.5 max-w-full w-fit cursor-pointer hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
-              >
-                <span className="truncate">{activeOrgName}</span>
-                <ChevronDown className="w-3 h-3 shrink-0" />
-              </button>
-            )}
-
-            {moduleSections.length > 0 && isModuleMenuOpen && (
-              <div
-                className={`absolute left-0 top-full mt-2 w-72 max-w-[85vw] rounded-2xl border shadow-2xl p-1.5 z-[2700] ${
+                title={isKa ? 'კომპანიის შეცვლა' : 'Switch company'}
+                className={`h-9 px-2 sm:px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold min-w-0 shrink cursor-pointer transition-colors whitespace-nowrap ${
                   isDark
-                    ? 'bg-[#11231B] border-[#264638] text-[#ECF4F0]'
-                    : 'bg-white border-slate-200 text-slate-800'
+                    ? 'bg-[#152921] border-[#264638] text-[#B4E6CE] hover:border-[#34D399]'
+                    : 'bg-white border-[#D6E3DC] text-[#175B43] hover:border-emerald-500 hover:bg-emerald-50/50'
                 }`}
               >
-                <div className={`px-2.5 py-1.5 mb-1 border-b ${isDark ? 'border-[#234033]' : 'border-slate-100'}`}>
-                  <span className="text-[11px] font-bold text-slate-500 dark:text-[#8CA89A] truncate">
-                    {isKa ? 'მოდულები' : 'Modules'}
-                  </span>
-                </div>
-                <div className="max-h-[62vh] overflow-y-auto space-y-2 py-0.5">
-                  {moduleSections.map(section => (
-                    <div key={section.key}>
-                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-[#7DA08E]">
-                        {section.title}
-                      </div>
-                      <div className="space-y-0.5">
-                        {section.items.map(item => {
-                          const isActive = isModuleModeActive(item.mode);
-                          return (
-                            <button
-                              key={item.mode}
-                              type="button"
-                              onClick={() => handleSelectModule(item.mode)}
-                              className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
-                                isActive
-                                  ? isDark
-                                    ? 'bg-[#193528] text-emerald-300'
-                                    : 'bg-emerald-50 text-emerald-800'
-                                  : isDark
-                                    ? 'hover:bg-[#173025] text-[#DCECE4]'
-                                    : 'hover:bg-slate-50 text-slate-700'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span
-                                  className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
-                                    isActive
-                                      ? isDark
-                                        ? 'bg-[#132920] border-emerald-500/50 text-emerald-300'
-                                        : 'bg-white border-emerald-200 text-emerald-700'
-                                      : isDark
-                                        ? 'bg-[#152921] border-[#264638] text-[#A9C9BA]'
-                                        : 'bg-slate-50 border-slate-200/80 text-slate-500'
-                                  }`}
-                                >
-                                  {item.icon}
-                                </span>
-                                <span className="text-xs font-semibold truncate">{item.label}</span>
-                              </div>
-                              {isActive && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="truncate max-w-[74px] sm:max-w-[150px]">{activeOrgName}</span>
+                <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
+              </button>
             )}
           </div>
         </div>
@@ -874,20 +904,20 @@ const Header: React.FC<HeaderProps> = ({
       {/* CLEAN DESKTOP 3-ZONE TOP BAR (>= lg) — Zero scrollable toolbar mess */}
       {/* =================================================================== */}
       <header
-        className={`hidden lg:flex relative flex-shrink-0 h-14 items-center justify-between gap-6 px-6 z-[2400] border-b transition-colors ${
+        className={`hidden lg:flex relative flex-shrink-0 h-14 items-center justify-between gap-3 xl:gap-5 px-4 xl:px-6 z-[2400] border-b transition-colors ${
           isDark
             ? 'bg-[#11231B] border-[#234033] text-[#ECF4F0]'
             : 'bg-white border-[#DCE7E1] text-slate-900'
         }`}
       >
-        {/* Zone 1 (Left): Symmetrical Active Module Button + Separated Organization Switcher */}
+        {/* Zone 1 (Left): AgriMap Brand + Module Menu Dropdown + Company Switcher */}
         <div className="flex items-center gap-2 min-w-0">
           {canGoBack && onGoBack && (
             <button
               type="button"
               onClick={onGoBack}
               title={previousScreenLabel ? `${isKa ? 'უკან' : 'Back'}: ${previousScreenLabel}` : undefined}
-              className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`h-9 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 isDark
                   ? 'bg-[#152921] border-[#264638] text-[#C8E4D6] hover:border-[#34D399] hover:bg-[#1B352B]'
                   : 'bg-white border-[#D6E3DC] text-slate-700 hover:border-emerald-500 hover:bg-emerald-50/50'
@@ -897,6 +927,31 @@ const Header: React.FC<HeaderProps> = ({
               <span>{isKa ? 'უკან' : 'Back'}</span>
             </button>
           )}
+
+          {/* Brand Lockup — never translated */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenHomepage) {
+                onOpenHomepage();
+              } else {
+                window.dispatchEvent(new CustomEvent('agrimap_set_mode', { detail: 'dashboard' }));
+              }
+            }}
+            translate="no"
+            className="notranslate h-9 px-1.5 rounded-lg inline-flex items-center gap-2 font-extrabold text-[#113b22] dark:text-[#e8f4ed] tracking-tight shrink-0 cursor-pointer whitespace-nowrap hover:bg-emerald-50/60 dark:hover:bg-[#1B352B]/70 transition-colors"
+            title={isKa ? 'მთავარ დაფაზე გადასვლა' : 'Go to Dashboard'}
+          >
+            <AgriMapAppIcon sizeClass="w-7 h-7" roundedClass="rounded-lg" />
+            <span translate="no" className="notranslate text-[15px] leading-none">
+              Agri<span className="text-[#c58f2b] dark:text-[#eab308]">Map</span>
+            </span>
+          </button>
+
+          <span
+            className={`h-5 w-px shrink-0 ${isDark ? 'bg-[#264638]' : 'bg-[#DCE7E1]'}`}
+            aria-hidden="true"
+          />
 
           {/* Top-level Module Switcher Dropdown — switch directly to any permitted module */}
           <div className="relative" ref={moduleMenuDesktopRef}>
@@ -926,9 +981,9 @@ const Header: React.FC<HeaderProps> = ({
                     : 'bg-[#F4F7F5] border-[#D6E3DC] text-[#14261E] hover:border-emerald-500 hover:bg-emerald-50/60'
               }`}
             >
-              <AgriMapAppIcon sizeClass="w-6 h-6" roundedClass="rounded-md" />
-              <span className="truncate max-w-[180px]">
-                {activeModuleTitle || (isKa ? 'დაფა' : 'Dashboard')}
+              <LayoutGrid className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="truncate max-w-[125px] xl:max-w-[175px]">
+                {activeModuleTitle || (isKa ? 'მართვის პანელი' : 'Dashboard')}
               </span>
               {moduleSections.length > 0 && (
                 <ChevronDown
@@ -1009,28 +1064,22 @@ const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* Distinct Visual Separation for Organization / Enterprise Switcher */}
+          {/* Organization / Enterprise Switcher */}
           {!isGuest && activeOrgName && (
-            <>
-              <span
-                className={`h-5 w-px shrink-0 mx-0.5 ${isDark ? 'bg-[#264638]' : 'bg-[#DCE7E1]'}`}
-                aria-hidden="true"
-              />
-              <button
-                type="button"
-                onClick={onOpenTicketManager}
-                className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-colors max-w-[230px] cursor-pointer whitespace-nowrap ${
-                  isDark
-                    ? 'bg-[#152921] border-[#264638] text-[#B4E6CE] hover:border-[#34D399] hover:bg-[#1B352B]'
-                    : 'bg-white border-[#D6E3DC] text-[#175B43] hover:border-emerald-500 hover:bg-emerald-50/50'
-                }`}
-                title={isKa ? 'კომპანიის / სამუშაო სივრცის შეცვლა' : 'Switch organization / workspace'}
-              >
-                <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span className="truncate">{activeOrgName}</span>
-                <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={onOpenTicketManager}
+              className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-colors max-w-[165px] xl:max-w-[220px] cursor-pointer whitespace-nowrap shrink-0 ${
+                isDark
+                  ? 'bg-[#152921] border-[#264638] text-[#B4E6CE] hover:border-[#34D399] hover:bg-[#1B352B]'
+                  : 'bg-white border-[#D6E3DC] text-[#175B43] hover:border-emerald-500 hover:bg-emerald-50/50'
+              }`}
+              title={isKa ? 'კომპანიის / სამუშაო სივრცის შეცვლა' : 'Switch organization / workspace'}
+            >
+              <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="truncate">{activeOrgName}</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
+            </button>
           )}
         </div>
 

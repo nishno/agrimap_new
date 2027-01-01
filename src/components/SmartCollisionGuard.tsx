@@ -4,10 +4,9 @@ import { computeRectOverlapArea, type RectLike } from '../utils/smartCollisionLa
 const INTERACTIVE_QUERY = 'button, a[href], input, select, [role="button"]';
 
 /**
- * Lightweight app-wide collision guard.
- * Automatically detects compact floating/overlay buttons or micro-toolbars
- * inside cards, modals, and panels that overlap underlying interactive controls,
- * and translates them cleanly to a nearby free spot inside their container/viewport.
+ * Ultra-lightweight collision guard.
+ * Only inspects elements explicitly marked with `data-smart-avoid-collision="true"`
+ * and debounces layout reads so tablets never suffer O(N^2) MutationObserver layout thrashing.
  */
 export const SmartCollisionGuard: React.FC = () => {
   useEffect(() => {
@@ -28,19 +27,11 @@ export const SmartCollisionGuard: React.FC = () => {
       }
       if (style.position !== 'absolute' && style.position !== 'fixed') return false;
 
-      const zIndex = parseInt(style.zIndex || '0', 10);
-      const explicitlyOptedIn = el.dataset.smartAvoidCollision === 'true';
-      if (!explicitlyOptedIn && (!Number.isFinite(zIndex) || zIndex < 20)) return false;
-
       const rect = el.getBoundingClientRect();
       if (rect.width < 20 || rect.height < 20) return false;
-      // Only guard compact floating controls/buttons/mini-bars (never full dialogs, sheets, or drawers)
-      if (!explicitlyOptedIn && (rect.width > 240 || rect.height > 120)) return false;
       if (rect.width > window.innerWidth * 0.65 || rect.height > window.innerHeight * 0.5) return false;
 
-      // Must itself be interactive or contain interactive button(s)
-      const isInteractive = el.matches(INTERACTIVE_QUERY) || Boolean(el.querySelector(INTERACTIVE_QUERY));
-      return isInteractive;
+      return el.matches(INTERACTIVE_QUERY) || Boolean(el.querySelector(INTERACTIVE_QUERY));
     };
 
     const getBaseRect = (el: HTMLElement): DOMRect => {
@@ -75,14 +66,12 @@ export const SmartCollisionGuard: React.FC = () => {
     };
 
     const resolveCollisions = () => {
-      // Clean up detached shifted elements
       shiftedElements.forEach((el) => {
         if (!el.isConnected) shiftedElements.delete(el);
       });
 
-      const candidates = document.querySelectorAll<HTMLElement>(
-        '[data-smart-avoid-collision="true"], [class*="absolute"][class*="z-20"], [class*="absolute"][class*="z-30"], [class*="absolute"][class*="z-40"]'
-      );
+      const candidates = document.querySelectorAll<HTMLElement>('[data-smart-avoid-collision="true"]');
+      if (candidates.length === 0) return;
 
       candidates.forEach((el) => {
         if (!isEligibleOverlay(el)) return;
@@ -100,8 +89,6 @@ export const SmartCollisionGuard: React.FC = () => {
           if (!(node instanceof HTMLElement)) return;
           if (el.contains(node) || node.contains(el)) return;
           if (node.closest('[data-smart-ignore="true"], [data-smart-floating="self"]')) return;
-          const st = window.getComputedStyle(node);
-          if (st.display === 'none' || st.visibility === 'hidden' || st.pointerEvents === 'none') return;
           const r = node.getBoundingClientRect();
           if (r.width < 8 || r.height < 8) return;
           obstacles.push({
@@ -123,7 +110,6 @@ export const SmartCollisionGuard: React.FC = () => {
             width: baseRect.width,
             height: baseRect.height,
           };
-          // Keep inside container and viewport with 4px margin
           if (
             testRect.left < Math.max(4, containerRect.left + 4) ||
             testRect.right > Math.min(window.innerWidth - 4, containerRect.right - 4) ||
@@ -145,7 +131,6 @@ export const SmartCollisionGuard: React.FC = () => {
           return;
         }
 
-        // Try clean non-overlapping candidate translations
         const stepX = baseRect.width + 10;
         const stepY = baseRect.height + 10;
         const deltas: Array<[number, number]> = [
@@ -156,8 +141,6 @@ export const SmartCollisionGuard: React.FC = () => {
           [0, -stepY],
           [-stepX, stepY],
           [stepX, stepY],
-          [0, containerRect.height - baseRect.height - (baseRect.top - containerRect.top) - 10],
-          [containerRect.left + 10 - baseRect.left, 0],
         ];
 
         let bestDx = 0;
@@ -189,19 +172,18 @@ export const SmartCollisionGuard: React.FC = () => {
           rafId = null;
           resolveCollisions();
         });
-      }, 120);
+      }, 320);
     };
 
     schedule();
-    const observer = new MutationObserver(schedule);
-    observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('resize', schedule, { passive: true });
+    window.addEventListener('orientationchange', schedule, { passive: true });
 
     return () => {
       if (timerId !== null) window.clearTimeout(timerId);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
-      observer.disconnect();
       window.removeEventListener('resize', schedule);
+      window.removeEventListener('orientationchange', schedule);
       shiftedElements.forEach((el) => {
         el.style.translate = '';
         delete el.dataset.smartShifted;

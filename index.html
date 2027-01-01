@@ -115,9 +115,17 @@
   </head>
   <body style="margin: 0; background-color: #0f172a; color: #f8fafc; font-family: Inter, system-ui, sans-serif;">
     <script>
-      // Automatically clean up stale or conflicting Service Workers in dev / preview iframe environments
+      // Automatically clean up stale or conflicting Service Workers ONLY in dev / preview iframe environments
+      // (Never unregister on production domains like agrimap.pro where the PWA Service Worker caches JS/i18n chunks)
       try {
-        if ('serviceWorker' in navigator) {
+        var host = (window.location && window.location.hostname) || '';
+        var isDevOrPreview =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host.indexOf('.run.app') !== -1 ||
+          host.indexOf('aistudio') !== -1 ||
+          window.self !== window.top;
+        if (isDevOrPreview && 'serviceWorker' in navigator) {
           navigator.serviceWorker.getRegistrations().then(function(regs) {
             for (var i = 0; i < regs.length; i++) {
               regs[i].unregister();
@@ -161,7 +169,7 @@
           </div>
           <div style="position: absolute; top: -7px; left: -7px; right: -7px; bottom: -7px; border: 1.5px dashed rgba(212, 160, 58, 0.55); border-radius: 32px; animation: agrimap-spin 16s linear infinite;"></div>
         </div>
-        <h1 style="font-size: 22px; font-weight: 900; letter-spacing: -0.025em; margin: 0 0 8px 0; color: #f8fafc;">AgriMap <span style="color: #d9a63c;">Pro</span></h1>
+        <h1 translate="no" class="notranslate" style="font-size: 22px; font-weight: 900; letter-spacing: -0.025em; margin: 0 0 8px 0; color: #f8fafc;">AgriMap <span style="color: #d9a63c;">Pro</span></h1>
         <p id="agrimap-boot-status" style="font-size: 13px; font-weight: 600; color: #9ec0ae; margin: 0 0 20px 0; min-height: 20px;">Loading Agricultural Workspace & Precision Engine...</p>
         <div style="width: 200px; height: 4px; background: #143322; border-radius: 9999px; overflow: hidden; position: relative;">
           <div id="agrimap-boot-progress-bar" style="position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: linear-gradient(90deg, #1b5e38, #d9a63c); border-radius: 9999px; animation: agrimap-progress 1.5s ease-in-out infinite;"></div>

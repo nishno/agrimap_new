@@ -1,10 +1,7 @@
-
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, startTransition } from 'react';
 import { translations, Language } from '../translations';
 import { safeStorage } from '../services/storageService';
 import { translateUi, setUiLanguage, subscribeI18nReady, ensureLanguageDictionary, getI18nRevision } from '../i18n/runtime';
-
-
 import { defaultBillingCurrency } from '../billing/locale';
 
 export type Currency = 'USD' | 'GEL';
@@ -33,12 +30,14 @@ if (typeof window !== 'undefined') {
   LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 }
 
+const PARAM_TRANSLATE_KEYS = /^(unit|uom|role|status|currency)$/;
+
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<Language>(() => {
     try {
       const saved = safeStorage.getItem('agri-app-lang');
-      return (saved === 'ka' || saved === 'en') ? saved : 'en';
-    } catch (e) {
+      return saved === 'ka' || saved === 'en' ? saved : 'en';
+    } catch {
       return 'en';
     }
   });
@@ -49,7 +48,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (saved === 'Georgia' || saved === 'GE') return 'Georgia';
       if (saved === 'Global' || saved === 'GLOBAL') return 'Global';
       return 'Georgia';
-    } catch (e) {
+    } catch {
       return 'Georgia';
     }
   });
@@ -59,69 +58,82 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const saved = safeStorage.getItem('agri-app-currency');
       if (saved === 'USD' || saved === 'GEL') return saved;
       return defaultBillingCurrency(region, language);
-    } catch (e) {
+    } catch {
       return 'USD';
     }
   });
 
   const [i18nRevision, setI18nRevision] = useState<number>(() => getI18nRevision());
 
-  setUiLanguage(language);
-  React.useEffect(() => {
-    const unsub = subscribeI18nReady(() => setI18nRevision(getI18nRevision()));
-    void ensureLanguageDictionary(language);
+  useEffect(() => {
+    setUiLanguage(language);
     if (typeof document !== 'undefined') {
       document.documentElement.lang = language;
     }
+    const unsub = subscribeI18nReady(() => {
+      startTransition(() => {
+        setI18nRevision(getI18nRevision());
+      });
+    });
+    void ensureLanguageDictionary(language);
     return unsub;
   }, [language]);
 
-  const setLanguage = (lang: Language) => {
+  const setLanguage = useCallback((lang: Language) => {
     setUiLanguage(lang);
-    setLanguageState(lang);
     safeStorage.setItem('agri-app-lang', lang);
     const automatic = defaultBillingCurrency(region, lang);
-    setCurrencyState(automatic);
     safeStorage.setItem('agri-app-currency', automatic);
-  };
+    startTransition(() => {
+      setLanguageState(lang);
+      setCurrencyState(automatic);
+    });
+  }, [region]);
 
-  const setRegion = (r: any) => {
-    const next = (r === 'GE' || r === 'Georgia') ? 'Georgia' : 'Global';
-    setRegionState(next);
+  const setRegion = useCallback((r: any) => {
+    const next = r === 'GE' || r === 'Georgia' ? 'Georgia' : 'Global';
     safeStorage.setItem('agri-app-region', next);
     const automatic = defaultBillingCurrency(next, language);
-    setCurrencyState(automatic);
     safeStorage.setItem('agri-app-currency', automatic);
-  };
+    setRegionState(next);
+    setCurrencyState(automatic);
+  }, [language]);
 
-  const setCurrency = (c: Currency) => {
-    setCurrencyState(c);
+  const setCurrency = useCallback((c: Currency) => {
     safeStorage.setItem('agri-app-currency', c);
-  };
+    setCurrencyState(c);
+  }, []);
 
-  const formatCurrency = (amount: number): string => {
-    return new Intl.NumberFormat(language === 'ka' ? 'ka-GE' : 'en-US', {
-      style: 'currency',
-      currency: currency,
-      minimumFractionDigits: 2
-    }).format(amount);
-  };
+  const numberFormatter = useMemo(() => {
+    try {
+      return new Intl.NumberFormat(language === 'ka' ? 'ka-GE' : 'en-US', {
+        style: 'currency',
+        currency,
+        minimumFractionDigits: 2,
+      });
+    } catch {
+      return null;
+    }
+  }, [language, currency]);
 
-  const t = (key: string, params?: Record<string, string | number>): string => {
+  const formatCurrency = useCallback((amount: number): string => {
+    if (numberFormatter) return numberFormatter.format(amount);
+    return `${currency} ${Number(amount || 0).toFixed(2)}`;
+  }, [numberFormatter, currency]);
+
+  const t = useCallback((key: string, params?: Record<string, string | number>): string => {
     if (!key || typeof key !== 'string') return '';
-    const keys = key.split('.');
-    let current: any = translations[language];
-    let fallbackCurrent: any = translations['en'];
-
-    // 1) Try flat lookup
-    let result = current ? current[key] : undefined;
+    const current: any = translations[language];
+    let result: any = current ? current[key] : undefined;
+    let foundDirectly = typeof result === 'string';
 
     // 2) Try nested lookup if flat lookup didn't return a string
-    if (typeof result !== 'string' && keys.length > 1) {
+    if (!foundDirectly && key.indexOf('.') !== -1) {
+      const keys = key.split('.');
       let node = current;
-      for (const k of keys) {
-        if (node && typeof node === 'object' && node[k] !== undefined) {
-          node = node[k];
+      for (let i = 0; i < keys.length; i++) {
+        if (node && typeof node === 'object' && node[keys[i]] !== undefined) {
+          node = node[keys[i]];
         } else {
           node = undefined;
           break;
@@ -129,25 +141,29 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       if (typeof node === 'string') {
         result = node;
+        foundDirectly = true;
       }
     }
 
-    // 3) Try 15,000+ key pure translation dictionary from i18n
-    if (typeof result !== 'string' || result === key) {
+    // 3) Only call translateUi when the active language dictionary did NOT directly provide the string
+    if (!foundDirectly || result === key) {
       const i18nLookup = translateUi(key, language);
-      if (i18nLookup && i18nLookup !== key) {
+      if (typeof i18nLookup === 'string' && i18nLookup && i18nLookup !== key) {
         result = i18nLookup;
+        foundDirectly = true;
       }
     }
 
-    if (typeof result !== 'string') {
-      // Fallback to English
-      let fallbackResult = fallbackCurrent ? fallbackCurrent[key] : undefined;
-      if (typeof fallbackResult !== 'string' && keys.length > 1) {
+    // 4) Fallback to English translations if still missing
+    if (!foundDirectly) {
+      const fallbackCurrent: any = translations['en'];
+      let fallbackResult: any = fallbackCurrent ? fallbackCurrent[key] : undefined;
+      if (typeof fallbackResult !== 'string' && key.indexOf('.') !== -1) {
+        const keys = key.split('.');
         let node = fallbackCurrent;
-        for (const k of keys) {
-          if (node && typeof node === 'object' && node[k] !== undefined) {
-            node = node[k];
+        for (let i = 0; i < keys.length; i++) {
+          if (node && typeof node === 'object' && node[keys[i]] !== undefined) {
+            node = node[keys[i]];
           } else {
             node = undefined;
             break;
@@ -157,7 +173,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           fallbackResult = node;
         }
       }
-      result = typeof fallbackResult === 'string' ? fallbackResult : key;
+      const resolvedFallback = typeof fallbackResult === 'string' ? fallbackResult : key;
+      result = language === 'ka' ? translateUi(resolvedFallback, language) : resolvedFallback;
     }
 
     if (typeof result !== 'string') {
@@ -169,27 +186,43 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return String(result ?? key);
     }
 
-    result = translateUi(result, language);
-
-    if (params && typeof result === 'string') {
-      Object.entries(params).forEach(([paramKey, paramValue]) => {
-        result = (result as string).replace(
-          new RegExp(`\\{${paramKey}\\}`, 'g'), 
-          String(language === 'ka' && /^(unit|uom|role|status|currency)$/.test(paramKey) ? translateUi(paramValue, language) : paramValue)
+    if (params) {
+      for (const [paramKey, paramValue] of Object.entries(params)) {
+        const token = `{${paramKey}}`;
+        if (result.indexOf(token) === -1) continue;
+        const replacement = String(
+          language === 'ka' && PARAM_TRANSLATE_KEYS.test(paramKey)
+            ? translateUi(String(paramValue), language)
+            : paramValue
         );
-      });
+        result = result.replaceAll(token, replacement);
+      }
     }
 
     return result;
-  };
+  }, [language, i18nRevision]);
+
+  const contextValue = useMemo<LanguageContextType>(
+    () => ({
+      language,
+      setLanguage,
+      region,
+      setRegion,
+      currency,
+      setCurrency,
+      formatCurrency,
+      t,
+      i18nRevision,
+    }),
+    [language, setLanguage, region, setRegion, currency, setCurrency, formatCurrency, t, i18nRevision]
+  );
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, region, setRegion, currency, setCurrency, formatCurrency, t, i18nRevision }}>
+    <LanguageContext.Provider value={contextValue}>
       {children}
     </LanguageContext.Provider>
   );
 };
-
 
 export const useLanguage = () => {
   const context = useContext(LanguageContext);

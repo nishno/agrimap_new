@@ -995,29 +995,70 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         applyMasterStyle(sourceConfig.masterStyleId);
     };
 
+    const themeHandlersRef = React.useRef({
+        setThemePreset,
+        updateCustomTheme,
+        resetToDefault,
+        toggleDarkLight,
+        applyMasterStyle,
+        updateModuleStyle,
+        unifyAllToModuleStyle,
+        setAllLettersColor,
+        setMenubarLetterColor,
+        setOptionsLetterColor,
+        setButtonLetterColor,
+        setTextHaloMode,
+        setLetterWeight,
+        setForceAllLettersOverride,
+        resetAllLetterColors
+    });
+    themeHandlersRef.current = {
+        setThemePreset,
+        updateCustomTheme,
+        resetToDefault,
+        toggleDarkLight,
+        applyMasterStyle,
+        updateModuleStyle,
+        unifyAllToModuleStyle,
+        setAllLettersColor,
+        setMenubarLetterColor,
+        setOptionsLetterColor,
+        setButtonLetterColor,
+        setTextHaloMode,
+        setLetterWeight,
+        setForceAllLettersOverride,
+        resetAllLetterColors
+    };
+
+    const stableHandlers = React.useMemo(() => ({
+        setThemePreset: (...args: Parameters<typeof setThemePreset>) => themeHandlersRef.current.setThemePreset(...args),
+        updateCustomTheme: (...args: Parameters<typeof updateCustomTheme>) => themeHandlersRef.current.updateCustomTheme(...args),
+        resetToDefault: (...args: Parameters<typeof resetToDefault>) => themeHandlersRef.current.resetToDefault(...args),
+        toggleDarkLight: (...args: Parameters<typeof toggleDarkLight>) => themeHandlersRef.current.toggleDarkLight(...args),
+        applyMasterStyle: (...args: Parameters<typeof applyMasterStyle>) => themeHandlersRef.current.applyMasterStyle(...args),
+        updateModuleStyle: (...args: Parameters<typeof updateModuleStyle>) => themeHandlersRef.current.updateModuleStyle(...args),
+        unifyAllToModuleStyle: (...args: Parameters<typeof unifyAllToModuleStyle>) => themeHandlersRef.current.unifyAllToModuleStyle(...args),
+        setAllLettersColor: (...args: Parameters<typeof setAllLettersColor>) => themeHandlersRef.current.setAllLettersColor(...args),
+        setMenubarLetterColor: (...args: Parameters<typeof setMenubarLetterColor>) => themeHandlersRef.current.setMenubarLetterColor(...args),
+        setOptionsLetterColor: (...args: Parameters<typeof setOptionsLetterColor>) => themeHandlersRef.current.setOptionsLetterColor(...args),
+        setButtonLetterColor: (...args: Parameters<typeof setButtonLetterColor>) => themeHandlersRef.current.setButtonLetterColor(...args),
+        setTextHaloMode: (...args: Parameters<typeof setTextHaloMode>) => themeHandlersRef.current.setTextHaloMode(...args),
+        setLetterWeight: (...args: Parameters<typeof setLetterWeight>) => themeHandlersRef.current.setLetterWeight(...args),
+        setForceAllLettersOverride: (...args: Parameters<typeof setForceAllLettersOverride>) => themeHandlersRef.current.setForceAllLettersOverride(...args),
+        resetAllLetterColors: (...args: Parameters<typeof resetAllLetterColors>) => themeHandlersRef.current.resetAllLetterColors(...args),
+    }), []);
+
+    const themeContextValue = React.useMemo(() => ({
+        currentTheme,
+        isDark: currentTheme.isDark,
+        resolvedUnderglowColor,
+        activeMasterStyle,
+        moduleStyles,
+        ...stableHandlers
+    }), [currentTheme, resolvedUnderglowColor, activeMasterStyle, moduleStyles, stableHandlers]);
+
     return (
-        <ThemeContext.Provider value={{
-            currentTheme,
-            isDark: currentTheme.isDark,
-            setThemePreset,
-            updateCustomTheme,
-            resetToDefault,
-            toggleDarkLight,
-            resolvedUnderglowColor,
-            activeMasterStyle,
-            applyMasterStyle,
-            moduleStyles,
-            updateModuleStyle,
-            unifyAllToModuleStyle,
-            setAllLettersColor,
-            setMenubarLetterColor,
-            setOptionsLetterColor,
-            setButtonLetterColor,
-            setTextHaloMode,
-            setLetterWeight,
-            setForceAllLettersOverride,
-            resetAllLetterColors
-        }}>
+        <ThemeContext.Provider value={themeContextValue}>
             {children}
         </ThemeContext.Provider>
     );

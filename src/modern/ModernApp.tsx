@@ -314,7 +314,7 @@ export default function ModernApp() {
         aria-label="Main navigation"
       >
         <div className="sm-brand-block">
-          <a href="/modern" className="sm-brand">
+          <a href="/modern" translate="no" className="sm-brand notranslate">
             <span className="sm-brand-icon">
               <Sprout size={23} />
             </span>

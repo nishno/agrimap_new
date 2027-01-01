@@ -117,7 +117,7 @@ export const GlobalDataInterceptorProvider: React.FC<{ children: React.ReactNode
     }, []);
 
     // 2. Intelligent intermediary firewall / sanitizer helper
-    const sanitizeModel = <T extends Record<string, any>>(item: T): T => {
+    const sanitizeModel = React.useCallback(<T extends Record<string, any>>(item: T): T => {
         if (!item || typeof item !== 'object') {
             return (item || {}) as T;
         }
@@ -128,12 +128,10 @@ export const GlobalDataInterceptorProvider: React.FC<{ children: React.ReactNode
         Object.keys(copy).forEach(key => {
             const val = copy[key];
             if (val === null || val === undefined) {
-                // If the field is a string-like property or we expect a fallback
                 copy[key] = '';
             } else if (typeof val === 'string') {
                 copy[key] = val.trim();
             } else if (typeof val === 'object') {
-                // Nested safety recursion (bounded)
                 if (Array.isArray(val)) {
                     copy[key] = val.map(el => (el && typeof el === 'object') ? sanitizeModel(el) : (el ?? ''));
                 } else if (val !== null) {
@@ -147,41 +145,27 @@ export const GlobalDataInterceptorProvider: React.FC<{ children: React.ReactNode
         if (!copy.name && 'name' in copy) copy.name = '';
 
         return copy as T;
-    };
-
-    const [debouncedBgSync, setDebouncedBgSync] = useState<boolean>(false);
-    const [isDismissed, setIsDismissed] = useState<boolean>(false);
+    }, []);
 
     useEffect(() => {
-        if (isBackgroundSyncing) {
-            const timer = setTimeout(() => {
-                setDebouncedBgSync(true);
-            }, 2500); // 2.5s delay to ignore standard, healthy Firestore cache-to-server transitions
-
-            // Auto-clear background sync indicator after 5s if sync completes or resolves
-            const autoClearTimer = setTimeout(() => {
-                setIsBackgroundSyncing(false);
-                setHasDesyncError(false);
-            }, 5500);
-
-            return () => {
-                clearTimeout(timer);
-                clearTimeout(autoClearTimer);
-            };
-        } else {
-            setDebouncedBgSync(false);
-            setIsDismissed(false); // Reset dismissal when sync status clears
-        }
+        if (!isBackgroundSyncing) return;
+        const autoClearTimer = setTimeout(() => {
+            setIsBackgroundSyncing(false);
+            setHasDesyncError(false);
+        }, 5500);
+        return () => clearTimeout(autoClearTimer);
     }, [isBackgroundSyncing]);
 
+    const contextValue = React.useMemo(() => ({
+        isBackgroundSyncing,
+        setIsBackgroundSyncing,
+        hasDesyncError,
+        setHasDesyncError,
+        sanitizeModel
+    }), [isBackgroundSyncing, hasDesyncError, sanitizeModel]);
+
     return (
-        <GlobalDataInterceptorContext.Provider value={{
-            isBackgroundSyncing,
-            setIsBackgroundSyncing,
-            hasDesyncError,
-            setHasDesyncError,
-            sanitizeModel
-        }}>
+        <GlobalDataInterceptorContext.Provider value={contextValue}>
             {children}
         </GlobalDataInterceptorContext.Provider>
     );

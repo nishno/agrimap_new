@@ -276,6 +276,40 @@ const sanitizeCollection = <T extends Record<string, any>>(list: T[] | undefined
     });
 };
 
+const isDeepEqual = (a: any, b: any, depth: number = 0): boolean => {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+        return Number.isNaN(a) && Number.isNaN(b);
+    }
+    if (depth > 8) return true;
+    const isArrA = Array.isArray(a);
+    const isArrB = Array.isArray(b);
+    if (isArrA !== isArrB) return false;
+    if (isArrA) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) {
+            if (!isDeepEqual(a[i], b[i], depth + 1)) return false;
+        }
+        return true;
+    }
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    for (let i = 0; i < keysA.length; i++) {
+        const k = keysA[i];
+        if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+        if (!isDeepEqual(a[k], b[k], depth + 1)) return false;
+    }
+    return true;
+};
+
+// Ignore pure presence-heartbeat jitter (lastActive/lastSeen) so periodic heartbeats never re-render the whole app
+const computeUsersFingerprint = (list: User[]): string =>
+    list
+        .map(u => `${u.id}|${u.name || ''}|${u.status || ''}|${u.verificationStatus || ''}|${u.activeRole || ''}|${u.currentOrgId || ''}|${(u.roles || []).join(',')}|${u.isProfileDiscoverable ? 1 : 0}|${u.availability || ''}`)
+        .sort()
+        .join(';;');
+
 export function areCollectionsEqual(prev: any[], next: any[]): boolean {
     if (prev === next) return true;
     if (!prev || !next) return false;
@@ -291,7 +325,9 @@ export function areCollectionsEqual(prev: any[], next: any[]): boolean {
         if (a.quantity !== b.quantity) return false;
         if (a.status !== b.status) return false;
         if (a.netWeightKg !== b.netWeightKg) return false;
-        if (JSON.stringify(a) !== JSON.stringify(b)) return false;
+        if (a.name !== b.name) return false;
+        if (a.isDeleted !== b.isDeleted) return false;
+        if (!isDeepEqual(a, b, 0)) return false;
     }
     return true;
 }
@@ -398,32 +434,43 @@ export const useFirebaseData = (
         }
     };
 
+    const currentUserId = currentUser?.id ?? null;
+    const currentUserIsGuest = Boolean(currentUser?.isGuest);
     const cacheTimerMap = useRef<Map<string, any>>(new Map());
+
+    useEffect(() => {
+        return () => {
+            cacheTimerMap.current.forEach((timer) => clearTimeout(timer));
+            cacheTimerMap.current.clear();
+        };
+    }, []);
 
     const saveToCache = (key: string, data: any[]) => {
         if (cacheTimerMap.current.has(key)) {
             clearTimeout(cacheTimerMap.current.get(key));
         }
         const timer = setTimeout(() => {
-            try {
-                // Defensive guard: do not wipe local cache with an empty array if cached data exists
-                if (Array.isArray(data) && data.length === 0) {
-                    const existingStr = safeStorage.getItem(`fb_cache_${key}`);
-                    if (existingStr) {
-                        try {
-                            const existing = JSON.parse(existingStr);
-                            if (Array.isArray(existing) && existing.length > 0) {
-                                return;
-                            }
-                        } catch (e) {}
-                    }
-                }
-                safeStorage.setItem(`fb_cache_${key}`, JSON.stringify(data));
-            } catch (e) {
-                console.warn(`Failed to save ${key} to cache:`, e);
-            }
             cacheTimerMap.current.delete(key);
-        }, 1000);
+            const persist = () => {
+                try {
+                    // Defensive guard: do not wipe local cache with an empty array if cached data exists
+                    if (Array.isArray(data) && data.length === 0) {
+                        const existingStr = safeStorage.getItem(`fb_cache_${key}`);
+                        if (existingStr && existingStr.length > 2) {
+                            return;
+                        }
+                    }
+                    safeStorage.setItem(`fb_cache_${key}`, JSON.stringify(data));
+                } catch (e) {
+                    console.warn(`Failed to save ${key} to cache:`, e);
+                }
+            };
+            if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
+                (window as any).requestIdleCallback(persist, { timeout: 2000 });
+            } else {
+                persist();
+            }
+        }, 1500);
         cacheTimerMap.current.set(key, timer);
     };
 
@@ -590,13 +637,6 @@ export const useFirebaseData = (
             }
         });
 
-        // Helper to ignore pure presence-heartbeat jitter (lastActive/lastSeen) so periodic heartbeats never re-render the whole app
-        const computeUsersFingerprint = (list: User[]): string =>
-            list
-                .map(u => `${u.id}|${u.name || ''}|${u.status || ''}|${u.verificationStatus || ''}|${u.activeRole || ''}|${u.currentOrgId || ''}|${(u.roles || []).join(',')}|${u.isProfileDiscoverable ? 1 : 0}|${u.availability || ''}`)
-                .sort()
-                .join(';;');
-
         // 1.1 Discoverable Professional Users (For everyone to see on map)
         const publicUsersQuery = query(
             collection(db, 'users'), 
@@ -706,7 +746,7 @@ export const useFirebaseData = (
             unsubscribePublicUsers();
             unsubscribeAdminUsers();
         };
-    }, [currentUser, isAuthReady]);
+    }, [currentUserId, currentUserIsGuest, isAuthReady, isSystemAdmin]);
 
     const userOrgIds = useMemo(() => {
         return Array.from(new Set(memberships.map(m => m.organizationId))).sort();
@@ -717,19 +757,19 @@ export const useFirebaseData = (
     }, [userOrgIds]);
 
     useEffect(() => {
-        if (!USE_FIREBASE || currentUser?.id === 'root-system') return;
-        if (!isAuthReady || !currentUser || currentUser.isGuest || !auth.currentUser) return;
+        if (!USE_FIREBASE || currentUserId === 'root-system') return;
+        if (!isAuthReady || !currentUserId || currentUserIsGuest || !auth.currentUser) return;
 
         // 3. Derive user organizations from discoverableOrganizations (preventing duplicate onSnapshot assertion failures)
-        if (isSystemAdmin) {
-            setOrganizations(discoverableOrganizations);
-            saveToCache('organizations', discoverableOrganizations);
-        } else {
-            const myOrgs = discoverableOrganizations.filter(o => userOrgIds.includes(o.id));
-            setOrganizations(myOrgs);
-            saveToCache('organizations', myOrgs);
-        }
-    }, [discoverableOrganizations, userOrgIdsHash, isSystemAdmin, isAuthReady, currentUser, USE_FIREBASE]);
+        const nextOrgs = isSystemAdmin
+            ? discoverableOrganizations
+            : discoverableOrganizations.filter(o => userOrgIds.includes(o.id));
+        setOrganizations(prev => {
+            if (areCollectionsEqual(prev, nextOrgs)) return prev;
+            saveToCache('organizations', nextOrgs);
+            return nextOrgs;
+        });
+    }, [discoverableOrganizations, userOrgIdsHash, isSystemAdmin, isAuthReady, currentUserId, currentUserIsGuest]);
 
     useEffect(() => {
         if (currentUser?.id === 'root-system') return;
@@ -770,8 +810,11 @@ export const useFirebaseData = (
                     });
                 });
             } else {
-                setDiscoverableOrganizations(orgs);
-                saveToCache('discoverableOrganizations', orgs);
+                setDiscoverableOrganizations(prev => {
+                    if (areCollectionsEqual(prev, orgs)) return prev;
+                    saveToCache('discoverableOrganizations', orgs);
+                    return orgs;
+                });
             }
         }, (error) => {
             const msg = String(error instanceof Error ? error.message : error).toLowerCase();
@@ -793,7 +836,7 @@ export const useFirebaseData = (
         });
 
         return () => unsubscribeDiscoverable();
-    }, [currentUser, isAuthReady]);
+    }, [currentUserId, isAuthReady]);
 
     useEffect(() => {
         // Reset company-specific data immediately when activeOrgId changes to ensure isolation
@@ -955,9 +998,11 @@ export const useFirebaseData = (
                 });
                 
                 if (data.length > 0) {
-                    saveToCache(`live_${colName}`, data);
-                    saveToCache(colName, data);
-                    setter(prev => areCollectionsEqual(prev, data) ? prev : data);
+                    setter(prev => {
+                        if (areCollectionsEqual(prev, data)) return prev;
+                        saveToCache(colName, data);
+                        return data;
+                    });
                 } else {
                     const cached = safeStorage.safeParse(safeStorage.getItem(`fb_cache_${colName}`), []);
                     let fallback = Array.isArray(cached) && cached.length > 0 ? cached : safeStorage.safeParse(localStorage.getItem(`mock_${colName}`), []);
@@ -1015,14 +1060,21 @@ export const useFirebaseData = (
         setupListener('notes', setNotes);
         setupListener('checkpoints', setCheckpoints);
 
-        // Fetch users for admin/HR visibility
-        if (isSystemAdmin || activeOrgId) {
-            const usersQ = isSystemAdmin && activeOrgId === 'ALL'
-                ? query(collection(db, 'users'))
-                : query(collection(db, 'users'), where('organizationId', '==', activeOrgId));
+        // Fetch org-scoped users for non-admin HR visibility (admins already subscribe to full users collection above)
+        if (!isSystemAdmin && activeOrgId && activeOrgId !== 'ALL') {
+            const usersQ = query(collection(db, 'users'), where('organizationId', '==', activeOrgId));
             
             const unsubUsers = onSnapshot(usersQ, (snapshot) => {
-                setAllUsers(snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User)));
+                const orgUsers = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User));
+                setAllUsers(prev => {
+                    const map = new Map(prev.map(u => [u.id, u]));
+                    orgUsers.forEach(u => map.set(u.id, u));
+                    const merged = Array.from(map.values());
+                    if (prev.length === merged.length && computeUsersFingerprint(prev) === computeUsersFingerprint(merged)) {
+                        return prev;
+                    }
+                    return merged;
+                });
             }, (error) => {
                 console.warn("Failed to sync users - check security rules:", error);
             });
@@ -1224,7 +1276,8 @@ export const useFirebaseData = (
                     const isPublicHub = hubType === 'global' || hubType === 'regional';
                     if (isMyDM || isInternalForMyOrg || isPublicHub) map.set(p.id, p);
                 });
-                return Array.from(map.values()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+                const sorted = Array.from(map.values()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+                return areCollectionsEqual(prev, sorted) ? prev : sorted;
             });
         }, (error) => {
             const msg = String(error instanceof Error ? error.message : error).toLowerCase();
@@ -1239,7 +1292,8 @@ export const useFirebaseData = (
             setAlerts(prev => {
                 const map = new Map(prev.map(a => [a.id, a]));
                 personalAlerts.forEach(a => map.set(a.id, a));
-                return Array.from(map.values());
+                const merged = Array.from(map.values());
+                return areCollectionsEqual(prev, merged) ? prev : merged;
             });
         }, (error) => {
             const msg = String(error instanceof Error ? error.message : error).toLowerCase();
@@ -1259,8 +1313,22 @@ export const useFirebaseData = (
             const q = filter ? query(collection(db, colName), filter) : query(collection(db, colName));
             const unsub = onSnapshot(q, (snapshot) => {
                 const data = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-                setter(data);
-                saveToCache(colName, data);
+                if (colName === 'alerts') {
+                    setter(prev => {
+                        const map = new Map(prev.filter((a: any) => a?.recipientId === currentUser.id).map((a: any) => [a.id, a]));
+                        data.forEach((a: any) => map.set(a.id, a));
+                        const merged = Array.from(map.values());
+                        if (areCollectionsEqual(prev, merged)) return prev;
+                        saveToCache(colName, merged);
+                        return merged;
+                    });
+                } else {
+                    setter(prev => {
+                        if (areCollectionsEqual(prev, data)) return prev;
+                        saveToCache(colName, data);
+                        return data;
+                    });
+                }
             }, (error) => {
                 const msg = String(error instanceof Error ? error.message : error).toLowerCase();
                 if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
@@ -1289,12 +1357,12 @@ export const useFirebaseData = (
         const unsubVarieties = onSnapshot(qVarieties, (snapshot) => {
             const names = snapshot.docs.map(doc => doc.data().name as string);
             setCropVarieties(prev => {
-                const prevStr = prev.sort().join(',');
-                const nextStr = names.sort().join(',');
+                const prevStr = [...prev].sort().join(',');
+                const nextStr = [...names].sort().join(',');
                 if (prevStr === nextStr) return prev;
+                saveToCache('cropVarieties', names);
                 return names;
             });
-            saveToCache('cropVarieties', names);
         }, (error) => {
             const msg = String(error instanceof Error ? error.message : error).toLowerCase();
             if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
@@ -1304,89 +1372,144 @@ export const useFirebaseData = (
         unsubscribes.push(unsubVarieties);
 
         return () => unsubscribes.forEach(u => u());
-    }, [currentUser?.id, isAuthReady, activeOrgId, userOrgIdsHash, isSystemAdmin]);
+    }, [currentUserId, isAuthReady, activeOrgId, userOrgIdsHash, isSystemAdmin]);
 
-    return {
-        plantationFeatures: sanitizeCollection(plantationFeatures),
+    // Per-collection memoized sanitization: each collection is only sanitized when THAT collection changes,
+    // preserving referential equality across renders so downstream memoized components/maps don't recompute.
+    const sPlantationFeatures = useMemo(() => sanitizeCollection(plantationFeatures), [plantationFeatures]);
+    const sLayers = useMemo(() => sanitizeCollection(layers), [layers]);
+    const sOrganizations = useMemo(() => sanitizeCollection(organizations), [organizations]);
+    const sMemberships = useMemo(() => sanitizeCollection(memberships), [memberships]);
+    const sInventoryItems = useMemo(() => sanitizeCollection(inventoryItems), [inventoryItems]);
+    const sHarvestEvents = useMemo(() => sanitizeCollection(harvestEvents), [harvestEvents]);
+    const sAccounts = useMemo(() => sanitizeCollection(accounts), [accounts]);
+    const sTransactions = useMemo(() => sanitizeCollection(transactions), [transactions]);
+    const sWorkAssignments = useMemo(() => sanitizeCollection(workAssignments), [workAssignments]);
+    const sEmployees = useMemo(() => sanitizeCollection(employees), [employees]);
+    const sMachinery = useMemo(() => sanitizeCollection(machinery), [machinery]);
+    const sProjects = useMemo(() => sanitizeCollection(projects), [projects]);
+    const sHarvestEntries = useMemo(() => sanitizeCollection(harvestEntries), [harvestEntries]);
+    const sPallets = useMemo(() => sanitizeCollection(pallets), [pallets]);
+    const sHarvestLogs = useMemo(() => sanitizeCollection(harvestLogs), [harvestLogs]);
+    const sInventoryTransactions = useMemo(() => sanitizeCollection(inventoryTransactions), [inventoryTransactions]);
+    const sStockTransactions = useMemo(() => sanitizeCollection(stockTransactions), [stockTransactions]);
+    const sHarvestedProduce = useMemo(() => sanitizeCollection(harvestedProduce), [harvestedProduce]);
+    const sEmployeeGroups = useMemo(() => sanitizeCollection(employeeGroups), [employeeGroups]);
+    const sDailyLogs = useMemo(() => sanitizeCollection(dailyLogs), [dailyLogs]);
+    const sNutritionPlans = useMemo(() => sanitizeCollection(nutritionPlans), [nutritionPlans]);
+    const sPlanExecutions = useMemo(() => sanitizeCollection(planExecutions), [planExecutions]);
+    const sForumPosts = useMemo(() => sanitizeCollection(forumPosts), [forumPosts]);
+    const sListings = useMemo(() => sanitizeCollection(listings), [listings]);
+    const sBids = useMemo(() => sanitizeCollection(bids), [bids]);
+    const sReviews = useMemo(() => sanitizeCollection(reviews), [reviews]);
+    const sAlerts = useMemo(() => sanitizeCollection(alerts), [alerts]);
+    const sPurchaseOrders = useMemo(() => sanitizeCollection(purchaseOrders), [purchaseOrders]);
+    const sSuppliers = useMemo(() => sanitizeCollection(suppliers), [suppliers]);
+    const sOperationalLogs = useMemo(() => sanitizeCollection(operationalLogs), [operationalLogs]);
+    const sNotes = useMemo(() => sanitizeCollection(notes), [notes]);
+    const sCheckpoints = useMemo(() => sanitizeCollection(checkpoints), [checkpoints]);
+    const sSystemLogs = useMemo(() => sanitizeCollection(systemLogs), [systemLogs]);
+    const sAllUsers = useMemo(() => sanitizeCollection(allUsers), [allUsers]);
+    const sDiscoverableOrganizations = useMemo(() => sanitizeCollection(discoverableOrganizations), [discoverableOrganizations]);
+    const sSubscriptionRequests = useMemo(() => sanitizeCollection(subscriptionRequests), [subscriptionRequests]);
+    const sCropVarieties = useMemo(() => (Array.isArray(cropVarieties) ? cropVarieties : []), [cropVarieties]);
+    const sCrops = useMemo(() => sanitizeCollection(crops), [crops]);
+    const sDeviceRegistry = useMemo(() => sanitizeCollection(deviceRegistry), [deviceRegistry]);
+    const sSystemNotifications = useMemo(() => sanitizeCollection(systemNotifications), [systemNotifications]);
+    const sAgronomistDiagnoses = useMemo(() => sanitizeCollection(agronomistDiagnoses), [agronomistDiagnoses]);
+
+    return useMemo(() => ({
+        __preSanitized: true as const,
+        plantationFeatures: sPlantationFeatures,
         setPlantationFeatures,
-        layers: sanitizeCollection(layers),
+        layers: sLayers,
         setLayers,
-        organizations: sanitizeCollection(organizations),
+        organizations: sOrganizations,
         setOrganizations,
-        memberships: sanitizeCollection(memberships),
+        memberships: sMemberships,
         setMemberships,
-        inventoryItems: sanitizeCollection(inventoryItems),
+        inventoryItems: sInventoryItems,
         setInventoryItems,
-        harvestEvents: sanitizeCollection(harvestEvents),
+        harvestEvents: sHarvestEvents,
         setHarvestEvents,
-        accounts: sanitizeCollection(accounts),
+        accounts: sAccounts,
         setAccounts,
-        transactions: sanitizeCollection(transactions),
+        transactions: sTransactions,
         setTransactions,
-        workAssignments: sanitizeCollection(workAssignments),
+        workAssignments: sWorkAssignments,
         setWorkAssignments,
-        employees: sanitizeCollection(employees),
+        employees: sEmployees,
         setEmployees,
-        machinery: sanitizeCollection(machinery),
+        machinery: sMachinery,
         setMachinery,
-        projects: sanitizeCollection(projects),
+        projects: sProjects,
         setProjects,
-        harvestEntries: sanitizeCollection(harvestEntries),
+        harvestEntries: sHarvestEntries,
         setHarvestEntries,
-        pallets: sanitizeCollection(pallets),
+        pallets: sPallets,
         setPallets,
-        harvestLogs: sanitizeCollection(harvestLogs),
+        harvestLogs: sHarvestLogs,
         setHarvestLogs,
-        inventoryTransactions: sanitizeCollection(inventoryTransactions),
+        inventoryTransactions: sInventoryTransactions,
         setInventoryTransactions,
-        stockTransactions: sanitizeCollection(stockTransactions),
+        stockTransactions: sStockTransactions,
         setStockTransactions,
-        harvestedProduce: sanitizeCollection(harvestedProduce),
+        harvestedProduce: sHarvestedProduce,
         setHarvestedProduce,
-        employeeGroups: sanitizeCollection(employeeGroups),
+        employeeGroups: sEmployeeGroups,
         setEmployeeGroups,
-        dailyLogs: sanitizeCollection(dailyLogs),
+        dailyLogs: sDailyLogs,
         setDailyLogs,
-        nutritionPlans: sanitizeCollection(nutritionPlans),
+        nutritionPlans: sNutritionPlans,
         setNutritionPlans,
-        planExecutions: sanitizeCollection(planExecutions),
+        planExecutions: sPlanExecutions,
         setPlanExecutions,
-        forumPosts: sanitizeCollection(forumPosts),
+        forumPosts: sForumPosts,
         setForumPosts,
-        listings: sanitizeCollection(listings),
+        listings: sListings,
         setListings,
-        bids: sanitizeCollection(bids),
+        bids: sBids,
         setBids,
-        reviews: sanitizeCollection(reviews),
+        reviews: sReviews,
         setReviews,
-        alerts: sanitizeCollection(alerts),
+        alerts: sAlerts,
         setAlerts,
-        purchaseOrders: sanitizeCollection(purchaseOrders),
+        purchaseOrders: sPurchaseOrders,
         setPurchaseOrders,
-        suppliers: sanitizeCollection(suppliers),
+        suppliers: sSuppliers,
         setSuppliers,
-        operationalLogs: sanitizeCollection(operationalLogs),
+        operationalLogs: sOperationalLogs,
         setOperationalLogs,
-        notes: sanitizeCollection(notes),
+        notes: sNotes,
         setNotes,
-        checkpoints: sanitizeCollection(checkpoints),
+        checkpoints: sCheckpoints,
         setCheckpoints,
-        systemLogs: sanitizeCollection(systemLogs),
+        systemLogs: sSystemLogs,
         setSystemLogs,
-        allUsers: sanitizeCollection(allUsers),
+        allUsers: sAllUsers,
         setAllUsers,
-        discoverableOrganizations: sanitizeCollection(discoverableOrganizations),
-        subscriptionRequests: sanitizeCollection(subscriptionRequests),
+        discoverableOrganizations: sDiscoverableOrganizations,
+        subscriptionRequests: sSubscriptionRequests,
         setSubscriptionRequests,
-        cropVarieties: Array.isArray(cropVarieties) ? cropVarieties : [],
+        cropVarieties: sCropVarieties,
         setCropVarieties,
-        crops: sanitizeCollection(crops),
+        crops: sCrops,
         setCrops,
-        deviceRegistry: sanitizeCollection(deviceRegistry),
+        deviceRegistry: sDeviceRegistry,
         setDeviceRegistry,
-        systemNotifications: sanitizeCollection(systemNotifications),
+        systemNotifications: sSystemNotifications,
         setSystemNotifications,
-        agronomistDiagnoses: sanitizeCollection(agronomistDiagnoses),
+        agronomistDiagnoses: sAgronomistDiagnoses,
         setAgronomistDiagnoses
-    };
+    }), [
+        sPlantationFeatures, sLayers, sOrganizations, sMemberships, sInventoryItems,
+        sHarvestEvents, sAccounts, sTransactions, sWorkAssignments, sEmployees,
+        sMachinery, sProjects, sHarvestEntries, sPallets, sHarvestLogs,
+        sInventoryTransactions, sStockTransactions, sHarvestedProduce, sEmployeeGroups,
+        sDailyLogs, sNutritionPlans, sPlanExecutions, sForumPosts, sListings, sBids,
+        sReviews, sAlerts, sPurchaseOrders, sSuppliers, sOperationalLogs, sNotes,
+        sCheckpoints, sSystemLogs, sAllUsers, sDiscoverableOrganizations,
+        sSubscriptionRequests, sCropVarieties, sCrops, sDeviceRegistry,
+        sSystemNotifications, sAgronomistDiagnoses
+    ]);
 };

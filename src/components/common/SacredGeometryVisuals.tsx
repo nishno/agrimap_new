@@ -23,7 +23,7 @@ export const AgriMapLogo: React.FC<AgriMapBrandImageProps> = ({
 
     if (failed) {
         return (
-            <span className="inline-flex items-center gap-1.5 font-extrabold tracking-tight text-[#113b22] dark:text-[#e8f4ed]">
+            <span translate="no" className="notranslate inline-flex items-center gap-1.5 font-extrabold tracking-tight text-[#113b22] dark:text-[#e8f4ed]">
                 <span>Agri</span>
                 <span className="text-[#c58f2b]">Map</span>
             </span>
@@ -147,7 +147,6 @@ export const SacredGeometryCardOverlay: React.FC<SacredGeometryCardOverlayProps>
 }) => {
     const uid = useId().replace(/:/g, '');
     const goldGradId = `sg-gold-${uid}`;
-    const glowFilterId = `sg-glow-${uid}`;
     const rightHaloId = `sg-halo-${uid}`;
 
     const isPanel = variant === 'panel';
@@ -235,17 +234,10 @@ export const SacredGeometryCardOverlay: React.FC<SacredGeometryCardOverlayProps>
                             <stop offset="100%" stopColor="#b88116" />
                         </linearGradient>
                         <radialGradient id={rightHaloId} cx="50%" cy="50%" r="50%">
-                            <stop offset="0%" stopColor="#facc15" stopOpacity="0.32" />
-                            <stop offset="55%" stopColor="#d49b27" stopOpacity="0.11" />
+                            <stop offset="0%" stopColor="#facc15" stopOpacity="0.30" />
+                            <stop offset="55%" stopColor="#d49b27" stopOpacity="0.10" />
                             <stop offset="100%" stopColor="#d49b27" stopOpacity="0" />
                         </radialGradient>
-                        <filter id={glowFilterId} x="-25%" y="-25%" width="150%" height="150%">
-                            <feGaussianBlur stdDeviation="2.4" result="blur" />
-                            <feMerge>
-                                <feMergeNode in="blur" />
-                                <feMergeNode in="SourceGraphic" />
-                            </feMerge>
-                        </filter>
                     </defs>
 
                     {/* Soft Golden Ambient Halo behind the Geometry on Hover */}
@@ -274,9 +266,8 @@ export const SacredGeometryCardOverlay: React.FC<SacredGeometryCardOverlayProps>
                         {renderGeometryShapes('currentColor', 1.25)}
                     </g>
 
-                    {/* Hover Golden Illumination Layer — EXACT same Seed of Life or Germ of Life glowing in rich gold */}
+                    {/* Hover Golden Illumination Layer — lightweight dual-stroke gold radiance (zero GPU blur filters) */}
                     <g
-                        filter={`url(#${glowFilterId})`}
                         className={`transition-opacity duration-300 ease-out motion-reduce:transition-none ${
                             isPanel
                                 ? 'opacity-0 group-hover:opacity-80'
@@ -285,6 +276,7 @@ export const SacredGeometryCardOverlay: React.FC<SacredGeometryCardOverlayProps>
                                     : 'opacity-0 group-hover:opacity-100'
                         }`}
                     >
+                        <g opacity="0.32">{renderGeometryShapes('#facc15', 3.4)}</g>
                         {renderGeometryShapes(`url(#${goldGradId})`, 1.55)}
                     </g>
                 </svg>

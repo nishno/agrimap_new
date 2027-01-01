@@ -212,9 +212,16 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
         const measureNormal = measureNormalRef.current;
         if (!container) return;
 
-        const ro = new ResizeObserver(() => {
-            recalculate();
-        });
+        let rafId: number | null = null;
+        const scheduleRecalc = () => {
+            if (rafId !== null) return;
+            rafId = window.requestAnimationFrame(() => {
+                rafId = null;
+                recalculate();
+            });
+        };
+
+        const ro = new ResizeObserver(scheduleRecalc);
         if (!fitContent) {
             ro.observe(container);
         }
@@ -222,25 +229,16 @@ export const AdaptiveOverflowBar: React.FC<AdaptiveOverflowBarProps> = ({
             ro.observe(measureNormal);
         }
 
-        const handleWinResize = () => recalculate();
-        window.addEventListener('resize', handleWinResize);
-
-        let mo: MutationObserver | null = null;
-        if (measureNormal && typeof MutationObserver !== 'undefined') {
-            mo = new MutationObserver(() => {
-                recalculate();
-            });
-            mo.observe(measureNormal, { subtree: true, childList: true, characterData: true });
-        }
+        window.addEventListener('resize', scheduleRecalc, { passive: true });
 
         if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
-            (document as any).fonts.ready.then(() => recalculate()).catch(() => {});
+            (document as any).fonts.ready.then(scheduleRecalc).catch(() => {});
         }
 
         return () => {
+            if (rafId !== null) window.cancelAnimationFrame(rafId);
             ro.disconnect();
-            window.removeEventListener('resize', handleWinResize);
-            if (mo) mo.disconnect();
+            window.removeEventListener('resize', scheduleRecalc);
         };
     }, [recalculate, fitContent]);
 

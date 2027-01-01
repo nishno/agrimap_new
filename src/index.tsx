@@ -186,10 +186,10 @@ try {
         }).catch(() => {});
       }
     } else if (import.meta.env.PROD) {
-      const updateSW = registerSW({
+      registerSW({
         immediate: true,
         onNeedRefresh() {
-          updateSW(true);
+          console.log('[PWA] New version ready — will activate on next reload.');
         },
         onOfflineReady() {
           console.log('App ready to work offline');

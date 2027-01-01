@@ -22,7 +22,6 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Uncaught error captured by ErrorBoundary:", error, errorInfo);
     const msg = String(error?.message || error || '').toLowerCase();
     const isChunkOrLazyMismatch =
       msg.includes('failed to fetch dynamically imported module') ||
@@ -33,19 +32,26 @@ export class ErrorBoundary extends Component<Props, State> {
       msg.includes('loading chunk') ||
       msg.includes('unable to preload css') ||
       msg.includes('does not provide an export') ||
+      msg.includes('invalid hook call') ||
       msg.includes("reading 'usememo'") ||
-      msg.includes("reading 'usestate'");
+      msg.includes("reading 'usestate'") ||
+      msg.includes("reading 'usecontext'") ||
+      msg.includes("reading 'useeffect'") ||
+      msg.includes("reading 'useref'") ||
+      msg.includes("reading 'usecallback'");
     if (isChunkOrLazyMismatch) {
       try {
         const lastReload = Number(sessionStorage.getItem('agrimap_chunk_reload_ts') || '0');
-        if (Date.now() - lastReload > 15000) {
+        if (Date.now() - lastReload > 4000) {
           sessionStorage.setItem('agrimap_chunk_reload_ts', String(Date.now()));
           window.location.reload();
+          return;
         }
       } catch {
         // non-fatal
       }
     }
+    console.error("Uncaught error captured by ErrorBoundary:", error, errorInfo);
   }
 
   public handleReset = () => {

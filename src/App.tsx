@@ -715,6 +715,7 @@ const App: React.FC = () => {
         return () => window.removeEventListener('firestore-quota-exceeded', handleQuotaExceeded);
     }, []);
 
+    const firebaseData = useFirebaseData(currentUser, isAuthReady, activeOrgId, isRoot, isConnectionHealthy);
     const {
         plantationFeatures,
         setPlantationFeatures,
@@ -797,7 +798,7 @@ const App: React.FC = () => {
         setSystemNotifications,
         agronomistDiagnoses,
         setAgronomistDiagnoses
-    } = useFirebaseData(currentUser, isAuthReady, activeOrgId, isRoot, isConnectionHealthy);
+    } = firebaseData;
 
     const [historyStack, setHistoryStack] = useState<PlantationFeature[][]>([]);
     const [redoStack, setRedoStack] = useState<PlantationFeature[][]>([]);
@@ -8178,89 +8179,7 @@ const App: React.FC = () => {
         }
     };
 
-    const rawFirebaseData = {
-        plantationFeatures,
-        setPlantationFeatures,
-        layers,
-        setLayers,
-        organizations,
-        setOrganizations,
-        memberships,
-        setMemberships,
-        inventoryItems,
-        setInventoryItems,
-        harvestEvents,
-        setHarvestEvents,
-        accounts,
-        setAccounts,
-        transactions,
-        setTransactions,
-        workAssignments,
-        setWorkAssignments,
-        employees,
-        setEmployees,
-        machinery,
-        setMachinery,
-        projects,
-        setProjects,
-        harvestEntries,
-        setHarvestEntries,
-        pallets,
-        setPallets,
-        harvestLogs,
-        setHarvestLogs,
-        inventoryTransactions,
-        setInventoryTransactions,
-        stockTransactions,
-        setStockTransactions,
-        harvestedProduce,
-        setHarvestedProduce,
-        employeeGroups,
-        setEmployeeGroups,
-        dailyLogs,
-        setDailyLogs,
-        nutritionPlans,
-        setNutritionPlans,
-        planExecutions,
-        setPlanExecutions,
-        forumPosts,
-        setForumPosts,
-        listings,
-        setListings,
-        bids,
-        setBids,
-        reviews,
-        setReviews,
-        alerts,
-        setAlerts,
-        purchaseOrders,
-        setPurchaseOrders,
-        suppliers,
-        setSuppliers,
-        operationalLogs,
-        setOperationalLogs,
-        notes,
-        setNotes,
-        checkpoints,
-        setCheckpoints,
-        systemLogs,
-        setSystemLogs,
-        allUsers,
-        setAllUsers,
-        discoverableOrganizations,
-        subscriptionRequests,
-        setSubscriptionRequests,
-        cropVarieties,
-        setCropVarieties,
-        crops,
-        setCrops,
-        deviceRegistry,
-        setDeviceRegistry,
-        systemNotifications,
-        setSystemNotifications,
-        agronomistDiagnoses,
-        setAgronomistDiagnoses
-    };
+    const rawFirebaseData = firebaseData;
 
     useEffect(() => {
         if (isAuthReady && appMode === 'admin' && !isSystemAdmin) {

@@ -259,29 +259,28 @@ export function useSmartAnchorPosition(
     const containerEl = containerRef.current;
     if (!containerEl) return;
 
+    let timerId: number | null = null;
     let rafId: number | null = null;
     const schedule = () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        recalculate();
-      });
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          recalculate();
+        });
+      }, 140);
     };
 
     const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
     resizeObserver?.observe(containerEl);
 
-    const mutationObserver =
-      typeof MutationObserver !== 'undefined'
-        ? new MutationObserver(schedule)
-        : null;
-    mutationObserver?.observe(containerEl, { childList: true, subtree: true });
-
     window.addEventListener('resize', schedule, { passive: true });
     return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
       window.removeEventListener('resize', schedule);
     };
   }, [containerRef, recalculate]);

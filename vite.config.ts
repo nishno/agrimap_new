@@ -129,7 +129,8 @@ export default defineConfig(() => {
           'jspdf',
           'pptxgenjs',
           'react-markdown',
-          'three'
+          'three',
+          '@google/genai'
         ]
       },
       build: {
@@ -167,9 +168,11 @@ export default defineConfig(() => {
         global: 'globalThis',
       },
       resolve: {
-        dedupe: ['react', 'react-dom'],
+        dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
         alias: {
           '@': path.resolve(__dirname, './src'),
+          'react': path.resolve(__dirname, 'node_modules/react'),
+          'react-dom': path.resolve(__dirname, 'node_modules/react-dom'),
         }
       }
     };

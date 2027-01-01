@@ -828,8 +828,8 @@ export const onSnapshot = (q: any, cb: any, errCb?: any): any => {
         const wrappedCb = (snapshot: any) => {
             try {
                 const fromCache = snapshot?.metadata?.fromCache === true;
-                if (typeof window !== 'undefined' && (window as any).__agrimapSetBackgroundSync) {
-                    (window as any).__agrimapSetBackgroundSync(fromCache);
+                if (!fromCache && typeof window !== 'undefined' && (window as any).__agrimapSetBackgroundSync) {
+                    (window as any).__agrimapSetBackgroundSync(false);
                 }
                 cb(snapshot);
             } catch (err: any) {

@@ -262,32 +262,95 @@ interface FirebaseDataProviderProps {
 }
 
 export const FirebaseDataProvider: React.FC<FirebaseDataProviderProps> = ({ children, rawData, isConnectionHealthy }) => {
-    const [onlineStatus, setOnlineStatus] = useState<'online' | 'switching-offline' | 'offline' | 'reconnecting'>('online');
+    const [browserOnline, setBrowserOnline] = useState<boolean>(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+    const [onlineStatus, setOnlineStatus] = useState<'online' | 'switching-offline' | 'offline' | 'reconnecting'>(() =>
+        (typeof navigator !== 'undefined' && !navigator.onLine) || !isConnectionHealthy ? 'offline' : 'online'
+    );
     const [isSyncing, setIsSyncing] = useState(false);
+    const wasOfflineRef = React.useRef<boolean>(false);
 
-    // Track network/offline transitions and print compliance console logs
     useEffect(() => {
-        if (!navigator.onLine || !isConnectionHealthy) {
-            console.log('[Firebase] Switching to Offline/Cache Priority Mode');
+        if (typeof window === 'undefined') return;
+        const onOnline = () => setBrowserOnline(true);
+        const onOffline = () => setBrowserOnline(false);
+        window.addEventListener('online', onOnline);
+        window.addEventListener('offline', onOffline);
+        return () => {
+            window.removeEventListener('online', onOnline);
+            window.removeEventListener('offline', onOffline);
+        };
+    }, []);
+
+    // Track actual network/offline transitions without flashing on initial healthy render
+    useEffect(() => {
+        if (!browserOnline || !isConnectionHealthy) {
+            wasOfflineRef.current = true;
             setOnlineStatus('offline');
             setIsSyncing(false);
-        } else {
-            console.log('[Firebase] Connection attempt 1...');
+        } else if (wasOfflineRef.current) {
+            wasOfflineRef.current = false;
             setOnlineStatus('reconnecting');
             setIsSyncing(true);
             const timer = setTimeout(() => {
                 setOnlineStatus('online');
                 setIsSyncing(false);
-                console.log('[Firebase] Connected successfully.');
-            }, 1000);
+            }, 900);
             return () => clearTimeout(timer);
+        } else {
+            setOnlineStatus('online');
+            setIsSyncing(false);
         }
-    }, [navigator.onLine, isConnectionHealthy]);
+    }, [browserOnline, isConnectionHealthy]);
 
-    // Sanitize operations for all retrieved collections in the unified middle layer.
-    // Replace any undefined/null collection with [] and ensure structural strings are non-null.
+    // Reuse already per-collection-sanitized arrays from useFirebaseData to avoid
+    // deep-cloning all 39 collections a second time on every render.
     const sanitizedData = useMemo(() => {
         const d = rawData || {};
+        if (d.__preSanitized === true) {
+            return {
+                plantationFeatures: (d.plantationFeatures || []) as PlantationFeature[],
+                layers: (d.layers || []) as Layer[],
+                organizations: (d.organizations || []) as Organization[],
+                memberships: (d.memberships || []) as Membership[],
+                inventoryItems: (d.inventoryItems || []) as InventoryItem[],
+                harvestEvents: (d.harvestEvents || []) as HarvestEvent[],
+                accounts: (d.accounts || []) as Account[],
+                transactions: (d.transactions || []) as Transaction[],
+                workAssignments: (d.workAssignments || []) as WorkAssignment[],
+                employees: (d.employees || []) as Employee[],
+                machinery: (d.machinery || []) as Machinery[],
+                projects: (d.projects || []) as Project[],
+                harvestEntries: (d.harvestEntries || []) as HarvestEntry[],
+                pallets: (d.pallets || []) as Pallet[],
+                harvestLogs: (d.harvestLogs || []) as HarvestLog[],
+                inventoryTransactions: (d.inventoryTransactions || []) as InventoryTransaction[],
+                stockTransactions: (d.stockTransactions || []) as StockTransaction[],
+                harvestedProduce: (d.harvestedProduce || []) as HarvestedProduce[],
+                employeeGroups: (d.employeeGroups || []) as EmployeeGroup[],
+                dailyLogs: (d.dailyLogs || []) as DailyLogEntry[],
+                nutritionPlans: (d.nutritionPlans || []) as NutritionPlan[],
+                planExecutions: (d.planExecutions || []) as PlanExecution[],
+                forumPosts: (d.forumPosts || []) as ForumPost[],
+                listings: (d.listings || []) as Listing[],
+                bids: (d.bids || []) as Bid[],
+                reviews: (d.reviews || []) as Review[],
+                alerts: (d.alerts || []) as Alert[],
+                purchaseOrders: (d.purchaseOrders || []) as PurchaseOrder[],
+                suppliers: (d.suppliers || []) as Supplier[],
+                operationalLogs: (d.operationalLogs || []) as OperationalLog[],
+                notes: (d.notes || []) as Note[],
+                checkpoints: (d.checkpoints || []) as Checkpoint[],
+                systemLogs: (d.systemLogs || []) as SystemLog[],
+                allUsers: (d.allUsers || []) as User[],
+                discoverableOrganizations: (d.discoverableOrganizations || []) as Organization[],
+                subscriptionRequests: (d.subscriptionRequests || []) as SubscriptionRequest[],
+                cropVarieties: Array.isArray(d.cropVarieties) ? d.cropVarieties : [],
+                crops: (d.crops || []) as Crop[],
+                deviceRegistry: (d.deviceRegistry || []) as DeviceRegistryRecord[],
+                systemNotifications: (d.systemNotifications || []) as SystemNotificationRecord[],
+                agronomistDiagnoses: (d.agronomistDiagnoses || []) as AgronomistDiagnosisRecord[],
+            };
+        }
         return {
             plantationFeatures: sanitizeCollection<PlantationFeature>(d.plantationFeatures),
             layers: sanitizeCollection<Layer>(d.layers),
@@ -333,54 +396,54 @@ export const FirebaseDataProvider: React.FC<FirebaseDataProviderProps> = ({ chil
         };
     }, [rawData]);
 
-    const contextValue: FirebaseDataContextType = {
+    const noop = React.useCallback(() => {}, []);
+
+    const contextValue: FirebaseDataContextType = useMemo(() => ({
         ...sanitizedData,
-        // Forward setter functions safely or fall back to empty functions if they are missing
-        setPlantationFeatures: rawData?.setPlantationFeatures || (() => {}),
-        setLayers: rawData?.setLayers || (() => {}),
-        setOrganizations: rawData?.setOrganizations || (() => {}),
-        setMemberships: rawData?.setMemberships || (() => {}),
-        setInventoryItems: rawData?.setInventoryItems || (() => {}),
-        setHarvestEvents: rawData?.setHarvestEvents || (() => {}),
-        setAccounts: rawData?.setAccounts || (() => {}),
-        setTransactions: rawData?.setTransactions || (() => {}),
-        setWorkAssignments: rawData?.setWorkAssignments || (() => {}),
-        setEmployees: rawData?.setEmployees || (() => {}),
-        setMachinery: rawData?.setMachinery || (() => {}),
-        setProjects: rawData?.setProjects || (() => {}),
-        setHarvestEntries: rawData?.setHarvestEntries || (() => {}),
-        setPallets: rawData?.setPallets || (() => {}),
-        setHarvestLogs: rawData?.setHarvestLogs || (() => {}),
-        setInventoryTransactions: rawData?.setInventoryTransactions || (() => {}),
-        setStockTransactions: rawData?.setStockTransactions || (() => {}),
-        setHarvestedProduce: rawData?.setHarvestedProduce || (() => {}),
-        setEmployeeGroups: rawData?.setEmployeeGroups || (() => {}),
-        setDailyLogs: rawData?.setDailyLogs || (() => {}),
-        setNutritionPlans: rawData?.setNutritionPlans || (() => {}),
-        setPlanExecutions: rawData?.setPlanExecutions || (() => {}),
-        setForumPosts: rawData?.setForumPosts || (() => {}),
-        setListings: rawData?.setListings || (() => {}),
-        setBids: rawData?.setBids || (() => {}),
-        setReviews: rawData?.setReviews || (() => {}),
-        setAlerts: rawData?.setAlerts || (() => {}),
-        setPurchaseOrders: rawData?.setPurchaseOrders || (() => {}),
-        setSuppliers: rawData?.setSuppliers || (() => {}),
-        setOperationalLogs: rawData?.setOperationalLogs || (() => {}),
-        setNotes: rawData?.setNotes || (() => {}),
-        setCheckpoints: rawData?.setCheckpoints || (() => {}),
-        setSystemLogs: rawData?.setSystemLogs || (() => {}),
-        setAllUsers: rawData?.setAllUsers || (() => {}),
-        setSubscriptionRequests: rawData?.setSubscriptionRequests || (() => {}),
-        setCropVarieties: rawData?.setCropVarieties || (() => {}),
-        setCrops: rawData?.setCrops || (() => {}),
-        setDeviceRegistry: rawData?.setDeviceRegistry || (() => {}),
-        setSystemNotifications: rawData?.setSystemNotifications || (() => {}),
-        setAgronomistDiagnoses: rawData?.setAgronomistDiagnoses || (() => {}),
-        
+        setPlantationFeatures: rawData?.setPlantationFeatures || noop,
+        setLayers: rawData?.setLayers || noop,
+        setOrganizations: rawData?.setOrganizations || noop,
+        setMemberships: rawData?.setMemberships || noop,
+        setInventoryItems: rawData?.setInventoryItems || noop,
+        setHarvestEvents: rawData?.setHarvestEvents || noop,
+        setAccounts: rawData?.setAccounts || noop,
+        setTransactions: rawData?.setTransactions || noop,
+        setWorkAssignments: rawData?.setWorkAssignments || noop,
+        setEmployees: rawData?.setEmployees || noop,
+        setMachinery: rawData?.setMachinery || noop,
+        setProjects: rawData?.setProjects || noop,
+        setHarvestEntries: rawData?.setHarvestEntries || noop,
+        setPallets: rawData?.setPallets || noop,
+        setHarvestLogs: rawData?.setHarvestLogs || noop,
+        setInventoryTransactions: rawData?.setInventoryTransactions || noop,
+        setStockTransactions: rawData?.setStockTransactions || noop,
+        setHarvestedProduce: rawData?.setHarvestedProduce || noop,
+        setEmployeeGroups: rawData?.setEmployeeGroups || noop,
+        setDailyLogs: rawData?.setDailyLogs || noop,
+        setNutritionPlans: rawData?.setNutritionPlans || noop,
+        setPlanExecutions: rawData?.setPlanExecutions || noop,
+        setForumPosts: rawData?.setForumPosts || noop,
+        setListings: rawData?.setListings || noop,
+        setBids: rawData?.setBids || noop,
+        setReviews: rawData?.setReviews || noop,
+        setAlerts: rawData?.setAlerts || noop,
+        setPurchaseOrders: rawData?.setPurchaseOrders || noop,
+        setSuppliers: rawData?.setSuppliers || noop,
+        setOperationalLogs: rawData?.setOperationalLogs || noop,
+        setNotes: rawData?.setNotes || noop,
+        setCheckpoints: rawData?.setCheckpoints || noop,
+        setSystemLogs: rawData?.setSystemLogs || noop,
+        setAllUsers: rawData?.setAllUsers || noop,
+        setSubscriptionRequests: rawData?.setSubscriptionRequests || noop,
+        setCropVarieties: rawData?.setCropVarieties || noop,
+        setCrops: rawData?.setCrops || noop,
+        setDeviceRegistry: rawData?.setDeviceRegistry || noop,
+        setSystemNotifications: rawData?.setSystemNotifications || noop,
+        setAgronomistDiagnoses: rawData?.setAgronomistDiagnoses || noop,
         isSyncing,
         onlineStatus,
         setOnlineStatus
-    };
+    }), [sanitizedData, rawData, noop, isSyncing, onlineStatus]);
 
     return (
         <FirebaseDataContext.Provider value={contextValue}>
