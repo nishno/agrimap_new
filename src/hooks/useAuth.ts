@@ -76,10 +76,22 @@ export const useAuth = () => {
 
     useEffect(() => {
         let unsubDoc: (() => void) | null = null;
+        let authResolved = false;
+        let guestFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const markAuthReady = () => {
+            authResolved = true;
+            clearTimeout(authTimeout);
+            if (guestFallbackTimer) {
+                clearTimeout(guestFallbackTimer);
+                guestFallbackTimer = null;
+            }
+            setIsAuthReady(true);
+        };
         
-        // Rapid safety timeout for fast startup: if Auth takes > 2.5s, fall back immediately
+        // Rapid safety timeout for fast startup: only fires if Firebase Auth truly stalls > 2.5s
         const authTimeout = setTimeout(() => {
-            if (!isAuthReady) {
+            if (!authResolved) {
                 console.warn("[Auth] Rapid initialization timeout (2.5s), activating fallback/cached user state...");
                 
                 // Optimistic check: if we have a valid cached profile, use it first before reverting to guest
@@ -91,7 +103,7 @@ export const useAuth = () => {
                     if (cachedUser) {
                         console.log("[Auth] Found cached user during timeout, using as optimistic state");
                         setCurrentUser(cachedUser);
-                        setIsAuthReady(true);
+                        markAuthReady();
                         return;
                     }
                 } catch (e) {}
@@ -112,7 +124,7 @@ export const useAuth = () => {
                     aiQueryCount: 0, 
                     createdAt: new Date().toISOString() 
                 });
-                setIsAuthReady(true);
+                markAuthReady();
             }
         }, 2500); 
 
@@ -139,13 +151,17 @@ export const useAuth = () => {
                     createdAt: new Date().toISOString() 
                 });
             }
-            setIsAuthReady(true);
+            markAuthReady();
             return;
         }
 
         let isFirstAuthCheck = true;
 
         const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+            if (guestFallbackTimer) {
+                clearTimeout(guestFallbackTimer);
+                guestFallbackTimer = null;
+            }
             if (unsubDoc) {
                 unsubDoc();
                 unsubDoc = null;
@@ -153,6 +169,7 @@ export const useAuth = () => {
 
             if (user) {
                 isFirstAuthCheck = false;
+                clearTimeout(authTimeout);
                 // Track reactive Firebase Auth email verification & providers
                 const providerIds = (user.providerData || []).map(p => p.providerId).filter(Boolean);
                 setAuthProviders(providerIds);
@@ -218,7 +235,7 @@ export const useAuth = () => {
                 if (cachedProfile && cachedProfile.id === user.uid) {
                     const { user: hydratedCached } = hydrateUserFromAuth(cachedProfile, user);
                     setCurrentUser(hydratedCached);
-                    setIsAuthReady(true);
+                    markAuthReady();
                     attachUserDocSnapshot();
                     return;
                 }
@@ -237,7 +254,7 @@ export const useAuth = () => {
                         // Do NOT treat a transient/IndexedDB fetch error as a missing account!
                         const { user: fallbackUser } = hydrateUserFromAuth(cachedProfile || {}, user);
                         setCurrentUser(fallbackUser);
-                        setIsAuthReady(true);
+                        markAuthReady();
                         attachUserDocSnapshot();
                         return;
                     }
@@ -251,7 +268,7 @@ export const useAuth = () => {
                             localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
                         } catch {}
                         setCurrentUser(hydratedUser);
-                        setIsAuthReady(true); // Ready once we have real data
+                        markAuthReady(); // Ready once we have real data
 
                         if (needsRepair && navigator.onLine) {
                             setDoc(userDocRef, sanitizeObject(hydratedUser), { merge: true }).catch((repairErr) => {
@@ -278,7 +295,7 @@ export const useAuth = () => {
                                 try { await deleteDoc(doc(db, 'users', existingDoc.id)); } catch (e) {}
                             }
                             setCurrentUser(migratedUser);
-                            setIsAuthReady(true);
+                            markAuthReady();
                         } else {
                             // Non-registered email or fresh registration still writing to Firestore
                             const isNewRegistration = user.metadata.creationTime === user.metadata.lastSignInTime;
@@ -292,7 +309,7 @@ export const useAuth = () => {
                                     if (finalDoc.exists()) {
                                         const { user: hydratedFinal } = hydrateUserFromAuth(finalDoc.data() as Partial<User>, user);
                                         setCurrentUser(hydratedFinal);
-                                        setIsAuthReady(true);
+                                        markAuthReady();
                                         return;
                                     }
                                     retries--;
@@ -309,7 +326,7 @@ export const useAuth = () => {
                                 }, user);
                                 await setDoc(userDocRef, sanitizeObject(newUser));
                                 setCurrentUser(newUser);
-                                setIsAuthReady(true);
+                                markAuthReady();
                             } else {
                                 // Existing Firebase Auth user but NO Firestore record — auto-provision real profile
                                 const { user: recoveredUser } = hydrateUserFromAuth({
@@ -325,7 +342,7 @@ export const useAuth = () => {
                                     console.warn("[Auth] Failed to auto-create missing Firestore profile:", err);
                                 });
                                 setCurrentUser(recoveredUser);
-                                setIsAuthReady(true);
+                                markAuthReady();
                             }
                         }
                     } else {
@@ -339,7 +356,7 @@ export const useAuth = () => {
                             const { user: offlineUser } = hydrateUserFromAuth({}, user);
                             setCurrentUser(offlineUser);
                         }
-                        setIsAuthReady(true);
+                        markAuthReady();
                     }
                 } catch (error: any) {
                     console.error("Auth initialization fetch error:", error);
@@ -350,7 +367,7 @@ export const useAuth = () => {
                         const { user: fallbackUser } = hydrateUserFromAuth(cached, user);
                         setCurrentUser(fallbackUser);
                     } catch (e) {}
-                    setIsAuthReady(true);
+                    markAuthReady();
                 }
             } else {
                 setAuthProviders([]);
@@ -373,29 +390,31 @@ export const useAuth = () => {
                         aiQueryCount: 0, 
                         createdAt: new Date().toISOString() 
                     });
-                    setIsAuthReady(true);
+                    markAuthReady();
                 } else {
                     isFirstAuthCheck = false;
-                    // Small delay for guest fallback on refresh to avoid flickering guest state
-                    // while Firebase manages to find the session cookie
-                    setTimeout(() => {
+                    // Brief delay (400ms) for guest fallback on refresh so Firebase finishes restoring session
+                    // without waiting 2.5s for the safety timeout; cancelled immediately if user signs in.
+                    guestFallbackTimer = setTimeout(() => {
+                        guestFallbackTimer = null;
+                        if (auth.currentUser) {
+                            markAuthReady();
+                            return;
+                        }
                         const savedSession = localStorage.getItem('agri-planter-session');
                         if (savedSession) {
                             try {
                                 const parsed = JSON.parse(savedSession);
                                 if (parsed.id === 'root-system') {
                                     setCurrentUser(parsed);
-                                    setIsAuthReady(true);
+                                    markAuthReady();
                                     return;
                                 }
                             } catch (e) {}
                         }
 
                         setCurrentUser(prev => {
-                            // If we already have a real user from optimistic/previous state, 
-                            // and Firebase says 'null', only downgrade if we are truly sure.
                             if (prev && !prev.isGuest && navigator.onLine) {
-                                // If online but Firebase says null, then it's a real logout
                                 return { 
                                     id: 'guest', 
                                     globalUniqueId: 'G-GUEST',
@@ -430,13 +449,14 @@ export const useAuth = () => {
                                 createdAt: new Date().toISOString() 
                             };
                         });
-                        setIsAuthReady(true);
-                    }, 3000);
+                        markAuthReady();
+                    }, 400);
                 }
             }
         });
         return () => {
             clearTimeout(authTimeout);
+            if (guestFallbackTimer) clearTimeout(guestFallbackTimer);
             unsubscribeAuth();
             if (unsubDoc) unsubDoc();
         };

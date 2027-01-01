@@ -125,6 +125,7 @@ if (USE_FIREBASE) {
         if (!(app as any)._db) {
             try {
                 db = initializeFirestore(app, {
+                    experimentalAutoDetectLongPolling: true,
                     localCache: persistentLocalCache({
                         tabManager: persistentMultipleTabManager()
                     })
@@ -133,6 +134,7 @@ if (USE_FIREBASE) {
             } catch (persError) {
                 console.warn('[Firebase] persistentLocalCache initialization failed, falling back to memoryLocalCache:', persError);
                 db = initializeFirestore(app, {
+                    experimentalAutoDetectLongPolling: true,
                     localCache: memoryLocalCache({})
                 }, firestoreDbId);
             }
