@@ -35,6 +35,10 @@
         "destination": "/admin.html"
       },
       {
+        "source": "/audit",
+        "destination": "/audit.html"
+      },
+      {
         "source": "/3d",
         "destination": "/3d.html"
       },

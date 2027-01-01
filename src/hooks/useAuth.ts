@@ -162,30 +162,94 @@ export const useAuth = () => {
                 if (user.email) localStorage.setItem('agrimap-last-login-email', user.email);
 
                 const userDocRef = doc(db, 'users', user.uid);
-                
-                // First, check if document exists before setting up listener
+
+                // Fast path: if we already have this user's cached profile locally, hydrate immediately (0ms)
+                // and attach ONE live onSnapshot listener (avoiding back-to-back getDoc + onSnapshot Target ID collisions).
+                let cachedProfile: any = null;
                 try {
-                    // Try to get from cache first for maximum speed/offline resilience, then try server
-                    let userDoc;
+                    const manualCache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
+                    cachedProfile = manualCache[user.uid] || null;
+                } catch {}
+
+                const attachUserDocSnapshot = () => {
+                    if (unsubDoc) {
+                        unsubDoc();
+                        unsubDoc = null;
+                    }
+                    unsubDoc = onSnapshot(userDocRef, (docSnap) => {
+                        if (docSnap.exists()) {
+                            const rawSnap = docSnap.data() as Partial<User>;
+                            const { user: newData, needsRepair } = hydrateUserFromAuth(rawSnap, user);
+
+                            // Keep manual profile cache fresh for instant next boot
+                            try {
+                                const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
+                                cache[user.uid] = newData;
+                                localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
+                            } catch {}
+
+                            // Sync verification status from Firebase Auth to Firestore if needed
+                            if (user.emailVerified && newData.verificationStatus === 'unverified' && newData.personalNumber) {
+                                updateDoc(userDocRef, { verificationStatus: 'verified', isVerified: true }).catch(console.error);
+                            } else if (needsRepair && navigator.onLine) {
+                                setDoc(userDocRef, sanitizeObject(newData), { merge: true }).catch((repairErr) => {
+                                    console.warn("[Auth] Background profile hydration repair skipped:", repairErr);
+                                });
+                            }
+
+                            setCurrentUser(prev => {
+                                if (!prev) return newData;
+                                // Stabilize to prevent unnecessary App re-renders while never dropping profile/verification updates
+                                const prevHash = `${prev.id}_${prev.name}_${prev.firstName || ''}_${prev.lastName || ''}_${prev.email}_${prev.verificationStatus}_${prev.isVerified ? 1 : 0}_${prev.isGuest ? 1 : 0}_${prev.personalNumber || ''}_${prev.activeRole}_${prev.currentOrgId || ''}_${prev.subscriptionType || ''}_${prev.primaryGoal || ''}`;
+                                const nextHash = `${newData.id}_${newData.name}_${newData.firstName || ''}_${newData.lastName || ''}_${newData.email}_${newData.verificationStatus}_${newData.isVerified ? 1 : 0}_${newData.isGuest ? 1 : 0}_${newData.personalNumber || ''}_${newData.activeRole}_${newData.currentOrgId || ''}_${newData.subscriptionType || ''}_${newData.primaryGoal || ''}`;
+                                if (prevHash === nextHash) return prev;
+                                return newData;
+                            });
+                        }
+                    }, (error: any) => {
+                        if (error && typeof error.message === 'string' && error.message.includes('Target ID already exists')) {
+                            console.warn("User doc snapshot internal warning:", error.message);
+                        } else {
+                            console.error("User doc snapshot error:", error);
+                        }
+                    });
+                };
+
+                if (cachedProfile && cachedProfile.id === user.uid) {
+                    const { user: hydratedCached } = hydrateUserFromAuth(cachedProfile, user);
+                    setCurrentUser(hydratedCached);
+                    setIsAuthReady(true);
+                    attachUserDocSnapshot();
+                    return;
+                }
+
+                // Cold start (no local profile cache yet): fetch user document first
+                try {
+                    let userDoc: any;
                     try {
-                        // Use getDoc which checks local cache first
                         userDoc = await getDoc(userDocRef);
                     } catch (e: any) {
-                        console.warn("Firestore fetch failed, checking emergency profile cache...", e?.message);
-                        const manualCache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
-                        const cached = manualCache[user.uid];
-                        if (cached) {
-                            console.log("[Auth] Found user in manual profile cache");
-                            const { user: hydratedCached } = hydrateUserFromAuth(cached, user);
-                            setCurrentUser(hydratedCached);
-                            setIsAuthReady(true);
-                            return;
-                        }
+                        console.warn("Firestore fetch failed, using Auth fallback profile...", e?.message);
+                        userDoc = { exists: () => false, data: () => null, __fetchFailed: true };
                     }
-                    
+
+                    if (userDoc && userDoc.__fetchFailed) {
+                        // Do NOT treat a transient/IndexedDB fetch error as a missing account!
+                        const { user: fallbackUser } = hydrateUserFromAuth(cachedProfile || {}, user);
+                        setCurrentUser(fallbackUser);
+                        setIsAuthReady(true);
+                        attachUserDocSnapshot();
+                        return;
+                    }
+
                     if (userDoc && userDoc.exists()) {
                         const rawData = userDoc.data() as Partial<User>;
                         const { user: hydratedUser, needsRepair } = hydrateUserFromAuth(rawData, user);
+                        try {
+                            const cache = JSON.parse(localStorage.getItem('agrimap-user-profiles-cache') || '{}');
+                            cache[user.uid] = hydratedUser;
+                            localStorage.setItem('agrimap-user-profiles-cache', JSON.stringify(cache));
+                        } catch {}
                         setCurrentUser(hydratedUser);
                         setIsAuthReady(true); // Ready once we have real data
 
@@ -196,32 +260,7 @@ export const useAuth = () => {
                         }
 
                         // Now set up real-time listener for future updates
-                        unsubDoc = onSnapshot(userDocRef, (docSnap) => {
-                            if (docSnap.exists()) {
-                                const rawSnap = docSnap.data() as Partial<User>;
-                                const { user: newData } = hydrateUserFromAuth(rawSnap, user);
-                                
-                                // Sync verification status from Firebase Auth to Firestore if needed
-                                if (user.emailVerified && newData.verificationStatus === 'unverified' && newData.personalNumber) {
-                                    updateDoc(userDocRef, { verificationStatus: 'verified', isVerified: true }).catch(console.error);
-                                }
-
-                                setCurrentUser(prev => {
-                                    if (!prev) return newData;
-                                    // Stabilize to prevent unnecessary App re-renders while never dropping profile/verification updates
-                                    const prevHash = `${prev.id}_${prev.name}_${prev.firstName || ''}_${prev.lastName || ''}_${prev.email}_${prev.verificationStatus}_${prev.isVerified ? 1 : 0}_${prev.isGuest ? 1 : 0}_${prev.personalNumber || ''}_${prev.activeRole}_${prev.currentOrgId || ''}_${prev.subscriptionType || ''}_${prev.primaryGoal || ''}`;
-                                    const nextHash = `${newData.id}_${newData.name}_${newData.firstName || ''}_${newData.lastName || ''}_${newData.email}_${newData.verificationStatus}_${newData.isVerified ? 1 : 0}_${newData.isGuest ? 1 : 0}_${newData.personalNumber || ''}_${newData.activeRole}_${newData.currentOrgId || ''}_${newData.subscriptionType || ''}_${newData.primaryGoal || ''}`;
-                                    if (prevHash === nextHash) return prev;
-                                    return newData;
-                                });
-                            }
-                        }, (error: any) => {
-                            if (error && typeof error.message === 'string' && error.message.includes('Target ID already exists')) {
-                                console.warn("User doc snapshot internal warning:", error.message);
-                            } else {
-                                console.error("User doc snapshot error:", error);
-                            }
-                        });
+                        attachUserDocSnapshot();
                     } else if (user.email && navigator.onLine) {
                         // Check if a user with this email was pre-created (onboarded)
                         const q = query(collection(db, 'users'), where('email', '==', user.email));

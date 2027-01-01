@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 import QrScannerModal from '../QrScannerModal';
 import { findMatchingEmployee } from '../../utils/employeeMatching';
 import { getDetailedSyncQueue, SyncLogEntry, auth } from '../../firebase';
+import { computeHarvestBusinessKey, getFriendlyDeviceLabel, getOrCreateDeviceId } from '../../services/auditDiffService';
 import { syncManager, CLOUD_SYNC_TOAST_ID } from '../../services/SyncManager';
 import { syncBroker } from '../../services/SyncBroker';
 import { PresenceEngine } from '../../new_engine/realtime/PresenceEngine';
@@ -2101,6 +2102,14 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
     };
 
     const handleAddEntry = useCallback((entryData: Omit<HarvestEntry, 'id'>) => {
+        if (event.weightEntryLocked) {
+            toast.error(
+                t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka'
+                    ? '🔒 ამ ევენთზე წონის შეყვანა დახურულია! ახალი ჩანაწერი ვეღარ დაემატება.'
+                    : '🔒 Weight entry is locked for this event! New entries are blocked.'
+            );
+            return;
+        }
         if (isSimulationMode) {
             const newSim: HarvestEntry = {
                 ...entryData,
@@ -2139,6 +2148,19 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
             scannedUserRole = (rawRole as any).name || (rawRole as any).title || 'Operator / AgriMap';
         }
 
+        const stampedDeviceId = entryData.deviceId || getOrCreateDeviceId();
+        const stampedDeviceName = entryData.deviceName || getFriendlyDeviceLabel(undefined, stampedDeviceId);
+        const stampedTimestamp = entryData.scannedAt || new Date().toISOString();
+        const stampedBizKey = entryData.businessKey || computeHarvestBusinessKey({
+            harvestEventId: entryData.harvestEventId || event.id,
+            employeeId: entryData.employeeId,
+            crateCode: entryData.crateCode,
+            ticketId: entryData.ticketId,
+            sequentialBoxNo: entryData.sequentialBoxNo,
+            netWeightKg: entryData.netWeightKg,
+            scannedAt: stampedTimestamp,
+        });
+
         const newEntry: HarvestEntry = { 
             ...entryData, 
             id: `hent-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
@@ -2147,8 +2169,14 @@ const HarvestDashboard: React.FC<HarvestDashboardProps> = (props) => {
             isVerified: event.protocol !== 5 && !!entryData.verifiedWeightKg,
             gpsLocation: entryData.gpsLocation || undefined,
             scannedBy: scannedUserName,
+            scannedByUserName: scannedUserName,
             scannedByRole: scannedUserRole,
-            scannedAt: entryData.scannedAt || new Date().toISOString()
+            enteredByUserId: entryData.enteredByUserId || currentUser?.id,
+            deviceId: stampedDeviceId,
+            deviceName: stampedDeviceName,
+            businessKey: stampedBizKey,
+            scannedAt: stampedTimestamp,
+            timestamp: stampedTimestamp
         };
 
         onSetHarvestEntries([...harvestEntries, newEntry]);

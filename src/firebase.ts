@@ -215,6 +215,8 @@ export interface SyncLogMetadata {
     userId?: string;
     userName?: string;
     userRole?: string;
+    deviceId?: string;
+    deviceName?: string;
     deviceFingerprint?: string;
     gpsMetadata?: { lat: number; lng: number } | null;
 }
@@ -225,8 +227,13 @@ export interface SyncLogEntry {
     type: 'set' | 'update' | 'add' | 'delete';
     data: any;
     timestamp: string;
-    status: 'pending' | 'local_synced' | 'cloud_synced' | 'error';
+    status: 'pending' | 'local_synced' | 'cloud_synced' | 'error' | 'conflict';
     errorMessage?: string;
+    syncReason?: 'offline' | 'quota' | 'conflict' | 'duplicate' | 'event_locked' | 'server_unreachable' | string;
+    retainUntil?: string;
+    retentionMode?: 'temporary_30d';
+    conflictCloudData?: any;
+    businessKey?: string;
     category?: 'harvest' | 'inventory' | 'employee' | 'map' | 'agronomy' | 'task' | 'accounting' | 'other';
     metadata?: SyncLogMetadata;
     organizationId?: string;
@@ -422,26 +429,50 @@ export const trackModification = (path: string, type: 'set' | 'update' | 'add' |
             deviceFingerprint = `${navigator.platform || ''} ${navigator.userAgent || ''}`.trim();
         }
 
-        const metadata: SyncLogMetadata = {
-            userId: currentUser?.id,
-            userName: currentUser?.name || currentUser?.email,
-            userRole: currentUser?.role,
-            deviceFingerprint,
-            ...explicitMetadata
-        };
-
         let deviceId = getLocalStorageItem('agrimap-device-id');
         if (!deviceId) {
-            deviceId = 'uuid-' + Math.random().toString(36).substr(2, 9);
+            deviceId = 'dev-' + Date.now().toString(36) + '-' + Math.random().toString(36).substr(2, 6);
             if (typeof localStorage !== 'undefined') {
                 localStorage.setItem('agrimap-device-id', deviceId);
                 localStorageInMemory['agrimap-device-id'] = deviceId;
             }
         }
 
+        const customDeviceName = getLocalStorageItem('agrimap-device-name');
+        const uaLower = deviceFingerprint.toLowerCase();
+        const inferredHw = uaLower.includes('ipad') ? 'iPad' : uaLower.includes('iphone') ? 'iPhone' : (uaLower.includes('sm-t') || uaLower.includes('sm-x') || uaLower.includes('tab') || (uaLower.includes('android') && !uaLower.includes('mobile'))) ? 'Tablet' : uaLower.includes('android') ? 'Android' : uaLower.includes('mac') ? 'Mac' : uaLower.includes('win') ? 'Windows PC' : 'Device';
+        const deviceName = customDeviceName?.trim() || `${inferredHw} #${deviceId.slice(-4).toUpperCase()}`;
+
+        const metadata: SyncLogMetadata = {
+            userId: currentUser?.id,
+            userName: currentUser?.name || currentUser?.email,
+            userRole: currentUser?.role,
+            deviceId,
+            deviceName,
+            deviceFingerprint,
+            ...explicitMetadata
+        };
+
         const newEntryTimestamp = new Date().toISOString();
         const rowId = data?.id || data?.harvestEventId || path.split('/')[1] || Math.random().toString(36).substr(2, 9);
         const derivedToken = `idem_${deviceId}_${newEntryTimestamp.replace(/[^a-zA-Z0-9]/g, '')}_${rowId}`.replace(/[^a-zA-Z0-9_]/g, '_');
+
+        const isOfflineWrite = initialStatus === 'pending' || initialStatus === 'error' || initialStatus === 'conflict';
+        const defaultReason = isOfflineWrite
+            ? (typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : (getLocalStorageItem('agrimap-manual-offline') === 'true' ? 'offline' : undefined))
+            : undefined;
+
+        // Lightweight recent audit record (always capped at 60 compact entries for /audit.html without bloating pending queue)
+        const compactData = data && typeof data === 'object'
+            ? (() => {
+                const clone: Record<string, any> = {};
+                Object.keys(data).forEach(k => {
+                    if (k === 'geometry' || k === 'coordinates' || k === 'bundledLines' || k === 'bundledSeedlings') return;
+                    clone[k] = data[k];
+                });
+                return clone;
+            })()
+            : data;
 
         const newEntry: SyncLogEntry = {
             id: `sync-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
@@ -449,6 +480,8 @@ export const trackModification = (path: string, type: 'set' | 'update' | 'add' |
             type,
             data,
             status: initialStatus,
+            syncReason: defaultReason,
+            businessKey: data?.businessKey || undefined,
             timestamp: newEntryTimestamp,
             category,
             metadata,
@@ -456,41 +489,51 @@ export const trackModification = (path: string, type: 'set' | 'update' | 'add' |
             idempotencyToken: derivedToken
         };
 
-        if (existingIndex !== -1) {
-            // Update existing pending record and refresh its token to match latest state version
-            const updatedTimestamp = new Date().toISOString();
-            const updatedToken = `idem_${deviceId}_${updatedTimestamp.replace(/[^a-zA-Z0-9]/g, '')}_${rowId}`.replace(/[^a-zA-Z0-9_]/g, '_');
-            syncQueue[existingIndex] = {
-                ...syncQueue[existingIndex],
-                type,
-                data,
-                timestamp: updatedTimestamp,
-                category,
-                status: initialStatus,
-                metadata: { ...syncQueue[existingIndex].metadata, ...metadata },
-                idempotencyToken: updatedToken
-            };
-        } else {
-            // Add new record
-            syncQueue.push(newEntry);
-        }
+        // Append compact record to recent audit log for /audit.html
+        try {
+            const recentRaw = getLocalStorageItem('agrimap-recent-audit-log');
+            const recentList: SyncLogEntry[] = recentRaw ? JSON.parse(recentRaw) : [];
+            const nextRecent = [
+                ...recentList.filter(r => r && r.path !== path || r.timestamp !== newEntryTimestamp),
+                { ...newEntry, data: compactData }
+            ].slice(-60);
+            setLocalStorageItemDeferred('agrimap-recent-audit-log', JSON.stringify(nextRecent));
+        } catch {}
 
-        // Fire and forget GPS enrichment (throttled & optimized for iframe & offline speed)
-        if (typeof navigator !== 'undefined' && 'geolocation' in navigator && !gpsDenied) {
-            if (cachedGps) {
+        // ZERO-BLOAT RULE: Only store unsynced (pending / local_synced / error / conflict) records in agrimap-pending-sync!
+        // Successfully cloud-synced writes are immediately freed from the pending cache.
+        if (initialStatus !== 'cloud_synced') {
+            if (existingIndex !== -1) {
+                const updatedTimestamp = new Date().toISOString();
+                const updatedToken = `idem_${deviceId}_${updatedTimestamp.replace(/[^a-zA-Z0-9]/g, '')}_${rowId}`.replace(/[^a-zA-Z0-9_]/g, '_');
+                syncQueue[existingIndex] = {
+                    ...syncQueue[existingIndex],
+                    type,
+                    data,
+                    timestamp: updatedTimestamp,
+                    category,
+                    status: initialStatus,
+                    syncReason: defaultReason || syncQueue[existingIndex].syncReason,
+                    businessKey: data?.businessKey || syncQueue[existingIndex].businessKey,
+                    metadata: { ...syncQueue[existingIndex].metadata, ...metadata },
+                    idempotencyToken: updatedToken
+                };
+            } else {
+                syncQueue.push(newEntry);
+            }
+
+            if (typeof navigator !== 'undefined' && 'geolocation' in navigator && !gpsDenied && cachedGps) {
                 newEntry.metadata = newEntry.metadata || {};
                 newEntry.metadata.gpsMetadata = cachedGps;
             }
-            // Optimization: Avoid calling navigator.geolocation.getCurrentPosition inside database-level trackModification
-            // because it runs inside an iframe where geolocation is blocked or restricted, which creates
-            // console policy violations and slows down the main thread during high-frequency saves.
+
+            const activeQueue = syncQueue.filter(i => i && i.status !== 'cloud_synced');
+            setLocalStorageItemDeferred('agrimap-pending-sync', JSON.stringify(activeQueue));
+        } else if (existingIndex !== -1) {
+            // If an existing pending entry just succeeded online, purge it immediately from pending cache
+            const cleanedQueue = syncQueue.filter((_, idx) => idx !== existingIndex);
+            setLocalStorageItemDeferred('agrimap-pending-sync', JSON.stringify(cleanedQueue));
         }
-        
-        // Compact queue: keep ALL pending/error items, cap synced audit history to 150 entries to prevent multi-MB localStorage lag
-        const pendingOrError = syncQueue.filter(i => i && (i.status === 'pending' || i.status === 'error'));
-        const syncedHistory = syncQueue.filter(i => i && i.status !== 'pending' && i.status !== 'error').slice(-150);
-        const compactedQueue = [...syncedHistory, ...pendingOrError];
-        setLocalStorageItemDeferred('agrimap-pending-sync', JSON.stringify(compactedQueue));
         
         // Update local fb_cache storage so a page reload while offline keeps the changes
         try {
@@ -532,12 +575,43 @@ export const updateSyncStatus = (syncId: string, status: SyncLogEntry['status'],
     bulkUpdateSyncStatus([syncId], status, errorMessage);
 };
 
-export const bulkUpdateSyncStatus = (syncIds: string[], status: SyncLogEntry['status'], errorMessage?: string) => {
+export const bulkUpdateSyncStatus = (syncIds: string[], status: SyncLogEntry['status'], errorMessage?: string, syncReason?: string) => {
     try {
         const idSet = new Set(syncIds);
         const syncQueue: SyncLogEntry[] = JSON.parse(localStorage.getItem('agrimap-pending-sync') || '[]');
-        const updatedQueue = syncQueue.map(item => 
-            idSet.has(item.id) ? { ...item, status, errorMessage } : item
+
+        if (status === 'cloud_synced') {
+            // Archive compact completion records into recent audit log, then IMMEDIATELY purge from pending cache
+            try {
+                const syncedItems = syncQueue.filter(item => idSet.has(item.id));
+                if (syncedItems.length > 0) {
+                    const recentRaw = localStorage.getItem('agrimap-recent-audit-log');
+                    const recentList: SyncLogEntry[] = recentRaw ? JSON.parse(recentRaw) : [];
+                    const compacted = syncedItems.map(item => {
+                        const cleanData = item.data && typeof item.data === 'object'
+                            ? Object.fromEntries(Object.entries(item.data).filter(([k]) => !['geometry', 'coordinates', 'bundledLines', 'bundledSeedlings'].includes(k)))
+                            : item.data;
+                        return { ...item, data: cleanData, status: 'cloud_synced' as const, errorMessage: undefined, syncReason: undefined };
+                    });
+                    const merged = [...recentList.filter(r => !idSet.has(r.id)), ...compacted].slice(-60);
+                    const recentSerialized = JSON.stringify(merged);
+                    localStorage.setItem('agrimap-recent-audit-log', recentSerialized);
+                    localStorageInMemory['agrimap-recent-audit-log'] = recentSerialized;
+                }
+            } catch {}
+
+            const remainingQueue = syncQueue.filter(item => !idSet.has(item.id));
+            const serialized = JSON.stringify(remainingQueue);
+            localStorage.setItem('agrimap-pending-sync', serialized);
+            localStorageInMemory['agrimap-pending-sync'] = serialized;
+            window.dispatchEvent(new CustomEvent('agrimap-sync-queue-updated'));
+            return;
+        }
+
+        const updatedQueue = syncQueue.map(item =>
+            idSet.has(item.id)
+                ? { ...item, status, errorMessage, ...(syncReason ? { syncReason } : {}) }
+                : item
         );
         const serialized = JSON.stringify(updatedQueue);
         localStorage.setItem('agrimap-pending-sync', serialized);
@@ -564,6 +638,32 @@ export const getDetailedSyncQueue = (): SyncLogEntry[] => {
     }
 };
 
+export const getRecentAuditHistory = (): SyncLogEntry[] => {
+    try {
+        const pending: SyncLogEntry[] = JSON.parse(localStorage.getItem('agrimap-pending-sync') || '[]');
+        const recent: SyncLogEntry[] = JSON.parse(localStorage.getItem('agrimap-recent-audit-log') || '[]');
+        const byId = new Map<string, SyncLogEntry>();
+        recent.forEach(item => { if (item?.id) byId.set(item.id, item); });
+        // Pending/conflict/local items always take precedence over historical copies
+        pending.forEach(item => { if (item?.id) byId.set(item.id, item); });
+        return Array.from(byId.values()).sort(
+            (a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime()
+        );
+    } catch {
+        return [];
+    }
+};
+
+export const keepSyncEntryLocallyFor30Days = (id: string) => {
+    const retainUntil = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    updateSyncLogEntry(id, {
+        status: 'local_synced',
+        retentionMode: 'temporary_30d',
+        retainUntil,
+        syncReason: 'temporary_30d'
+    });
+};
+
 export const clearSyncQueue = () => {
     localStorage.removeItem('agrimap-pending-sync');
     delete localStorageInMemory['agrimap-pending-sync'];
@@ -572,11 +672,19 @@ export const clearSyncQueue = () => {
 
 export const deleteSyncLogEntries = (ids: string[]) => {
     try {
+        const idSet = new Set(ids);
         const syncQueue: SyncLogEntry[] = JSON.parse(localStorage.getItem('agrimap-pending-sync') || '[]');
-        const updatedQueue = syncQueue.filter(entry => !ids.includes(entry.id));
+        const updatedQueue = syncQueue.filter(entry => !idSet.has(entry.id));
         const serialized = JSON.stringify(updatedQueue);
         localStorage.setItem('agrimap-pending-sync', serialized);
         localStorageInMemory['agrimap-pending-sync'] = serialized;
+        try {
+            const recent: SyncLogEntry[] = JSON.parse(localStorage.getItem('agrimap-recent-audit-log') || '[]');
+            const updatedRecent = recent.filter(entry => !idSet.has(entry.id));
+            const rSer = JSON.stringify(updatedRecent);
+            localStorage.setItem('agrimap-recent-audit-log', rSer);
+            localStorageInMemory['agrimap-recent-audit-log'] = rSer;
+        } catch {}
         window.dispatchEvent(new CustomEvent('agrimap-sync-queue-updated'));
     } catch (e) {
         console.error("Failed to delete sync log entries:", e);
@@ -585,6 +693,10 @@ export const deleteSyncLogEntries = (ids: string[]) => {
 
 export const updateSyncLogEntry = (id: string, updates: Partial<SyncLogEntry>) => {
     try {
+        if (updates.status === 'cloud_synced') {
+            bulkUpdateSyncStatus([id], 'cloud_synced');
+            return;
+        }
         const syncQueue: SyncLogEntry[] = JSON.parse(localStorage.getItem('agrimap-pending-sync') || '[]');
         const updatedQueue = syncQueue.map(entry => entry.id === id ? { ...entry, ...updates } : entry);
         const serialized = JSON.stringify(updatedQueue);
@@ -771,7 +883,7 @@ export const getDoc = async (docRef: any): Promise<any> => {
             if (typeof window !== 'undefined' && (window as any).__agrimapSetBackgroundSync) {
                 (window as any).__agrimapSetBackgroundSync(true);
             }
-            return { exists: () => false, data: () => null };
+            return { exists: () => false, data: () => null, __fetchFailed: true, __error: error };
         }
     }
     return Promise.resolve({ exists: () => false, data: () => null });
@@ -786,7 +898,7 @@ export const getDocFromServer = async (docRef: any): Promise<any> => {
             if (typeof window !== 'undefined' && (window as any).__agrimapSetBackgroundSync) {
                 (window as any).__agrimapSetBackgroundSync(true);
             }
-            return { exists: () => false, data: () => null };
+            return { exists: () => false, data: () => null, __fetchFailed: true, __error: error };
         }
     }
     return Promise.resolve({ exists: () => false, data: () => null });
@@ -924,12 +1036,28 @@ export const orderBy = (field: string, dir: 'asc' | 'desc' = 'asc'): any => {
     return { type: 'orderBy', field, dir } as any;
 };
 
+// Firestore initializes with network ENABLED by default.
+// Tracking this initial state prevents redundant startup enableNetwork(db) calls that collide with
+// active IndexedDB watch targets ('Target ID already exists').
+let lastNetworkState: boolean = true;
+let pendingNetworkOp: Promise<void> | null = null;
+
+export const isFirestoreNetworkDisabled = (): boolean => lastNetworkState === false;
+
 export const enableNetwork = async (dbInstance: any): Promise<void> => {
     if (USE_FIREBASE && dbInstance) {
+        if (dbInstance === db && lastNetworkState === true) {
+            return Promise.resolve();
+        }
         try {
-            return await firebaseEnableNetwork(dbInstance);
+            if (dbInstance === db) lastNetworkState = true;
+            const op = firebaseEnableNetwork(dbInstance);
+            if (dbInstance === db) pendingNetworkOp = op;
+            return await op;
         } catch (e) {
             console.warn('[Firebase] enableNetwork warning caught:', e);
+        } finally {
+            if (dbInstance === db) pendingNetworkOp = null;
         }
     }
     return Promise.resolve();
@@ -937,10 +1065,18 @@ export const enableNetwork = async (dbInstance: any): Promise<void> => {
 
 export const disableNetwork = async (dbInstance: any): Promise<void> => {
     if (USE_FIREBASE && dbInstance) {
+        if (dbInstance === db && lastNetworkState === false) {
+            return Promise.resolve();
+        }
         try {
-            return await firebaseDisableNetwork(dbInstance);
+            if (dbInstance === db) lastNetworkState = false;
+            const op = firebaseDisableNetwork(dbInstance);
+            if (dbInstance === db) pendingNetworkOp = op;
+            return await op;
         } catch (e) {
             console.warn('[Firebase] disableNetwork warning caught:', e);
+        } finally {
+            if (dbInstance === db) pendingNetworkOp = null;
         }
     }
     return Promise.resolve();
@@ -964,12 +1100,11 @@ export const writeBatch = (db: any): any => {
     } as any;
 };
 
-let lastNetworkState: boolean | null = null;
-
-export const isFirestoreNetworkDisabled = (): boolean => lastNetworkState === false;
-
 export const setConnectionState = async (healthy: boolean): Promise<void> => {
     if (!USE_FIREBASE) return;
+    if (pendingNetworkOp) {
+        try { await pendingNetworkOp; } catch {}
+    }
     const isManualOffline = typeof localStorage !== 'undefined' && localStorage.getItem('agrimap-manual-offline') === 'true';
     if (healthy && isManualOffline) {
         if (lastNetworkState !== false) {

@@ -5,6 +5,7 @@ import {
     getCloudAuth,
     SyncLogEntry,
     bulkUpdateSyncStatus,
+    updateSyncLogEntry,
     getDocFromServer,
     getDoc,
     increment,
@@ -15,6 +16,7 @@ import {
 } from '../firebase';
 import { USE_FIREBASE } from '../config';
 import { toast } from 'sonner';
+import { computeHarvestBusinessKey, runLocalCacheRetentionSweep } from './auditDiffService';
 
 export const CLOUD_SYNC_TOAST_ID = 'agrimap-cloud-sync';
 
@@ -23,6 +25,8 @@ export interface PushToCloudOptions {
     silent?: boolean;
     includeErrored?: boolean;
     forceOnline?: boolean;
+    /** Explicit sync entry IDs approved by the user in Local vs Cloud Diff to overwrite Cloud */
+    forceOverwriteIds?: string[];
 }
 
 let activePushPromise: Promise<boolean> | null = null;
@@ -369,18 +373,43 @@ export const syncManager = {
             }
 
             let successCount = 0;
+            let conflictCount = 0;
+            let lockedCount = 0;
             let lastBatchErrorMsg = '';
             const activeOrgId = localStorage.getItem('agri-planter-active-org') || '';
             const activeUid = auth.currentUser?.uid || cloudAuthUser?.uid || '';
+            const forceOverwriteSet = new Set(options.forceOverwriteIds || []);
+            const harvestEventCache = new Map<string, any>();
+
+            const fetchServerDocSafe = async (ref: any) => {
+                try {
+                    return await withTimeout(getDocFromServer(ref), 5000, 'Server doc verification');
+                } catch {
+                    return await getDoc(ref).catch(() => null);
+                }
+            };
+
+            const isEventWeightLockedOnCloud = async (eventId: string): Promise<boolean> => {
+                if (!eventId) return false;
+                if (harvestEventCache.has(eventId)) {
+                    return Boolean(harvestEventCache.get(eventId)?.weightEntryLocked);
+                }
+                const evSnap = await fetchServerDocSafe(doc(syncDb, 'harvestEvents', eventId));
+                const evData = evSnap && evSnap.exists() ? evSnap.data() : null;
+                harvestEventCache.set(eventId, evData);
+                return Boolean(evData?.weightEntryLocked);
+            };
 
             const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
             try {
-                // Cellular Timeout Guard: Maximum 100 Firestore operations per batch transaction
-                const batchSize = 100; 
+                // Scenario 3 (Days-later batch sync) + Scenarios 1 & 2:
+                // Evaluate every item individually so missing (+) items upload cleanly while
+                // duplicate / conflicting / locked-event records pause safely in Local vs Cloud Diff!
+                const batchSize = 50;
                 for (let i = 0; i < pendingItems.length; i += batchSize) {
                     if (i > 0) {
-                        await sleep(200);
+                        await sleep(180);
                     }
 
                     const chunk = pendingItems.slice(i, i + batchSize);
@@ -388,26 +417,23 @@ export const syncManager = {
                     const chunkIds: string[] = [];
                     const skippedMalformedIds: string[] = [];
 
-                    // Bounded parallel lookup for idempotency tokens (speeds up 40+ item queues drastically)
+                    // Bounded parallel lookup for idempotency tokens + business keys
                     const tokenExistsMap = new Map<string, boolean>();
-                    const itemsWithTokens = chunk.filter(item => Boolean(item.idempotencyToken));
+                    const bizKeyExistsMap = new Map<string, boolean>();
                     const lookupConcurrency = 10;
-                    for (let tIdx = 0; tIdx < itemsWithTokens.length; tIdx += lookupConcurrency) {
-                        const slice = itemsWithTokens.slice(tIdx, tIdx + lookupConcurrency);
+                    for (let tIdx = 0; tIdx < chunk.length; tIdx += lookupConcurrency) {
+                        const slice = chunk.slice(tIdx, tIdx + lookupConcurrency);
                         await Promise.all(slice.map(async (item) => {
-                            const token = item.idempotencyToken!;
-                            try {
-                                const tokenRef = doc(syncDb, 'processedTokens', token);
-                                let tokenSnap: any = null;
-                                try {
-                                    tokenSnap = await withTimeout(getDocFromServer(tokenRef), 5000, 'Token check');
-                                } catch {
-                                    tokenSnap = await getDoc(tokenRef).catch(() => null);
-                                }
+                            if (item.idempotencyToken) {
+                                const token = item.idempotencyToken;
+                                const tokenSnap = await fetchServerDocSafe(doc(syncDb, 'processedTokens', token));
                                 tokenExistsMap.set(token, Boolean(tokenSnap && tokenSnap.exists()));
-                            } catch (tokenErr) {
-                                console.warn(`[SyncManager-Idempotence] Error querying processedToken ${token}, fallback to standard execution`, tokenErr);
-                                tokenExistsMap.set(token, false);
+                            }
+                            if (item.path.startsWith('harvestEntries/') && item.data && item.type !== 'delete') {
+                                const bizKey = item.businessKey || computeHarvestBusinessKey(item.data);
+                                const safeBizToken = `biz_${bizKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`.slice(0, 120);
+                                const bizSnap = await fetchServerDocSafe(doc(syncDb, 'processedTokens', safeBizToken));
+                                bizKeyExistsMap.set(item.id, Boolean(bizSnap && bizSnap.exists()));
                             }
                         }));
                     }
@@ -422,15 +448,77 @@ export const syncManager = {
                                 continue;
                             }
 
-                            // Idempotency token check
-                            if (item.idempotencyToken) {
-                                const alreadyProcessed = tokenExistsMap.get(item.idempotencyToken) === true;
-                                if (alreadyProcessed) {
-                                    console.warn(`[SyncManager] Token ${item.idempotencyToken} has already been processed on the cloud. Avoiding duplicate delta count.`);
-                                    chunkIds.push(item.id);
+                            const isUserApprovedOverwrite = forceOverwriteSet.has(item.id);
+
+                            // WEIGHT LOCK GUARD: Never upload harvestEntries into a locked harvestEvent!
+                            if (colPath === 'harvestEntries' && item.data?.harvestEventId && item.type !== 'delete') {
+                                const locked = await isEventWeightLockedOnCloud(String(item.data.harvestEventId));
+                                if (locked) {
+                                    lockedCount += 1;
+                                    conflictCount += 1;
+                                    updateSyncLogEntry(item.id, {
+                                        status: 'conflict',
+                                        syncReason: 'event_locked',
+                                        errorMessage: 'ევენთზე წონის შეყვანა დახურულია — ატვირთვა დაბლოკილია',
+                                        conflictCloudData: harvestEventCache.get(String(item.data.harvestEventId)) || { weightEntryLocked: true }
+                                    });
+                                    continue;
+                                }
+                            }
+
+                            // Idempotency token check (exact same operation already committed)
+                            if (item.idempotencyToken && tokenExistsMap.get(item.idempotencyToken) === true) {
+                                chunkIds.push(item.id);
+                                continue;
+                            }
+
+                            const docRef = doc(syncDb, colPath, docId);
+
+                            // SCENARIO 1, 2 & 3 DUPLICATE / SILENT-OVERWRITE SHIELD
+                            if (!isUserApprovedOverwrite && (item.type === 'set' || item.type === 'update' || item.type === 'add')) {
+                                // A. Duplicate business-key / QR check for harvestEntries
+                                if (colPath === 'harvestEntries' && bizKeyExistsMap.get(item.id) === true) {
+                                    const existingSnap = await fetchServerDocSafe(docRef);
+                                    conflictCount += 1;
+                                    updateSyncLogEntry(item.id, {
+                                        status: 'conflict',
+                                        syncReason: 'duplicate',
+                                        errorMessage: 'იდენტური QR ან ყუთის ჩანაწერი უკვე არსებობს ღრუბელზე — გაჩერდა Diff-ში',
+                                        conflictCloudData: existingSnap && existingSnap.exists() ? existingSnap.data() : { _status: 'Duplicate business key on Cloud' }
+                                    });
                                     continue;
                                 }
 
+                                // B. Pre-existing document divergence check (no silent overwrite of another device's Cloud data!)
+                                if (!['harvestEvents', 'inventoryItems', 'plantationFeatures'].includes(colPath)) {
+                                    const serverSnap = await fetchServerDocSafe(docRef);
+                                    if (serverSnap && serverSnap.exists()) {
+                                        const serverData = serverSnap.data() || {};
+                                        const localDevice = item.metadata?.deviceId || item.data?.deviceId;
+                                        const cloudDevice = serverData.deviceId || serverData.lastModifiedByDevice;
+                                        const serverNewer = serverData.updatedAt && item.timestamp &&
+                                            new Date(serverData.updatedAt).getTime() > new Date(item.timestamp).getTime();
+                                        const differentDeviceConflict = Boolean(cloudDevice && localDevice && cloudDevice !== localDevice);
+                                        const isDuplicateHarvestDoc = colPath === 'harvestEntries';
+
+                                        if (isDuplicateHarvestDoc || differentDeviceConflict || serverNewer) {
+                                            conflictCount += 1;
+                                            updateSyncLogEntry(item.id, {
+                                                status: 'conflict',
+                                                syncReason: isDuplicateHarvestDoc ? 'duplicate' : 'conflict',
+                                                errorMessage: isDuplicateHarvestDoc
+                                                    ? 'ჩანაწერი უკვე არსებობს ღრუბელზე — გაჩერდა გადამოწმებისთვის Diff-ში'
+                                                    : 'ღრუბელზე არსებობს სხვა მოწყობილობის ვერსია — ჩუმი გადაწერა შეჩერებულია',
+                                                conflictCloudData: serverData
+                                            });
+                                            continue;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Stamp idempotency + business key tokens on Cloud
+                            if (item.idempotencyToken) {
                                 const tokenRef = doc(syncDb, 'processedTokens', item.idempotencyToken);
                                 batch.set(tokenRef, {
                                     processedAt: new Date().toISOString(),
@@ -440,8 +528,17 @@ export const syncManager = {
                                     createdBy: activeUid || ''
                                 });
                             }
-                            
-                            const docRef = doc(syncDb, colPath, docId);
+                            if (colPath === 'harvestEntries' && item.data && item.type !== 'delete') {
+                                const bizKey = item.businessKey || computeHarvestBusinessKey(item.data);
+                                const safeBizToken = `biz_${bizKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`.slice(0, 120);
+                                batch.set(doc(syncDb, 'processedTokens', safeBizToken), {
+                                    processedAt: new Date().toISOString(),
+                                    path: item.path,
+                                    businessKey: bizKey,
+                                    organizationId: item.organizationId || activeOrgId || '',
+                                    createdBy: activeUid || ''
+                                });
+                            }
 
                             switch (item.type) {
                                 case 'set':
@@ -451,15 +548,12 @@ export const syncManager = {
                                         skippedMalformedIds.push(item.id);
                                         continue;
                                     }
-                                    if (['harvestEvents', 'inventoryItems', 'plantationFeatures'].includes(colPath)) {
+                                    if (['harvestEvents', 'inventoryItems', 'plantationFeatures'].includes(colPath) && !isUserApprovedOverwrite) {
                                         await applySmartCollisionMerge(syncDb, colPath, docId, item, batch, pendingItems);
+                                    } else if (item.type === 'set' || item.type === 'add') {
+                                        batch.set(docRef, item.data);
                                     } else {
-                                        if (item.type === 'set' || item.type === 'add') {
-                                            batch.set(docRef, item.data);
-                                        } else {
-                                            // Merge prevents NOT_FOUND errors on missing docs from failing the entire batch
-                                            batch.set(docRef, item.data, { merge: true });
-                                        }
+                                        batch.set(docRef, item.data, { merge: true });
                                     }
                                     break;
                                 case 'delete':
@@ -482,18 +576,35 @@ export const syncManager = {
 
                     try {
                         await withTimeout(batch.commit(), 20000, 'Firestore batch commit');
+                        // IMMEDIATELY purge successfully synced records from pending cache!
                         bulkUpdateSyncStatus(chunkIds, 'cloud_synced');
                         successCount += chunkIds.length;
                     } catch (batchError: any) {
                         console.error("Batch commit failed:", batchError);
                         lastBatchErrorMsg = batchError?.message || "Batch failed";
-                        bulkUpdateSyncStatus(chunkIds, 'error', lastBatchErrorMsg);
+                        const reason = lastBatchErrorMsg.toLowerCase().includes('quota') || lastBatchErrorMsg.toLowerCase().includes('resource-exhausted')
+                            ? 'quota'
+                            : 'server_unreachable';
+                        bulkUpdateSyncStatus(chunkIds, 'error', lastBatchErrorMsg, reason);
                     }
+                }
+
+                // Refresh Notification Bell retention / conflict notices
+                runLocalCacheRetentionSweep();
+
+                if (conflictCount > 0 && !silent) {
+                    toast.warning(
+                        lockedCount > 0
+                            ? `${successCount} აიტვირთა, ${conflictCount} შეჩერდა Diff-ში (${lockedCount} დახურულ ევენთზე). იხილეთ /audit.html`
+                            : `${successCount} აიტვირთა ღრუბელზე, ${conflictCount} სადავო ჩანაწერი გადავიდა Local vs Cloud Diff-ში (/audit.html).`,
+                        { id: toastId, duration: 5500 }
+                    );
+                    return successCount > 0;
                 }
 
                 if (successCount > 0) {
                     if (!silent) {
-                        toast.success(`Cloud Sync Complete: ${successCount} operations synchronized atomically.`, { id: toastId, duration: 4000 });
+                        toast.success(`Cloud Sync Complete: ${successCount} operations synchronized & cleared from cache.`, { id: toastId, duration: 4000 });
                     } else if (options.toastId) {
                         toast.dismiss(toastId);
                     }
@@ -535,19 +646,18 @@ export const syncManager = {
         const syncQueue: SyncLogEntry[] = JSON.parse(localStorage.getItem('agrimap-pending-sync') || '[]');
         const activeItems = syncQueue.filter(i => {
             const isIgnoredPath = i.path === 'users/guest' || i.path.startsWith('users/guest/');
-            return (i.status === 'pending' || i.status === 'error') && !isIgnoredPath;
+            return (i.status === 'pending' || i.status === 'error' || i.status === 'conflict') && !isIgnoredPath;
         });
 
-        // 1. Any existing operation in error status is a conflict requiring auditing
-        if (activeItems.some(i => i.status === 'error')) {
+        // 1. Any operation in error or conflict status requires visual Diff review
+        if (activeItems.some(i => i.status === 'error' || i.status === 'conflict')) {
             return true;
         }
 
-        // 2. Edits to existing crucial shared enterprise objects (events and Stock balances)
-        const conflictPaths = ['harvestEvents', 'inventoryItems'];
+        // 2. Edits to existing shared enterprise objects (events, stock, work assignments)
+        const conflictPaths = ['harvestEvents', 'inventoryItems', 'workAssignments'];
         const hasRisk = activeItems.some(item => {
             const col = item.path.split('/')[0];
-            // creations (add / set on non-existing path is fine, but updates/sets to pre-existing rows represent conflict potentials)
             return conflictPaths.includes(col) && item.type !== 'add';
         });
 

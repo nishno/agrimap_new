@@ -4,6 +4,7 @@ import { SystemLog } from '../types';
 import { DocumentTextIcon, CheckIcon, AlertTriangleIcon, XIcon, ClockIcon, ServerStackIcon, CloudIcon, ShieldCheckIcon, RefreshCwIcon, TrashIcon, LaptopIcon as Monitor } from './Icons';
 import { toast } from 'sonner';
 import { SYSTEM_VERSION_HISTORY } from '../utils/version';
+import { getSyncQueueSize } from '../firebase';
 
 interface LogsViewProps {
     logs: SystemLog[];
@@ -36,7 +37,18 @@ const LogsView: React.FC<LogsViewProps> = ({
     const [selectedModule, setSelectedModule] = useState<string>('all');
     const [showAiAnalysis, setShowAiAnalysis] = useState(false);
     const [aiAnalysisResult, setAiAnalysisResult] = useState<string | null>(null);
+    const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => getSyncQueueSize());
     const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+    React.useEffect(() => {
+        const updateCount = () => setPendingSyncCount(getSyncQueueSize());
+        window.addEventListener('agrimap-sync-queue-updated', updateCount);
+        window.addEventListener('storage', updateCount);
+        return () => {
+            window.removeEventListener('agrimap-sync-queue-updated', updateCount);
+            window.removeEventListener('storage', updateCount);
+        };
+    }, []);
 
     React.useEffect(() => {
         if (!isSystemAdmin) return;
@@ -123,7 +135,32 @@ const LogsView: React.FC<LogsViewProps> = ({
                     </div>
                     
                     <div className="flex flex-wrap gap-2">
-                        {/* Data State Auditor temporarily disabled */}
+                        <a
+                            href="/audit.html"
+                            className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs tracking-wide shadow-md transition-all flex items-center gap-2"
+                        >
+                            <ShieldCheckIcon size={16} />
+                            <span>სისტემური აუდიტის ჟურნალი</span>
+                            {pendingSyncCount > 0 && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">
+                                    {pendingSyncCount}
+                                </span>
+                            )}
+                        </a>
+                        <a
+                            href="/audit.html?tab=diff"
+                            className="px-4 py-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-black text-xs tracking-wide transition-all flex items-center gap-2"
+                        >
+                            <CloudIcon size={16} />
+                            <span>Local vs Cloud Diff</span>
+                        </a>
+                        <a
+                            href="/audit.html?tab=harvest"
+                            className="px-4 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-black text-xs tracking-wide transition-all flex items-center gap-2"
+                        >
+                            <DocumentTextIcon size={16} />
+                            <span>კრეფის ისტორია</span>
+                        </a>
                     </div>
                 </div>
 

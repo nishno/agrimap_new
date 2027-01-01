@@ -51,9 +51,11 @@ import {
     updateDoc,
     deleteDoc,
     updateSyncLogEntry,
+    keepSyncEntryLocallyFor30Days,
     SyncLogEntry
 } from '../../firebase';
 import { describeFlightRecord } from './DataStateAuditor';
+import { computeHumanDiff, formatAuditEntryHuman, runLocalCacheRetentionSweep } from '../../services/auditDiffService';
 
 interface SyncConflictModalProps {
     isOpen: boolean;
@@ -356,6 +358,14 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({
             console.error(err);
             toast.error(isKa ? "გაგზავნა ვერ მოხერხდა" : "Failed to push entry");
         }
+    };
+
+    const handleKeepLocal30Days = (id: string) => {
+        keepSyncEntryLocallyFor30Days(id);
+        runLocalCacheRetentionSweep();
+        refreshQueue();
+        toast.info(isKa ? 'ჩანაწერი დატოვებულია ლოკალურზე 30 დღით (შეტყობინება დაემატა ზარში)' : 'Kept locally for 30 days');
+        if (inspectingItem?.id === id) setInspectingItem(null);
     };
 
     const handleDeleteSingle = (id: string) => {
@@ -820,72 +830,122 @@ export const SyncConflictModal: React.FC<SyncConflictModalProps> = ({
                         </div>
                     </div>
 
-                    {/* Diff Inspector Modal */}
-                    {inspectingItem && (
-                        <div className="fixed inset-0 bg-slate-950/85 z-[1000] flex items-center justify-center p-4 backdrop-blur-md" onClick={() => setInspectingItem(null)}>
-                            <div className="bg-white rounded-[28px] p-6 max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-indigo-100" onClick={e => e.stopPropagation()}>
-                                <div className="flex justify-between items-center pb-3 border-b border-slate-100 mb-3">
-                                    <div className="flex items-center gap-2.5">
-                                        <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
-                                            <GitCompare size={18} />
+                    {/* Visual Human-Readable Diff Inspector Modal */}
+                    {inspectingItem && (() => {
+                        const humanMeta = formatAuditEntryHuman(inspectingItem, isKa);
+                        const diffReport = computeHumanDiff(inspectingItem.data, cloudInspectDoc ?? inspectingItem.conflictCloudData, isKa, humanMeta.headline);
+                        return (
+                            <div className="fixed inset-0 bg-slate-950/85 z-[1000] flex items-center justify-center p-4 backdrop-blur-md" onClick={() => setInspectingItem(null)}>
+                                <div className="bg-white rounded-[28px] p-6 max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-indigo-100" onClick={e => e.stopPropagation()}>
+                                    <div className="flex justify-between items-center pb-3 border-b border-slate-100 mb-3 gap-2">
+                                        <div className="flex items-center gap-2.5">
+                                            <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+                                                <GitCompare size={18} />
+                                            </div>
+                                            <div>
+                                                <h3 className="text-base font-black text-slate-900">
+                                                    {isKa ? "ლოკალური და ღრუბლოვანი შედარება (Diff)" : "Local vs Cloud Comparison (Diff)"}
+                                                </h3>
+                                                <p className="text-xs font-bold text-slate-500">
+                                                    {humanMeta.headline} • {humanMeta.formattedDateTime}
+                                                </p>
+                                            </div>
                                         </div>
-                                        <div>
-                                            <h3 className="text-base font-black text-slate-900">
-                                                {isKa ? "ვერსიების შედარება (3-Way Diff)" : "Version Diff: Local vs Cloud"}
-                                            </h3>
-                                            <p className="text-[11px] font-mono text-slate-400">Path: {inspectingItem.path}</p>
+                                        <div className="flex items-center gap-2">
+                                            <a
+                                                href="/audit.html?tab=diff"
+                                                className="px-2.5 py-1 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-[10px] font-black"
+                                            >
+                                                {isKa ? "სრული აუდიტი" : "Open /audit.html"}
+                                            </a>
+                                            <button onClick={() => setInspectingItem(null)} className="p-1 text-slate-400 hover:text-slate-700">
+                                                ✕
+                                            </button>
                                         </div>
                                     </div>
-                                    <button onClick={() => setInspectingItem(null)} className="p-1 text-slate-400 hover:text-slate-700">
-                                        ✕
-                                    </button>
-                                </div>
 
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1 overflow-y-auto p-1 text-xs">
-                                    {/* Local Tablet Record */}
-                                    <div className="bg-indigo-50/50 rounded-2xl p-4 border border-indigo-200/80 flex flex-col">
-                                        <span className="text-[10px] font-black uppercase text-indigo-700 mb-2 flex items-center gap-1">
-                                            <Tablet size={12} /> {isKa ? "ტაბლეტის ლოკალური ჩანაწერი" : "Local Tablet Snapshot"}
-                                        </span>
-                                        <pre className="font-mono text-[11px] text-indigo-950 flex-1 overflow-x-auto whitespace-pre-wrap">
-                                            {JSON.stringify(inspectingItem.data, null, 2)}
-                                        </pre>
-                                    </div>
+                                    <div className="flex-1 overflow-y-auto space-y-3 p-1 text-xs">
+                                        <div className="flex flex-wrap gap-2 font-bold text-[11px]">
+                                            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                + {isKa ? "არსებობს ლოკალურად (აკლია ღრუბელზე)" : "Local only (Missing in Cloud)"}
+                                            </span>
+                                            <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200">
+                                                − {isKa ? "აკლია / წაშლილია / განსხვავდება" : "Missing / Deleted / Changed"}
+                                            </span>
+                                        </div>
 
-                                    {/* Cloud Record */}
-                                    <div className="bg-emerald-50/50 rounded-2xl p-4 border border-emerald-200/80 flex flex-col">
-                                        <span className="text-[10px] font-black uppercase text-emerald-700 mb-2 flex items-center gap-1">
-                                            <Globe size={12} /> {isKa ? "Cloud სერვერის მიმდინარე მონაცემი" : "Cloud Server Snapshot"}
-                                        </span>
                                         {isLoadingInspect ? (
-                                            <p className="text-slate-400 italic py-8 text-center">{isKa ? "იტვირთება..." : "Loading..."}</p>
+                                            <p className="text-slate-400 italic py-8 text-center">{isKa ? "მიმდინარეობს ღრუბელთან შედარება..." : "Loading Cloud snapshot..."}</p>
                                         ) : (
-                                            <pre className="font-mono text-[11px] text-emerald-950 flex-1 overflow-x-auto whitespace-pre-wrap">
-                                                {JSON.stringify(cloudInspectDoc, null, 2)}
-                                            </pre>
+                                            <div className="rounded-2xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
+                                                <div className="grid grid-cols-12 bg-slate-50 px-3 py-2 text-[10px] font-black uppercase text-slate-500">
+                                                    <div className="col-span-4">{isKa ? "ველი" : "Field"}</div>
+                                                    <div className="col-span-4">{isKa ? "ლოკალური" : "Local"}</div>
+                                                    <div className="col-span-4">{isKa ? "ღრუბელი" : "Cloud"}</div>
+                                                </div>
+                                                {diffReport.rows.map(row => (
+                                                    <div
+                                                        key={row.key}
+                                                        className={`grid grid-cols-12 px-3 py-2 items-center gap-2 ${
+                                                            row.kind === 'local_only'
+                                                                ? 'bg-emerald-50/70'
+                                                                : row.kind === 'changed' || row.kind === 'cloud_only'
+                                                                ? 'bg-rose-50/70'
+                                                                : 'bg-white'
+                                                        }`}
+                                                    >
+                                                        <div className="col-span-4 font-bold text-slate-800 flex items-center gap-1.5">
+                                                            <span className={`font-black ${row.kind === 'local_only' ? 'text-emerald-600' : row.kind === 'same' ? 'text-slate-400' : 'text-rose-600'}`}>
+                                                                {row.kind === 'local_only' ? '+' : row.kind === 'same' ? '=' : '−'}
+                                                            </span>
+                                                            <span className="truncate">{row.label}</span>
+                                                        </div>
+                                                        <div className={`col-span-4 font-semibold break-words ${row.kind === 'local_only' || row.kind === 'changed' ? 'text-emerald-800' : 'text-slate-700'}`}>
+                                                            {row.localValue}
+                                                        </div>
+                                                        <div className={`col-span-4 font-semibold break-words ${row.kind === 'same' ? 'text-slate-500' : 'text-rose-700'}`}>
+                                                            {row.kind === 'local_only' ? (isKa ? '− (არ არის ღრუბელზე)' : '− (Not in Cloud)') : row.cloudValue}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
                                         )}
+
+                                        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-1">
+                                            <p className="text-[11px] font-black text-amber-900">{isKa ? "მარტივი ახსნა:" : "Plain Explanation:"}</p>
+                                            <p className="text-xs text-amber-950 font-medium leading-relaxed">{diffReport.summaryText}</p>
+                                            <p className="text-[11px] text-amber-800">{humanMeta.reasonText}</p>
+                                        </div>
                                     </div>
-                                </div>
 
-                                <div className="pt-3 border-t border-slate-100 flex justify-between items-center mt-3">
-                                    <button 
-                                        onClick={() => handleDeleteSingle(inspectingItem.id)}
-                                        className="px-4 py-2 border border-rose-200 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-black uppercase tracking-wider"
-                                    >
-                                        {isKa ? "ლოკალურის წაშლა" : "Discard"}
-                                    </button>
+                                    <div className="pt-3 border-t border-slate-100 flex flex-wrap justify-between items-center gap-2 mt-3">
+                                        <button 
+                                            onClick={() => handleDeleteSingle(inspectingItem.id)}
+                                            className="px-4 py-2 border border-rose-200 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-black"
+                                        >
+                                            {isKa ? "წაშლა" : "Delete"}
+                                        </button>
 
-                                    <button 
-                                        onClick={() => handlePushSingle(inspectingItem)}
-                                        className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-md flex items-center gap-1.5"
-                                    >
-                                        <CloudUpload size={13} />
-                                        {isKa ? "ამ ჩანაწერის გასინქრონება" : "Merge & Push to Cloud"}
-                                    </button>
+                                        <div className="flex flex-wrap gap-2">
+                                            <button 
+                                                onClick={() => handleKeepLocal30Days(inspectingItem.id)}
+                                                className="px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-black"
+                                            >
+                                                {isKa ? "ლოკალურზე დროებით დატოვება (30 დღე)" : "Keep Locally (30 Days)"}
+                                            </button>
+                                            <button 
+                                                onClick={() => handlePushSingle(inspectingItem)}
+                                                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5"
+                                            >
+                                                <CloudUpload size={13} />
+                                                {isKa ? "ღრუბელზე გადაწერა" : "Overwrite Cloud"}
+                                            </button>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                    )}
+                        );
+                    })()}
                 </motion.div>
             </div>
         </AnimatePresence>

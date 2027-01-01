@@ -921,7 +921,8 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
     }
   };
 
-  // Automatically execute scheduled analysis on Dashboard when configured schedule is due
+  // Automatically execute scheduled analysis on Dashboard when configured schedule is due.
+  // Deferred by 2.5s so initial Dashboard boot & touch/scroll interactivity are never blocked.
   useEffect(() => {
     if (!aiConfig.isEnabled || aiConfig.autoDisplayOnDashboard === false) return;
     if (isAiLoading) return;
@@ -929,9 +930,13 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
 
     const runKey = `${aiConfig.cadence}|${(aiConfig.selectedModules || []).join(',')}|${latestReport?.id || 'initial'}`;
     if (autoScheduledRunKeyRef.current === runKey) return;
-    autoScheduledRunKeyRef.current = runKey;
 
-    executeDashboardAnalysis('scheduled');
+    const timer = setTimeout(() => {
+      autoScheduledRunKeyRef.current = runKey;
+      executeDashboardAnalysis('scheduled');
+    }, 2500);
+
+    return () => clearTimeout(timer);
   }, [
     aiConfig.isEnabled,
     aiConfig.autoDisplayOnDashboard,
@@ -1038,6 +1043,28 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           })
           .sort((a, b) => a.order - b.order);
   }, [normalizedLayout, props.personalOnly, onboardingStatus, effectiveAllowedWidgets]);
+
+  // Progressive widget hydration: paint the first 6 above-the-fold widgets immediately,
+  // then mount the rest smoothly in small chunks so Tablet & PC never freeze on Dashboard load.
+  const [renderedWidgetCount, setRenderedWidgetCount] = useState<number>(6);
+  useEffect(() => {
+      if (renderedWidgetCount >= sortedWidgets.length) return;
+      let cancelled = false;
+      const timer = setTimeout(() => {
+          if (!cancelled) {
+              setRenderedWidgetCount(prev => Math.min(sortedWidgets.length, prev + 6));
+          }
+      }, 90);
+      return () => {
+          cancelled = true;
+          clearTimeout(timer);
+      };
+  }, [renderedWidgetCount, sortedWidgets.length]);
+
+  const visibleWidgetsToRender = useMemo(
+      () => (renderedWidgetCount >= sortedWidgets.length ? sortedWidgets : sortedWidgets.slice(0, renderedWidgetCount)),
+      [sortedWidgets, renderedWidgetCount]
+  );
 
   // Smooth pointer-based drag-and-drop state for dashboard widgets (works across mouse, touch & iframes)
   const [draggedWidgetId, setDraggedWidgetId] = useState<string | null>(null);
@@ -1942,7 +1969,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 grid-flow-row-dense gap-4 md:gap-5 items-start">
-                    {sortedWidgets.map((widget, idx) => (
+                    {visibleWidgetsToRender.map((widget, idx) => (
                         <DashboardWidgetCard
                             key={widget.id}
                             widget={widget}
@@ -2161,19 +2188,21 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           />
         )}
 
-        <WidgetManagerModal 
-            isOpen={isManageModalOpen} 
-            onClose={() => setIsManageModalOpen(false)} 
-            layout={dashboardLayout} 
-            onUpdate={onSetDashboardLayout} 
-            userId={props.currentUser?.id}
-            mapPosition={mapPosition}
-            onUpdateMapPosition={handleSetMapPosition}
-            onboardingStatus={onboardingStatus}
-            allowedWidgetTypes={effectiveAllowedWidgets}
-        />
+        {isManageModalOpen && (
+          <WidgetManagerModal 
+              isOpen={isManageModalOpen} 
+              onClose={() => setIsManageModalOpen(false)} 
+              layout={dashboardLayout} 
+              onUpdate={onSetDashboardLayout} 
+              userId={props.currentUser?.id}
+              mapPosition={mapPosition}
+              onUpdateMapPosition={handleSetMapPosition}
+              onboardingStatus={onboardingStatus}
+              allowedWidgetTypes={effectiveAllowedWidgets}
+          />
+        )}
 
-        {activeOrgId && (
+        {isCropModalOpen && activeOrgId && (
             <CropManagementModal 
                 isOpen={isCropModalOpen}
                 onClose={() => setIsCropModalOpen(false)}
@@ -2208,7 +2237,7 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           </React.Suspense>
         )}
 
-        {rolePopupCaps.canSeeIntercomPopup && (
+        {isIntercomPopUpOpen && rolePopupCaps.canSeeIntercomPopup && (
           <IntercomPopUpModal
               isOpen={isIntercomPopUpOpen}
               onClose={() => setIsIntercomPopUpOpen(false)}
@@ -2232,20 +2261,22 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
           />
         )}
 
-        <CreateOrganizationModal
-            isOpen={isCreateOrgModalOpen}
-            onClose={() => setIsCreateOrgModalOpen(false)}
-            user={props.currentUser}
-            organizations={props.organizations}
-            memberships={props.memberships}
-            onAddOrg={props.onAddOrg}
-            onSwitchOrg={props.onSwitchOrg}
-            onUpdateUser={props.onUpdateUser}
-            onStartMapRegistration={(regData) => {
-                setIsCreateOrgModalOpen(false);
-                window.dispatchEvent(new CustomEvent('agrimap_start_map_registration', { detail: regData }));
-            }}
-        />
+        {isCreateOrgModalOpen && (
+          <CreateOrganizationModal
+              isOpen={isCreateOrgModalOpen}
+              onClose={() => setIsCreateOrgModalOpen(false)}
+              user={props.currentUser}
+              organizations={props.organizations}
+              memberships={props.memberships}
+              onAddOrg={props.onAddOrg}
+              onSwitchOrg={props.onSwitchOrg}
+              onUpdateUser={props.onUpdateUser}
+              onStartMapRegistration={(regData) => {
+                  setIsCreateOrgModalOpen(false);
+                  window.dispatchEvent(new CustomEvent('agrimap_start_map_registration', { detail: regData }));
+              }}
+          />
+        )}
         
         <style>{`
             .custom-scrollbar::-webkit-scrollbar { width: 4px; }
@@ -2265,4 +2296,4 @@ export const Dashboard: React.FC<DashboardProps> = (props) => {
   );
 };
 
-export default Dashboard;
+export default React.memo(Dashboard);

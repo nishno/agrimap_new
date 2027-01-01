@@ -5,12 +5,14 @@ import jsQR from 'jsqr';
 import { useLanguage } from '../contexts/LanguageContext';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
-import { Scale, RotateCcw, PenTool, Keyboard, Eraser, QrCode, Camera, ShieldCheck, Settings, Eye, EyeOff, ArrowUp, ArrowDown, Sparkles, GripVertical, X, Pencil, Users, Check, Trash2, ListFilter, Plus, ScanLine, CheckCircle2, UserCheck, CornerDownRight, Clock, ArrowRight, Package, Calendar } from 'lucide-react';
+import { Scale, RotateCcw, PenTool, Keyboard, Eraser, QrCode, Camera, ShieldCheck, Settings, Eye, EyeOff, ArrowUp, ArrowDown, Sparkles, GripVertical, X, Pencil, Users, Check, Trash2, ListFilter, Plus, ScanLine, CheckCircle2, UserCheck, CornerDownRight, Clock, ArrowRight, Package, Calendar, Lock, Unlock, AlertTriangle } from 'lucide-react';
 import { getStoredActiveUser, ActiveUsersPresenceBar } from '../utils/userPresence';
 import QrScannerModal from './QrScannerModal';
 import { findMatchingEmployee } from '../utils/employeeMatching';
 import { parseUniversalScan } from '../utils/universalScannerParser';
 import { playScannerBeep, initGlobalHardwareScannerListener, parseBarcodePayload } from '../utils/hardwareScannerBus';
+import { computeHarvestBusinessKey, getFriendlyDeviceLabel, getOrCreateDeviceId, formatGeorgianDateTime } from '../services/auditDiffService';
+import { db, doc, updateDoc } from '../firebase';
 
 export interface AutoScanReceipt {
     id: string;
@@ -1195,6 +1197,143 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
     const [isWithPunets, setIsWithPunets] = useState<boolean>(true);
     const [halfBoxPunets, setHalfBoxPunets] = useState<number>(6);
 
+    // Zero-lag O(1) Smart Sequential Box Numbering + Weight Lock + Duplicate Guard
+    const thisDeviceId = useMemo(() => getOrCreateDeviceId(), []);
+    const lastLocalBoxByWorkerRef = useRef<Map<string, number>>(new Map());
+    const [manualBoxSeqOverride, setManualBoxSeqOverride] = useState<number | ''>('');
+    const [isLockConfirmOpen, setIsLockConfirmOpen] = useState<boolean>(false);
+    const [duplicateConfirmPayload, setDuplicateConfirmPayload] = useState<{
+        entry: Omit<HarvestEntry, 'id'>;
+        existing: HarvestEntry;
+        reasonKa: string;
+        reasonEn: string;
+        boxSeqNo?: number;
+    } | null>(null);
+
+    const currentEventObj = useMemo(
+        () => harvestEvents?.find(e => e.id === eventId) || null,
+        [harvestEvents, eventId]
+    );
+    const isWeightEntryLocked = Boolean(currentEventObj?.weightEntryLocked);
+
+    // O(1) RAM index of box numbers & QR codes per worker (<2ms, zero Firestore reads)
+    const workerBoxIndex = useMemo(() => {
+        const byWorker = new Map<string, {
+            usedNumbers: Set<number>;
+            maxNo: number;
+            entriesByBoxNo: Map<number, HarvestEntry>;
+            otherDeviceNums: Set<number>;
+            entries: HarvestEntry[];
+        }>();
+        const byQr = new Map<string, HarvestEntry>();
+
+        const sortedEntries = [...entries].sort((a, b) =>
+            String(a.scannedAt || '').localeCompare(String(b.scannedAt || ''))
+        );
+
+        for (const entry of sortedEntries) {
+            if (!entry) continue;
+            if (entry.crateCode) {
+                byQr.set(String(entry.crateCode).trim().toUpperCase(), entry);
+            }
+            const empId = entry.employeeId;
+            if (!empId) continue;
+            let rec = byWorker.get(empId);
+            if (!rec) {
+                rec = {
+                    usedNumbers: new Set<number>(),
+                    maxNo: 0,
+                    entriesByBoxNo: new Map<number, HarvestEntry>(),
+                    otherDeviceNums: new Set<number>(),
+                    entries: []
+                };
+                byWorker.set(empId, rec);
+            }
+            const boxNo =
+                typeof entry.sequentialBoxNo === 'number' && entry.sequentialBoxNo > 0
+                    ? entry.sequentialBoxNo
+                    : rec.maxNo + 1;
+            rec.usedNumbers.add(boxNo);
+            if (boxNo > rec.maxNo) rec.maxNo = boxNo;
+            rec.entriesByBoxNo.set(boxNo, entry);
+            if (entry.deviceId && entry.deviceId !== thisDeviceId) {
+                rec.otherDeviceNums.add(boxNo);
+            }
+            rec.entries.push(entry);
+        }
+        return { byWorker, byQr };
+    }, [entries, thisDeviceId]);
+
+    const smartBoxInfo = useMemo(() => {
+        if (!employeeId) {
+            return { suggestedBoxNo: 1, skippedByOtherDevices: [] as number[], existingCount: 0 };
+        }
+        const rec = workerBoxIndex.byWorker.get(employeeId);
+        if (!rec) {
+            return { suggestedBoxNo: 1, skippedByOtherDevices: [] as number[], existingCount: 0 };
+        }
+        let suggested = rec.maxNo + 1;
+        while (rec.usedNumbers.has(suggested)) suggested += 1;
+
+        const lastLocal = lastLocalBoxByWorkerRef.current.get(employeeId) || 0;
+        const skippedByOtherDevices: number[] = [];
+        // Detect any box numbers added by another device after our last local box (or latest box from another tablet)
+        rec.otherDeviceNums.forEach((num) => {
+            if (num > lastLocal && num < suggested) {
+                skippedByOtherDevices.push(num);
+            }
+        });
+        skippedByOtherDevices.sort((a, b) => a - b);
+
+        return {
+            suggestedBoxNo: suggested,
+            skippedByOtherDevices,
+            existingCount: rec.entries.length,
+        };
+    }, [employeeId, workerBoxIndex]);
+
+    const activeBoxSeqNo = manualBoxSeqOverride === '' ? smartBoxInfo.suggestedBoxNo : Math.max(1, Number(manualBoxSeqOverride) || smartBoxInfo.suggestedBoxNo);
+
+    useEffect(() => {
+        setManualBoxSeqOverride('');
+    }, [employeeId, eventId]);
+
+    const handleToggleWeightEntryLock = useCallback(async (lockNow: boolean) => {
+        if (!eventId || !currentEventObj) return;
+        const activeUser = getStoredActiveUser();
+        const deviceLabel = getFriendlyDeviceLabel(undefined, thisDeviceId);
+        const patch: Partial<HarvestEvent> = lockNow
+            ? {
+                weightEntryLocked: true,
+                weightEntryLockedAt: new Date().toISOString(),
+                weightEntryLockedBy: currentUser?.name || activeUser.name,
+                weightEntryLockedByDevice: deviceLabel,
+            }
+            : {
+                weightEntryLocked: false,
+                weightEntryLockedAt: undefined,
+                weightEntryLockedBy: undefined,
+                weightEntryLockedByDevice: undefined,
+            };
+
+        if (onSetHarvestEvents && harvestEvents) {
+            onSetHarvestEvents(
+                harvestEvents.map(ev => ev.id === eventId ? { ...ev, ...patch } : ev)
+            );
+        }
+        try {
+            await updateDoc(doc(db, 'harvestEvents', eventId), patch);
+        } catch (err) {
+            console.warn('[WeighStation] Failed to persist weightEntryLocked immediately, queued for sync:', err);
+        }
+        toast.success(
+            lockNow
+                ? (isKa ? '🔒 წონის შეყვანა დახურულია — ამ ევენთზე ახალი წონა ვეღარ აიტვირთება' : '🔒 Weight entry locked — no further uploads allowed on this event')
+                : (isKa ? '🔓 წონის შეყვანა ხელახლა გაიხსნა' : '🔓 Weight entry unlocked')
+        );
+        setIsLockConfirmOpen(false);
+    }, [eventId, currentEventObj, thisDeviceId, currentUser, onSetHarvestEvents, harvestEvents, isKa]);
+
     // New entry state for worker drilldown modal
     const [isAddingNewEntryInDrilldown, setIsAddingNewEntryInDrilldown] = useState<boolean>(false);
     const [drilldownReverseMode, setDrilldownReverseMode] = useState<boolean>(false);
@@ -1993,8 +2132,69 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
         };
     }, [employeeId, employeeSearch, grossWeightKg, directNetWeightKg, isReverseMode, operatingMode, boxQuantity, defaultBoxWeightKg, netWeight, calculatedBoxCount, tareWeight]);
 
-    // Internal save handler
+    const commitValidatedEntry = useCallback((targetEntry: Omit<HarvestEntry, 'id'>, boxSeqNo?: number) => {
+        onSave(targetEntry);
+
+        if (boxSeqNo && targetEntry.employeeId) {
+            lastLocalBoxByWorkerRef.current.set(targetEntry.employeeId, boxSeqNo);
+        }
+
+        // Auto-assign worker to current event if not already assigned
+        if (eventId && harvestEvents && onSetHarvestEvents && targetEntry.employeeId) {
+            const currentEvent = harvestEvents.find(e => e.id === eventId);
+            if (currentEvent && !currentEvent.assignedPickers?.some(ap => ap.employeeId === targetEntry.employeeId)) {
+                const emp = allEmployees.find(e => e.id === targetEntry.employeeId);
+                const empRoleName = emp?.roleId || 'Picker';
+                const newAssignedPicker: AssignedPicker = {
+                    employeeId: targetEntry.employeeId,
+                    paymentModel: emp?.paymentType === 'hourly' ? 'hourly' : 'per_weight',
+                    rate: emp?.paymentRate || 0.4,
+                    assignedRole: empRoleName
+                };
+                const updatedEvent: HarvestEvent = {
+                    ...currentEvent,
+                    assignedPickers: [...(currentEvent.assignedPickers || []), newAssignedPicker]
+                };
+                onSetHarvestEvents(harvestEvents.map(e => e.id === eventId ? updatedEvent : e));
+            }
+        }
+
+        setLastSavedMessage(`Saved ${targetEntry.netWeightKg.toFixed(2)}kg${boxSeqNo ? ` (#${boxSeqNo})` : ''}`);
+        setTimeout(() => setLastSavedMessage(null), 1500);
+
+        setManualBoxCount(null);
+        setManualBoxSeqOverride('');
+
+        if (operatingMode === 'weigh') {
+            if (isReverseMode) {
+                setDirectNetWeightKg('');
+            } else {
+                setGrossWeightKg('');
+            }
+        }
+
+        if (clearWorkerAfterSave) {
+            setEmployeeId('');
+            setEmployeeSearch('');
+        }
+
+        setTicketId('');
+        setIsHalfBox(false);
+        setStabilityCounter(0);
+        setCrateCode('');
+    }, [eventId, harvestEvents, onSetHarvestEvents, allEmployees, onSave, operatingMode, isReverseMode, clearWorkerAfterSave]);
+
+    // Internal save handler with Weight Lock + O(1) Duplicate Protection + Smart Box Sequence
     const triggerSave = useCallback(() => {
+        if (isWeightEntryLocked) {
+            toast.error(
+                isKa
+                    ? "🔒 ამ ევენთზე წონის შეყვანა დახურულია! ახალი მონაცემი ვეღარ აიტვირთება."
+                    : "🔒 Weight entry is locked for this event! No new entries can be uploaded."
+            );
+            return;
+        }
+
         if (!employeeId) {
             toast.error(
                 t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka'
@@ -2028,11 +2228,8 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
             return;
         }
         
-        const storedDevId = localStorage.getItem('agrimap-device-id') || (() => {
-            const newId = `dev-${Math.random().toString(36).substring(2, 11)}-${Date.now()}`;
-            localStorage.setItem('agrimap-device-id', newId);
-            return newId;
-        })();
+        const storedDevId = thisDeviceId;
+        const friendlyDevName = getFriendlyDeviceLabel(undefined, storedDevId);
         const nowStr = new Date().toISOString();
         const localConfigSaved = localStorage.getItem('agrimap-local-config');
         let isLocalNodeActive = false;
@@ -2044,11 +2241,22 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
             : 0;
 
         const activeUser = getStoredActiveUser();
+        const seqBoxNo = !crateCode ? activeBoxSeqNo : undefined;
+        const bizKey = computeHarvestBusinessKey({
+            harvestEventId: eventId,
+            employeeId,
+            crateCode: crateCode || undefined,
+            ticketId: ticketId || undefined,
+            sequentialBoxNo: seqBoxNo,
+            netWeightKg: finalNetWeight,
+            scannedAt: nowStr,
+        });
 
         const targetEntry: Omit<HarvestEntry, 'id'> = {
             harvestEventId: eventId,
             employeeId,
             scannedAt: nowStr,
+            timestamp: nowStr,
             grossWeightKg: finalGrossWeight,
             tareWeightKg: tareWeight * calculatedBoxCount,
             netWeightKg: finalNetWeight,
@@ -2060,60 +2268,66 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
             punetCount: calculatedPunetCount,
             hasPunets: isWithPunets,
             deviceId: storedDevId,
+            deviceName: friendlyDevName,
+            sequentialBoxNo: seqBoxNo,
+            businessKey: bizKey,
             offlineTimestamp: nowStr,
             syncedAt: isOfflineForSync ? undefined : nowStr,
             crateCode: crateCode || undefined,
             sectorId: selectedSectorId || undefined,
-            scannedBy: activeUser.name,
-            createdBy: activeUser.name,
-            scannedByUserName: activeUser.name
+            scannedBy: currentUser?.name || activeUser.name,
+            createdBy: currentUser?.name || activeUser.name,
+            scannedByUserName: currentUser?.name || activeUser.name,
+            enteredByUserId: currentUser?.id || (activeUser as any).id
         } as any;
 
-        onSave(targetEntry);
+        // O(1) Local RAM Duplicate Guard (QR match, same box #, or identical weight+time within 90s)
+        const normalizedQr = crateCode ? crateCode.trim().toUpperCase() : '';
+        if (normalizedQr && workerBoxIndex.byQr.has(normalizedQr)) {
+            const existing = workerBoxIndex.byQr.get(normalizedQr)!;
+            setDuplicateConfirmPayload({
+                entry: targetEntry,
+                existing,
+                boxSeqNo: seqBoxNo,
+                reasonKa: `QR / ყუთის კოდი (${normalizedQr}) უკვე დაფიქსირებულია ამ ევენთში.`,
+                reasonEn: `QR / crate code (${normalizedQr}) is already recorded in this event.`
+            });
+            return;
+        }
 
-        // Auto-assign worker to current event if not already assigned
-        if (eventId && harvestEvents && onSetHarvestEvents && employeeId) {
-            const currentEvent = harvestEvents.find(e => e.id === eventId);
-            if (currentEvent && !currentEvent.assignedPickers?.some(ap => ap.employeeId === employeeId)) {
-                const emp = allEmployees.find(e => e.id === employeeId);
-                const empRoleName = emp?.roleId || 'Picker';
-                const newAssignedPicker: AssignedPicker = {
-                    employeeId: employeeId,
-                    paymentModel: emp?.paymentType === 'hourly' ? 'hourly' : 'per_weight',
-                    rate: emp?.paymentRate || 0.4,
-                    assignedRole: empRoleName
-                };
-                const updatedEvent: HarvestEvent = {
-                    ...currentEvent,
-                    assignedPickers: [...(currentEvent.assignedPickers || []), newAssignedPicker]
-                };
-                onSetHarvestEvents(harvestEvents.map(e => e.id === eventId ? updatedEvent : e));
+        const workerRec = workerBoxIndex.byWorker.get(employeeId);
+        if (workerRec) {
+            if (seqBoxNo && workerRec.entriesByBoxNo.has(seqBoxNo)) {
+                const existing = workerRec.entriesByBoxNo.get(seqBoxNo)!;
+                setDuplicateConfirmPayload({
+                    entry: targetEntry,
+                    existing,
+                    boxSeqNo: seqBoxNo,
+                    reasonKa: `ყუთი #${seqBoxNo} ამ მუშაზე უკვე დამატებულია (${Number(existing.netWeightKg || 0).toFixed(2)} კგ).`,
+                    reasonEn: `Box #${seqBoxNo} already exists for this worker (${Number(existing.netWeightKg || 0).toFixed(2)} kg).`
+                });
+                return;
+            }
+            const nowMs = Date.now();
+            const exactNearDuplicate = workerRec.entries.find(e => {
+                const wDiff = Math.abs(Number(e.netWeightKg || 0) - finalNetWeight);
+                const tDiff = Math.abs(nowMs - new Date(e.scannedAt || 0).getTime());
+                return wDiff < 0.015 && tDiff < 90000;
+            });
+            if (exactNearDuplicate) {
+                setDuplicateConfirmPayload({
+                    entry: targetEntry,
+                    existing: exactNearDuplicate,
+                    boxSeqNo: seqBoxNo,
+                    reasonKa: `ზუსტად იგივე წონა (${finalNetWeight.toFixed(2)} კგ) ამ მუშაზე სულ ახლახანს დაემატა. შესაძლოა დუბლიკატი იყოს!`,
+                    reasonEn: `The exact same weight (${finalNetWeight.toFixed(2)} kg) was just logged for this worker. Possible duplicate!`
+                });
+                return;
             }
         }
-        
-        setLastSavedMessage(`Saved ${finalNetWeight.toFixed(2)}kg`);
-        setTimeout(() => setLastSavedMessage(null), 1500);
-        
-        setManualBoxCount(null);
-        
-        if (operatingMode === 'weigh') {
-            if (isReverseMode) {
-                setDirectNetWeightKg('');
-            } else {
-                setGrossWeightKg('');
-            }
-        }
-        
-        if (clearWorkerAfterSave) {
-            setEmployeeId('');
-            setEmployeeSearch('');
-        }
-        
-        setTicketId('');
-        setIsHalfBox(false);
-        setStabilityCounter(0);
-        setCrateCode('');
-    }, [employeeId, packagingItemId, grossWeightKg, directNetWeightKg, isReverseMode, eventId, netWeight, tareWeight, ticketId, selectedVariety, onSave, operatingMode, boxQuantity, standardWeightPerBox, defaultBoxWeightKg, clearWorkerAfterSave, calculatedBoxCount, isHalfBox, crateCode, manualBoxCount]);
+
+        commitValidatedEntry(targetEntry, seqBoxNo);
+    }, [isWeightEntryLocked, isKa, employeeId, packagingItemId, grossWeightKg, directNetWeightKg, isReverseMode, eventId, netWeight, tareWeight, ticketId, selectedVariety, operatingMode, boxQuantity, standardWeightPerBox, defaultBoxWeightKg, calculatedBoxCount, isHalfBox, crateCode, thisDeviceId, isWithPunets, halfBoxPunets, activeBoxSeqNo, selectedSectorId, currentUser, workerBoxIndex, commitValidatedEntry, t]);
 
     triggerSaveRef.current = triggerSave;
 
@@ -2139,6 +2353,14 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
     }, []);
 
     const commitGroupWeighing = useCallback(() => {
+        if (isWeightEntryLocked) {
+            toast.error(
+                isKa
+                    ? "🔒 ამ ევენთზე წონის შეყვანა დახურულია! ჯგუფური გატარება დაბლოკილია."
+                    : "🔒 Weight entry is locked for this event! Group commit blocked."
+            );
+            return;
+        }
         if (groupItems.length === 0) {
             toast.error(
                 t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka'
@@ -3767,6 +3989,42 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
                                         )}
 
                                         <div className="flex flex-col items-center mt-6">
+                                            {/* Smart Sequential Box Number + Yellow Badge (O(1) local RAM, zero DB queries) */}
+                                            {employeeId && !crateCode && (
+                                                <div
+                                                    className="mb-3 flex flex-wrap items-center justify-center gap-2"
+                                                    onClick={e => e.stopPropagation()}
+                                                >
+                                                    <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-indigo-500/15 border border-indigo-400/30">
+                                                        <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300">
+                                                            {isKa ? 'ყუთის რიგითი #' : 'BOX SEQ #'}
+                                                        </span>
+                                                        <input
+                                                            type="number"
+                                                            min={1}
+                                                            disabled={isWeightEntryLocked}
+                                                            value={manualBoxSeqOverride === '' ? smartBoxInfo.suggestedBoxNo : manualBoxSeqOverride}
+                                                            onChange={e => {
+                                                                const v = e.target.value;
+                                                                setManualBoxSeqOverride(v === '' ? '' : Math.max(1, parseInt(v, 10) || 1));
+                                                            }}
+                                                            className="w-12 bg-slate-800 border border-indigo-400/40 rounded-lg text-center text-xs font-black text-white py-0.5 outline-none focus:border-amber-400 font-mono"
+                                                        />
+                                                    </div>
+
+                                                    {smartBoxInfo.skippedByOtherDevices.length > 0 && (
+                                                        <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-400/20 border border-amber-400/60 text-amber-200 text-[10px] font-black shadow-md animate-pulse">
+                                                            <span>🟡</span>
+                                                            <span>
+                                                                {isKa
+                                                                    ? `${smartBoxInfo.skippedByOtherDevices.map(n => `#${n}`).join(', ')} უკვე დამატებულია სხვა მოწყობილობიდან`
+                                                                    : `${smartBoxInfo.skippedByOtherDevices.map(n => `#${n}`).join(', ')} already added from another device`}
+                                                            </span>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+
                                             <label className="text-[10px] font-black text-white/60 uppercase tracking-[0.3em] mb-2">
                                                 {operatingMode === 'box' 
                                                     ? t('weigh.weight_per_box') 
@@ -4039,13 +4297,63 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
                         </div>
                     </div>
  
+                    {/* Weight Entry Lock Checkbox (წონის შეყვანის დახურვა) */}
+                    <div className={`mt-3 rounded-2xl border p-3.5 transition-all ${
+                        isWeightEntryLocked
+                            ? 'bg-rose-50 border-rose-300 text-rose-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-700'
+                    }`}>
+                        <label className="flex items-start gap-3 cursor-pointer select-none">
+                            <input
+                                type="checkbox"
+                                checked={isWeightEntryLocked}
+                                onChange={(e) => {
+                                    if (e.target.checked) {
+                                        setIsLockConfirmOpen(true);
+                                    } else {
+                                        void handleToggleWeightEntryLock(false);
+                                    }
+                                }}
+                                className="mt-0.5 h-5 w-5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer accent-rose-600"
+                            />
+                            <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    {isWeightEntryLocked ? (
+                                        <Lock size={14} className="text-rose-600 shrink-0" />
+                                    ) : (
+                                        <Unlock size={14} className="text-slate-500 shrink-0" />
+                                    )}
+                                    <span className="text-xs font-black uppercase tracking-wide">
+                                        {isKa ? 'წონის შეყვანის დახურვა' : 'Close / Lock Weight Entry'}
+                                    </span>
+                                    {isWeightEntryLocked && (
+                                        <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[9px] font-black uppercase">
+                                            {isKa ? 'დახურულია' : 'LOCKED'}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-[11px] font-semibold opacity-80 mt-0.5 leading-snug">
+                                    {isWeightEntryLocked
+                                        ? (isKa
+                                            ? `ამ ევენთზე წონების ატვირთვა დაბლოკილია (${currentEventObj?.weightEntryLockedBy || ''}${currentEventObj?.weightEntryLockedAt ? ` • ${formatGeorgianDateTime(currentEventObj.weightEntryLockedAt)}` : ''}). ვერც სხვა მოწყობილობიდან აიტვირთება ახალი ჩანაწერი.`
+                                            : `Weight uploads are blocked for this event (${currentEventObj?.weightEntryLockedBy || ''}). No other device can sync new entries.`)
+                                        : (isKa
+                                            ? 'მონიშნეთ მას შემდეგ, რაც წონა სწორად იქნება შეყვანილი — დახურვის შემდეგ ამ ევენთზე ვერაფერი აიტვირთება.'
+                                            : 'Check once all weights are verified — after closing, no further weight entries can be uploaded to this event.')}
+                                </p>
+                            </div>
+                        </label>
+                    </div>
+
                     <div className="flex gap-4 pt-4">
                         <button 
                             onClick={triggerSave}
-                            disabled={!employeeId || (operatingMode !== 'box' && (isReverseMode ? (typeof directNetWeightKg !== 'number' || directNetWeightKg <= 0) : (typeof grossWeightKg !== 'number' || grossWeightKg <= 0)))}
+                            disabled={isWeightEntryLocked || !employeeId || (operatingMode !== 'box' && (isReverseMode ? (typeof directNetWeightKg !== 'number' || directNetWeightKg <= 0) : (typeof grossWeightKg !== 'number' || grossWeightKg <= 0)))}
                             className="flex-1 py-5 bg-indigo-600 text-white rounded-3xl font-black uppercase tracking-widest text-xs shadow-xl shadow-indigo-100 hover:bg-slate-900 transition-all active:scale-95 disabled:opacity-30 disabled:grayscale"
                         >
-                            {t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka' ? 'შენახვა / ჩაწერა' : 'ENTER / SAVE WEIGHT'}
+                            {isWeightEntryLocked
+                                ? (isKa ? '🔒 წონის შეყვანა დახურულია' : '🔒 WEIGHT ENTRY LOCKED')
+                                : (t('language') === 'ka' || localStorage.getItem('agri-app-lang') === 'ka' ? 'შენახვა / ჩაწერა' : 'ENTER / SAVE WEIGHT')}
                         </button>
                         <button 
                             onClick={handleClose} 
@@ -4056,6 +4364,133 @@ const WeighStationModal: React.FC<WeighStationModalProps> = React.memo(({
                     </div>
                 </div>
             </motion.div>
+
+            {/* Lock Weight Entry Confirmation Modal */}
+            <AnimatePresence>
+                {isLockConfirmOpen && (
+                    <div className="fixed inset-0 bg-slate-950/80 z-[10050] flex items-center justify-center p-4" onClick={() => setIsLockConfirmOpen(false)}>
+                        <motion.div
+                            initial={{ scale: 0.92, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0.92, opacity: 0 }}
+                            onClick={e => e.stopPropagation()}
+                            className="bg-white rounded-3xl shadow-2xl p-6 max-w-md w-full border border-rose-200 text-slate-900 space-y-4"
+                        >
+                            <div className="flex items-center gap-3">
+                                <div className="p-3 rounded-2xl bg-rose-100 text-rose-600">
+                                    <Lock size={22} />
+                                </div>
+                                <div>
+                                    <h3 className="font-black text-base text-slate-900">
+                                        {isKa ? 'დავხუროთ წონის შეყვანა?' : 'Close Weight Entry for Event?'}
+                                    </h3>
+                                    <p className="text-xs font-semibold text-slate-500">
+                                        {currentEventObj?.name || eventId}
+                                    </p>
+                                </div>
+                            </div>
+                            <p className="text-xs font-semibold text-slate-600 leading-relaxed bg-rose-50/70 border border-rose-100 rounded-2xl p-3.5">
+                                {isKa
+                                    ? 'დახურვის შემდეგ ამ ევენთზე აღარ აიტვირთება არცერთი ახალი წონა — მათ შორის სხვა მოწყობილობების ოფლაინ რიგიდან. დარწმუნებული ხართ, რომ წონები სწორად არის შეყვანილი?'
+                                    : 'Once closed, no new weight entries will be accepted for this event from any tablet or offline queue. Confirm all weights are verified.'}
+                            </p>
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsLockConfirmOpen(false)}
+                                    className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black"
+                                >
+                                    {isKa ? 'გაუქმება' : 'Cancel'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => void handleToggleWeightEntryLock(true)}
+                                    className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 shadow-lg shadow-rose-600/20"
+                                >
+                                    <Lock size={14} />
+                                    {isKa ? 'დიახ, დახურე წონის შეყვანა' : 'Yes, Lock Weight Entry'}
+                                </button>
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+
+            {/* Exact Duplicate Box Warning Confirmation Modal */}
+            <AnimatePresence>
+                {duplicateConfirmPayload && (
+                    <div className="fixed inset-0 bg-slate-950/80 z-[10060] flex items-center justify-center p-4" onClick={() => setDuplicateConfirmPayload(null)}>
+                        <motion.div
+                            initial={{ scale: 0.92, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0.92, opacity: 0 }}
+                            onClick={e => e.stopPropagation()}
+                            className="bg-white rounded-3xl shadow-2xl p-6 max-w-md w-full border-2 border-amber-400 text-slate-900 space-y-4"
+                        >
+                            <div className="flex items-center gap-3">
+                                <div className="p-3 rounded-2xl bg-amber-100 text-amber-600">
+                                    <AlertTriangle size={22} />
+                                </div>
+                                <div>
+                                    <h3 className="font-black text-base text-slate-900">
+                                        {isKa ? '⚠️ დუბლირების გაფრთხილება!' : '⚠️ Duplicate Box Detected!'}
+                                    </h3>
+                                    <p className="text-xs font-bold text-amber-700">
+                                        {isKa ? duplicateConfirmPayload.reasonKa : duplicateConfirmPayload.reasonEn}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 text-xs space-y-1.5">
+                                <div className="font-black text-slate-500 uppercase text-[10px]">
+                                    {isKa ? 'უკვე არსებული ჩანაწერი:' : 'Existing Record:'}
+                                </div>
+                                <div className="flex justify-between font-bold text-slate-700">
+                                    <span>{isKa ? 'წმინდა წონა:' : 'Net Weight:'}</span>
+                                    <span>{Number(duplicateConfirmPayload.existing.netWeightKg || 0).toFixed(2)} კგ</span>
+                                </div>
+                                {duplicateConfirmPayload.existing.sequentialBoxNo && (
+                                    <div className="flex justify-between font-bold text-slate-700">
+                                        <span>{isKa ? 'ყუთის #:' : 'Box #:'}</span>
+                                        <span>#{duplicateConfirmPayload.existing.sequentialBoxNo}</span>
+                                    </div>
+                                )}
+                                <div className="flex justify-between font-bold text-slate-700">
+                                    <span>{isKa ? 'შეიყვანა:' : 'Entered By:'}</span>
+                                    <span>{duplicateConfirmPayload.existing.scannedBy || duplicateConfirmPayload.existing.scannedByUserName || '—'}</span>
+                                </div>
+                                <div className="flex justify-between font-bold text-slate-700">
+                                    <span>{isKa ? 'დრო / მოწყობილობა:' : 'Time / Device:'}</span>
+                                    <span>
+                                        {formatGeorgianDateTime(duplicateConfirmPayload.existing.scannedAt)} • {duplicateConfirmPayload.existing.deviceName || duplicateConfirmPayload.existing.deviceId || '—'}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setDuplicateConfirmPayload(null)}
+                                    className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black"
+                                >
+                                    {isKa ? 'გაუქმება (არ დაამატო)' : 'Cancel'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const payload = duplicateConfirmPayload;
+                                        setDuplicateConfirmPayload(null);
+                                        commitValidatedEntry(payload.entry, payload.boxSeqNo);
+                                    }}
+                                    className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black shadow-lg"
+                                >
+                                    {isKa ? 'დასტური — მაინც დაამატე' : 'Confirm & Add Anyway'}
+                                </button>
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
 
 
 

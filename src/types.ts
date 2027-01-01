@@ -1625,6 +1625,10 @@ export interface HarvestEvent {
     payrollApprovedAt?: string;
     payrollApprovedBy?: string;
     payrollNotes?: string;
+    weightEntryLocked?: boolean;
+    weightEntryLockedAt?: string;
+    weightEntryLockedBy?: string;
+    weightEntryLockedByDevice?: string;
 }
 
 export interface BoxScan {
@@ -1730,6 +1734,10 @@ export interface HarvestEntry {
     createdBy?: string;
     recordedBy?: string;
     authorId?: string;
+    enteredByUserId?: string;
+    deviceName?: string;
+    sequentialBoxNo?: number;
+    businessKey?: string;
 }
 
 export interface Pallet {

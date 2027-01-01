@@ -147,6 +147,7 @@ export default defineConfig(() => {
             gps: path.resolve(__dirname, 'gps.html'),
             hardware: path.resolve(__dirname, 'hardware.html'),
             admin: path.resolve(__dirname, 'admin.html'),
+            audit: path.resolve(__dirname, 'audit.html'),
             studio3d: path.resolve(__dirname, '3d.html'),
           },
           output: {

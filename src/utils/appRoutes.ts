@@ -59,6 +59,8 @@ export function isReservedStandalonePath(pathname: string): boolean {
     normalized === '/hardware' ||
     normalized === '/hardware.html' ||
     normalized === '/admin.html' ||
+    normalized === '/audit' ||
+    normalized === '/audit.html' ||
     normalized === '/3d' ||
     normalized === '/3d.html'
   );

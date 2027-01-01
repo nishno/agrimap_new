@@ -3067,6 +3067,7 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
       else if (lowerUrl === '/gps') req.url = `/gps.html${qs}`;
       else if (lowerUrl === '/hardware') req.url = `/hardware.html${qs}`;
       else if (lowerUrl === '/admin') req.url = `/admin.html${qs}`;
+      else if (lowerUrl === '/audit') req.url = `/audit.html${qs}`;
       else if (lowerUrl === '/3d' || lowerUrl === '/3d.html') req.url = `/3d.html${qs}`;
       next();
     });
@@ -3099,6 +3100,10 @@ function synthesizeServerAutonomousResponse(contents: any, config?: any): { text
     app.get(['/admin', '/admin.html'], (req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'admin.html'));
+    });
+    app.get(['/audit', '/audit.html'], (req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.sendFile(path.join(distPath, 'audit.html'));
     });
     app.get(['/3d', '/3d.html', '/3D', '/3D.html'], (req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

@@ -64,6 +64,7 @@ import { subscribeToPublished3DTerrainModel } from './services/terrain3DModelSer
 import { Toaster, toast } from 'sonner';
 import { db, auth, doc, getDocFromServer, onSnapshot, collection, query, where, setDoc, updateDoc, deleteDoc, addDoc, getDocs, writeBatch, enableNetwork, disableNetwork, getSyncQueueSize, clearSyncQueue, testFirestoreConnection, resetFirestorePersistence, setConnectionState, trackModification, touchUserPresence } from './firebase';
 import { syncManager, CLOUD_SYNC_TOAST_ID } from './services/SyncManager';
+import { runLocalCacheRetentionSweep, getLocalCacheRetentionNotices, type LocalCacheRetentionNotice } from './services/auditDiffService';
 import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut, signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
 import { getMainPlantation, resolvePlantationCenter, CANONICAL_AGROBARI_CENTER } from './utils/plantationHelper';
 import FieldManagerModal from './components/FieldManagerModal';
@@ -535,13 +536,16 @@ const App: React.FC = () => {
 
     const [isQuotaExceeded, setIsQuotaExceeded] = useState(false);
 
+    const didInitManualOfflineRef = useRef(false);
     useEffect(() => {
         if (!USE_FIREBASE) return;
         if (isManualOffline) {
+            didInitManualOfflineRef.current = true;
             disableNetwork(db).catch(console.error);
-        } else {
+        } else if (didInitManualOfflineRef.current) {
             enableNetwork(db).catch(console.error);
         }
+        didInitManualOfflineRef.current = true;
     }, [isManualOffline]);
 
     const [isHeadlessSyncing, setIsHeadlessSyncing] = useState(false);
@@ -6554,7 +6558,41 @@ const App: React.FC = () => {
 
     // Presence updates are handled by the unified lightweight touchUserPresence heartbeat above.
 
+    const [cacheRetentionNotices, setCacheRetentionNotices] = useState<LocalCacheRetentionNotice[]>(() => getLocalCacheRetentionNotices());
+
+    useEffect(() => {
+        const refreshNotices = () => {
+            const sweep = runLocalCacheRetentionSweep();
+            setCacheRetentionNotices(sweep.notices);
+        };
+        refreshNotices();
+        const onNoticeEvent = () => setCacheRetentionNotices(getLocalCacheRetentionNotices());
+        window.addEventListener('agrimap-cache-notices-updated', onNoticeEvent);
+        window.addEventListener('agrimap-sync-queue-updated', refreshNotices);
+        return () => {
+            window.removeEventListener('agrimap-cache-notices-updated', onNoticeEvent);
+            window.removeEventListener('agrimap-sync-queue-updated', refreshNotices);
+        };
+    }, []);
+
     const mergedHardwareAndCoreAlerts = useMemo<Alert[]>(() => {
+        const isKaLang = language === 'ka';
+        const cacheAlerts: Alert[] = cacheRetentionNotices.map(n => ({
+            id: n.id,
+            organizationId: activeOrgId || undefined,
+            title: isKaLang ? n.titleKa : n.titleEn,
+            content: isKaLang ? n.messageKa : n.messageEn,
+            type: n.severity === 'error' ? 'error' : n.severity === 'warning' ? 'warning' : 'info',
+            timestamp: n.timestamp,
+            isRead: false,
+            metadata: {
+                _sourceCollection: 'localCacheRetention',
+                remainingDays: n.remainingDays,
+                itemCount: n.itemCount,
+                auditUrl: '/audit.html?tab=diff',
+            },
+        }));
+
         const hardwareAlerts: Alert[] = systemNotifications.map(n => ({
             id: n.id,
             organizationId: n.organizationId,
@@ -6591,12 +6629,12 @@ const App: React.FC = () => {
         }));
 
         const dismissedSet = new Set(dismissedAlertIds);
-        return [...hardwareAlerts, ...diagnosisAlerts, ...(alerts || [])]
+        return [...cacheAlerts, ...hardwareAlerts, ...diagnosisAlerts, ...(alerts || [])]
             .filter(a => !dismissedSet.has(a.id))
             .sort(
                 (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
             );
-    }, [alerts, systemNotifications, agronomistDiagnoses, readDiagnosisIds, dismissedAlertIds]);
+    }, [alerts, systemNotifications, agronomistDiagnoses, readDiagnosisIds, dismissedAlertIds, cacheRetentionNotices, language, activeOrgId]);
 
     const mergedDeviceRegistry = useMemo(() => {
         const byId = new Map<string, any>();

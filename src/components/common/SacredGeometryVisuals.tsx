@@ -140,7 +140,7 @@ interface SacredGeometryCardOverlayProps {
  * - Right half (~50% of card width): Pure Seed of Life (7 circles) OR Germ of Life (circle + 6 petals).
  * - Hover effect: The exact geometry illuminates cleanly into bright, luminous gold without any extra lines.
  */
-export const SacredGeometryCardOverlay: React.FC<SacredGeometryCardOverlayProps> = ({
+export const SacredGeometryCardOverlay: React.FC<SacredGeometryCardOverlayProps> = React.memo(({
     geometry = 'seed',
     accentGolden = false,
     variant = 'card'
@@ -283,5 +283,6 @@ export const SacredGeometryCardOverlay: React.FC<SacredGeometryCardOverlayProps>
             </div>
         </div>
     );
-};
+});
+SacredGeometryCardOverlay.displayName = 'SacredGeometryCardOverlay';
 

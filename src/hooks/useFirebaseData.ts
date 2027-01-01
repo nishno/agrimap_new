@@ -187,14 +187,29 @@ export const DEFAULT_COMPANIES: Organization[] = [
     }
 ];
 
-const sanitizeValueLocal = (val: any): any => {
+const SKIP_DEEP_SANITIZE_KEYS = new Set(['geometry', 'areaGeometry', 'coordinates']);
+
+const isPrimitiveCoordArray = (arr: any[]): boolean => {
+    if (arr.length === 0) return true;
+    const first = arr[0];
+    if (typeof first === 'number') return true;
+    if (Array.isArray(first)) {
+        if (first.length === 0) return true;
+        if (typeof first[0] === 'number') return true;
+        if (Array.isArray(first[0]) && (first[0].length === 0 || typeof first[0][0] === 'number')) return true;
+    }
+    return false;
+};
+
+const sanitizeValueLocal = (val: any, depth: number = 0): any => {
     if (val === null || val === undefined) return val;
     if (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'string') return val;
+    if (depth > 5) return val;
     if (typeof val === 'object') {
         if (typeof val.toDate === 'function') {
             try { return val.toDate().toISOString(); } catch (e) { return new Date().toISOString(); }
         }
-        if (typeof val.seconds === 'number' && (val.nanoseconds !== undefined || val.seconds !== undefined)) {
+        if (typeof val.seconds === 'number' && (val.nanoseconds !== undefined || Object.keys(val).length <= 2)) {
             return new Date(val.seconds * 1000).toISOString();
         }
         if (val._methodName !== undefined || val.bc !== undefined || val.type === 'increment') {
@@ -206,52 +221,85 @@ const sanitizeValueLocal = (val: any): any => {
             if (val._methodName === 'deleteField') return undefined;
             return '';
         }
-        if (Array.isArray(val)) return val.map(sanitizeValueLocal);
-        const cleaned: Record<string, any> = {};
-        for (const k of Object.keys(val)) {
-            cleaned[k] = sanitizeValueLocal(val[k]);
+        if (Array.isArray(val)) {
+            // Fast path: coordinate / numeric arrays never contain Firestore Timestamps or FieldValues
+            if (isPrimitiveCoordArray(val)) return val;
+            let changed = false;
+            const out = new Array(val.length);
+            for (let i = 0; i < val.length; i++) {
+                const next = sanitizeValueLocal(val[i], depth + 1);
+                if (next !== val[i]) changed = true;
+                out[i] = next;
+            }
+            return changed ? out : val;
         }
-        return cleaned;
+        let changed = false;
+        const keys = Object.keys(val);
+        const cleaned: Record<string, any> = {};
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            if (SKIP_DEEP_SANITIZE_KEYS.has(k)) {
+                cleaned[k] = val[k];
+                continue;
+            }
+            const orig = val[k];
+            const next = sanitizeValueLocal(orig, depth + 1);
+            if (next !== orig) changed = true;
+            cleaned[k] = next;
+        }
+        return changed ? cleaned : val;
     }
     return val;
 };
 
+const SANITIZE_STRING_FIELDS = [
+    'name', 'email', 'personalNumber', 'verificationStatus', 'country', 'status',
+    'subscriptionType', 'activeRole', 'idNumber', 'roleId', 'barcode', 'joinedAt',
+    'employeeType', 'legalName', 'registrationNumber', 'taxNumber', 'agricultureType',
+    'type', 'region', 'body', 'authorId', 'authorName', 'recipientId', 'subject',
+    'title', 'content', 'hubType', 'projectName', 'description', 'variety', 'syncStatus'
+];
+
+const SANITIZE_NUMERIC_FIELDS = [
+    'totalBoxes', 'totalNetWeightKg', 'totalGrossWeightKg', 'totalVerifiedWeightKg',
+    'totalEstimatedWeightKg', 'totalPickerCost', 'totalPackagingCost', 'totalPallets',
+    'totalVehicleCost', 'totalPunets', 'physicalPunets', 'punetsPerBox', 'currentStock',
+    'quantity', 'cost', 'unitCost', 'defaultBoxWeightKg'
+];
+
+const sanitizedItemCache = new WeakMap<object, any>();
+
 const sanitizeCollection = <T extends Record<string, any>>(list: T[] | undefined | null): T[] => {
-    if (!Array.isArray(list)) return [];
-    return list.filter(item => {
-        if (!item) return false;
-        if (item.isDeleted === true || item.status === 'deleted') {
-            return false;
+    if (!Array.isArray(list) || list.length === 0) return [];
+    const result: T[] = [];
+    for (let i = 0; i < list.length; i++) {
+        const rawItem = list[i];
+        if (!rawItem) continue;
+        if (rawItem.isDeleted === true || rawItem.status === 'deleted') continue;
+        if (typeof rawItem !== 'object') {
+            result.push(rawItem);
+            continue;
         }
-        return true;
-    }).map(rawItem => {
-        if (!rawItem || typeof rawItem !== 'object') return rawItem;
-        const item = sanitizeValueLocal(rawItem);
+        const cached = sanitizedItemCache.get(rawItem);
+        if (cached) {
+            result.push(cached);
+            continue;
+        }
+
+        const item = sanitizeValueLocal(rawItem, 0);
         const copy = { ...item } as any;
-        const stringFields = [
-            'name', 'email', 'personalNumber', 'verificationStatus', 'country', 'status',
-            'subscriptionType', 'activeRole', 'idNumber', 'roleId', 'barcode', 'joinedAt',
-            'employeeType', 'legalName', 'registrationNumber', 'taxNumber', 'agricultureType',
-            'type', 'region', 'body', 'authorId', 'authorName', 'recipientId', 'subject',
-            'title', 'content', 'hubType', 'projectName', 'description', 'variety', 'syncStatus'
-        ];
-        stringFields.forEach(field => {
-            if (copy[field] && typeof copy[field] === 'object') {
-                const inner = copy[field];
-                copy[field] = inner.name || inner.workName || inner.title || String(inner);
-            }
-            if (!(field in copy) || copy[field] === null || copy[field] === undefined) {
+        for (let s = 0; s < SANITIZE_STRING_FIELDS.length; s++) {
+            const field = SANITIZE_STRING_FIELDS[s];
+            const val = copy[field];
+            if (val && typeof val === 'object') {
+                copy[field] = val.name || val.workName || val.title || String(val);
+            } else if (val === null || val === undefined) {
                 copy[field] = '';
             }
-        });
+        }
 
-        const numericFields = [
-            'totalBoxes', 'totalNetWeightKg', 'totalGrossWeightKg', 'totalVerifiedWeightKg',
-            'totalEstimatedWeightKg', 'totalPickerCost', 'totalPackagingCost', 'totalPallets',
-            'totalVehicleCost', 'totalPunets', 'physicalPunets', 'punetsPerBox', 'currentStock',
-            'quantity', 'cost', 'unitCost', 'defaultBoxWeightKg'
-        ];
-        numericFields.forEach(numField => {
+        for (let n = 0; n < SANITIZE_NUMERIC_FIELDS.length; n++) {
+            const numField = SANITIZE_NUMERIC_FIELDS[n];
             if (numField in copy) {
                 const val = copy[numField];
                 if (typeof val === 'number') {
@@ -270,35 +318,61 @@ const sanitizeCollection = <T extends Record<string, any>>(list: T[] | undefined
                     copy[numField] = 0;
                 }
             }
-        });
+        }
 
-        return copy as T;
-    });
+        sanitizedItemCache.set(rawItem, copy);
+        result.push(copy as T);
+    }
+    return result;
 };
 
-const isDeepEqual = (a: any, b: any, depth: number = 0): boolean => {
-    if (a === b) return true;
-    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
-        return Number.isNaN(a) && Number.isNaN(b);
-    }
-    if (depth > 8) return true;
-    const isArrA = Array.isArray(a);
-    const isArrB = Array.isArray(b);
-    if (isArrA !== isArrB) return false;
-    if (isArrA) {
-        if (a.length !== b.length) return false;
-        for (let i = 0; i < a.length; i++) {
-            if (!isDeepEqual(a[i], b[i], depth + 1)) return false;
-        }
-        return true;
-    }
+const isShallowRecordEqual = (a: any, b: any): boolean => {
     const keysA = Object.keys(a);
     const keysB = Object.keys(b);
     if (keysA.length !== keysB.length) return false;
     for (let i = 0; i < keysA.length; i++) {
         const k = keysA[i];
         if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
-        if (!isDeepEqual(a[k], b[k], depth + 1)) return false;
+        const va = a[k];
+        const vb = b[k];
+        if (va === vb) continue;
+        if (va === null || vb === null || typeof va !== 'object' || typeof vb !== 'object') {
+            if (!(Number.isNaN(va) && Number.isNaN(vb))) return false;
+            continue;
+        }
+        // For nested arrays (geometry, bundledLines, bundledSeedlings, etc.) compare length & boundary items fast
+        if (Array.isArray(va) && Array.isArray(vb)) {
+            if (va.length !== vb.length) return false;
+            if (va.length > 0) {
+                const a0 = va[0];
+                const b0 = vb[0];
+                if (typeof a0 === 'object' && a0 !== null && typeof b0 === 'object' && b0 !== null) {
+                    if (a0.id !== b0.id || a0.updatedAt !== b0.updatedAt || a0.status !== b0.status) return false;
+                } else if (a0 !== b0 && (!Array.isArray(a0) || !Array.isArray(b0) || a0[0] !== b0[0] || a0[1] !== b0[1])) {
+                    return false;
+                }
+                const last = va.length - 1;
+                if (last > 0) {
+                    const al = va[last];
+                    const bl = vb[last];
+                    if (typeof al === 'object' && al !== null && typeof bl === 'object' && bl !== null) {
+                        if (al.id !== bl.id || al.updatedAt !== bl.updatedAt || al.status !== bl.status) return false;
+                    }
+                }
+            }
+            continue;
+        }
+        if (Array.isArray(va) !== Array.isArray(vb)) return false;
+        // Shallow check for small nested objects (avoid deep recursive traversal of huge feature graphs)
+        const subKeysA = Object.keys(va);
+        const subKeysB = Object.keys(vb);
+        if (subKeysA.length !== subKeysB.length) return false;
+        for (let j = 0; j < subKeysA.length; j++) {
+            const sk = subKeysA[j];
+            if (va[sk] !== vb[sk] && (typeof va[sk] !== 'object' || typeof vb[sk] !== 'object')) {
+                return false;
+            }
+        }
     }
     return true;
 };
@@ -325,12 +399,41 @@ export function areCollectionsEqual(prev: any[], next: any[]): boolean {
         if (a.quantity !== b.quantity) return false;
         if (a.status !== b.status) return false;
         if (a.netWeightKg !== b.netWeightKg) return false;
+        if (a.totalNetWeightKg !== b.totalNetWeightKg) return false;
+        if (a.totalBoxes !== b.totalBoxes) return false;
         if (a.name !== b.name) return false;
         if (a.isDeleted !== b.isDeleted) return false;
-        if (!isDeepEqual(a, b, 0)) return false;
+        if (a.isPendingSync !== b.isPendingSync) return false;
+        if (a.bundledLines?.length !== b.bundledLines?.length) return false;
+        if (a.bundledSeedlings?.length !== b.bundledSeedlings?.length) return false;
+        // Fast path: when both records carry the exact same updatedAt timestamp and key fields match, skip deep check
+        if (a.updatedAt && b.updatedAt && a.updatedAt === b.updatedAt) continue;
+        if (!isShallowRecordEqual(a, b)) return false;
     }
     return true;
 }
+
+// Module-level memoized parser for agrimap-pending-sync so we never JSON.parse it 30-60x during startup
+let cachedPendingSyncRaw: string | null = '__INIT__';
+let cachedPendingSyncList: any[] = [];
+
+const getCachedPendingSyncQueue = (): any[] => {
+    try {
+        const raw = localStorage.getItem('agrimap-pending-sync');
+        if (raw === cachedPendingSyncRaw) return cachedPendingSyncList;
+        cachedPendingSyncRaw = raw;
+        if (!raw || raw === '[]') {
+            cachedPendingSyncList = [];
+            return cachedPendingSyncList;
+        }
+        const parsed = JSON.parse(raw);
+        cachedPendingSyncList = Array.isArray(parsed) ? parsed : [];
+        return cachedPendingSyncList;
+    } catch {
+        cachedPendingSyncList = [];
+        return cachedPendingSyncList;
+    }
+};
 
 export const useFirebaseData = (
     currentUser: User | null, 
@@ -386,11 +489,10 @@ export const useFirebaseData = (
 
     const mergePendingLocalSyncs = (colName: string, cloudList: any[]): any[] => {
         try {
-            const queueStr = localStorage.getItem('agrimap-pending-sync');
-            if (!queueStr) return cloudList;
-            const queue: any[] = JSON.parse(queueStr);
+            const queue = getCachedPendingSyncQueue();
+            if (queue.length === 0) return cloudList;
             const pendingForCol = queue.filter(item => 
-                (item.status === 'pending' || item.status === 'error') && 
+                (item.status === 'pending' || item.status === 'error' || item.status === 'conflict' || item.status === 'local_synced') && 
                 (
                     (item.path && (item.path.startsWith(`${colName}/`) || item.path === colName)) ||
                     (item.category && item.category === colName)
@@ -475,67 +577,23 @@ export const useFirebaseData = (
     };
 
     useEffect(() => {
-        // Initial recovery from cache to ensure UI is not blank if over quota or offline
-        const recoveryMap: { [key: string]: React.Dispatch<React.SetStateAction<any[]>> } = {
-            'plantationFeatures': setPlantationFeatures,
-            'layers': setLayers,
+        // Lightweight initial hydration ONLY for top-level org/membership context so the header & org switcher
+        // paint immediately without synchronously parsing all 30 collections twice on boot.
+        const bootMap: { [key: string]: React.Dispatch<React.SetStateAction<any[]>> } = {
             'organizations': setOrganizations,
             'memberships': setMemberships,
-            'inventoryItems': setInventoryItems,
-            'harvestEvents': setHarvestEvents,
-            'workAssignments': setWorkAssignments,
-            'employees': setEmployees,
-            'machinery': setMachinery,
-            'projects': setProjects,
-            'harvestLogs': setHarvestLogs,
-            'operationalLogs': setOperationalLogs,
-            'accounts': setAccounts,
-            'transactions': setTransactions,
-            'crops': setCrops,
-            'listings': setListings,
-            'bids': setBids,
-            'reviews': setReviews,
-            'notes': setNotes,
-            'checkpoints': setCheckpoints,
-            'purchaseOrders': setPurchaseOrders,
-            'suppliers': setSuppliers,
-            'employeeGroups': setEmployeeGroups,
-            'dailyLogs': setDailyLogs,
-            'nutritionPlans': setNutritionPlans,
-            'planExecutions': setPlanExecutions,
-            'harvestEntries': setHarvestEntries,
-            'pallets': setPallets,
             'discoverableOrganizations': setDiscoverableOrganizations
         };
 
-        Object.entries(recoveryMap).forEach(([key, setter]) => {
+        Object.entries(bootMap).forEach(([key, setter]) => {
             try {
                 const cached = safeStorage.getItem(`fb_cache_${key}`);
-                let listToSet: any[] = [];
                 if (cached) {
                     const data = JSON.parse(cached);
-                    if (Array.isArray(data)) listToSet = mergePendingLocalSyncs(key, data);
-                } else {
-                    const localUnsynced = mergePendingLocalSyncs(key, []);
-                    if (localUnsynced.length > 0) listToSet = localUnsynced;
+                    if (Array.isArray(data) && data.length > 0) {
+                        setter(mergePendingLocalSyncs(key, data));
+                    }
                 }
-
-                // Sanitize geometry if applicable!
-                if (listToSet.length > 0 && ['plantationFeatures', 'notes', 'checkpoints', 'harvestLogs', 'operationalLogs'].includes(key)) {
-                    listToSet = listToSet.map(item => {
-                        if (item && 'geometry' in item) {
-                            return { ...item, geometry: cleanGeometryLocal(item.geometry) };
-                        }
-                        return item;
-                    }).filter(item => {
-                        if (item && 'geometry' in item) {
-                            return item.geometry !== null;
-                        }
-                        return true;
-                    });
-                }
-
-                setter(listToSet);
             } catch (e) {
                 console.warn(`Failed to recover ${key} from cache:`, e);
             }
@@ -637,110 +695,121 @@ export const useFirebaseData = (
             }
         });
 
-        // 1.1 Discoverable Professional Users (For everyone to see on map)
-        const publicUsersQuery = query(
-            collection(db, 'users'), 
-            where('isProfileDiscoverable', '==', true)
-        );
-        const unsubscribePublicUsers = onSnapshot(publicUsersQuery, (snapshot) => {
-            const users = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User));
-            setAllUsers(prev => {
-                if (prev.length === users.length && computeUsersFingerprint(prev) === computeUsersFingerprint(users)) {
-                    return prev;
-                }
-                return users;
-            });
-        }, (error) => {
-             const msg = String(error instanceof Error ? error.message : error).toLowerCase();
-            if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                handleFirestoreError(error, 'list', 'users_discoverable');
-            }
-        });
-
-        // 2. User Projects (Saved across logins)
-        const projectsQuery = query(
-            collection(db, 'projects'), 
-            where('userId', '==', currentUser.id)
-        );
-        const unsubscribeProjects = onSnapshot(projectsQuery, (snapshot) => {
-            const ps = snapshot.docs.map(doc => {
-                const data = doc.data() as Project;
-                if (data.data) {
-                    if (data.data.plantationFeatures) {
-                        data.data.plantationFeatures = data.data.plantationFeatures.map(f => {
-                            if (typeof f.geometry === 'string') {
-                                try { f.geometry = JSON.parse(f.geometry); } catch (e) {}
-                            }
-                            return f;
-                        });
-                    }
-                    if (data.data.harvestLogs) {
-                        data.data.harvestLogs = data.data.harvestLogs.map(l => {
-                            if (typeof l.geometry === 'string') {
-                                try { l.geometry = JSON.parse(l.geometry); } catch (e) {}
-                            }
-                            return l;
-                        });
-                    }
-                    if (data.data.operationalLogs) {
-                        data.data.operationalLogs = data.data.operationalLogs.map(l => {
-                            if (typeof l.geometry === 'string') {
-                                try { l.geometry = JSON.parse(l.geometry); } catch (e) {}
-                            }
-                            return l;
-                        });
-                    }
-                }
-                return { ...data, id: doc.id } as Project;
-            });
-            setProjects(ps);
-        }, (error) => {
-            const msg = String(error instanceof Error ? error.message : error).toLowerCase();
-            if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                handleFirestoreError(error, 'list', 'projects');
-            }
-        });
-
-        // 3. All Users (for Root Admin - Full Scan)
+        // 1.1 Discoverable Professional Users, Projects & Admin Scans — staggered (+900ms) so initial
+        // Dashboard render and primary Firestore listeners never contend for IndexedDB or main-thread CPU
+        let isCancelled = false;
+        let unsubscribePublicUsers = () => {};
+        let unsubscribeProjects = () => {};
         let unsubscribeAdminUsers = () => {};
-        if (isSystemAdmin) {
-            const adminUsersQuery = query(collection(db, 'users'));
-            unsubscribeAdminUsers = onSnapshot(adminUsersQuery, (snapshot) => {
-                // We keep setAllUsers for public profiles, but admins might need non-discoverable ones too
-                const adminAllUsers = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User));
+
+        const deferredMetaTimer = setTimeout(() => {
+            if (isCancelled) return;
+
+            const publicUsersQuery = query(
+                collection(db, 'users'), 
+                where('isProfileDiscoverable', '==', true),
+                limit(200)
+            );
+            unsubscribePublicUsers = onSnapshot(publicUsersQuery, (snapshot) => {
+                const users = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User));
                 setAllUsers(prev => {
-                    const map = new Map(prev.map(u => [u.id, u]));
-                    adminAllUsers.forEach(u => map.set(u.id, u));
-                    const merged = Array.from(map.values());
-                    if (prev.length === merged.length && computeUsersFingerprint(prev) === computeUsersFingerprint(merged)) {
+                    if (prev.length === users.length && computeUsersFingerprint(prev) === computeUsersFingerprint(users)) {
                         return prev;
                     }
-                    return merged;
+                    return users;
                 });
             }, (error) => {
                 const msg = String(error instanceof Error ? error.message : error).toLowerCase();
                 if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                    handleFirestoreError(error, 'list', 'users');
+                    handleFirestoreError(error, 'list', 'users_discoverable');
                 }
             });
 
-            const subReqUnsub = onSnapshot(collection(db, 'subscriptionRequests'), (snapshot) => {
-                setSubscriptionRequests(snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as SubscriptionRequest)));
+            // 2. User Projects (Saved across logins)
+            const projectsQuery = query(
+                collection(db, 'projects'), 
+                where('userId', '==', currentUser.id)
+            );
+            unsubscribeProjects = onSnapshot(projectsQuery, (snapshot) => {
+                const ps = snapshot.docs.map(doc => {
+                    const data = doc.data() as Project;
+                    if (data.data) {
+                        if (data.data.plantationFeatures) {
+                            data.data.plantationFeatures = data.data.plantationFeatures.map(f => {
+                                if (typeof f.geometry === 'string') {
+                                    try { f.geometry = JSON.parse(f.geometry); } catch (e) {}
+                                }
+                                return f;
+                            });
+                        }
+                        if (data.data.harvestLogs) {
+                            data.data.harvestLogs = data.data.harvestLogs.map(l => {
+                                if (typeof l.geometry === 'string') {
+                                    try { l.geometry = JSON.parse(l.geometry); } catch (e) {}
+                                }
+                                return l;
+                            });
+                        }
+                        if (data.data.operationalLogs) {
+                            data.data.operationalLogs = data.data.operationalLogs.map(l => {
+                                if (typeof l.geometry === 'string') {
+                                    try { l.geometry = JSON.parse(l.geometry); } catch (e) {}
+                                }
+                                return l;
+                            });
+                        }
+                    }
+                    return { ...data, id: doc.id } as Project;
+                });
+                setProjects(prev => areCollectionsEqual(prev, ps) ? prev : ps);
             }, (error) => {
                 const msg = String(error instanceof Error ? error.message : error).toLowerCase();
                 if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                    handleFirestoreError(error, 'list', 'subscriptionRequests');
+                    handleFirestoreError(error, 'list', 'projects');
                 }
             });
 
-            const originalUnsubscribeAdminUsers = unsubscribeAdminUsers;
-            unsubscribeAdminUsers = () => {
-                originalUnsubscribeAdminUsers();
-                subReqUnsub();
-            };
-        }
+            // 3. All Users (for Root Admin - Full Scan)
+            if (isSystemAdmin) {
+                const adminUsersQuery = query(collection(db, 'users'));
+                const unsubAdminAll = onSnapshot(adminUsersQuery, (snapshot) => {
+                    const adminAllUsers = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User));
+                    setAllUsers(prev => {
+                        const map = new Map(prev.map(u => [u.id, u]));
+                        adminAllUsers.forEach(u => map.set(u.id, u));
+                        const merged = Array.from(map.values());
+                        if (prev.length === merged.length && computeUsersFingerprint(prev) === computeUsersFingerprint(merged)) {
+                            return prev;
+                        }
+                        return merged;
+                    });
+                }, (error) => {
+                    const msg = String(error instanceof Error ? error.message : error).toLowerCase();
+                    if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
+                        handleFirestoreError(error, 'list', 'users');
+                    }
+                });
+
+                const subReqUnsub = onSnapshot(collection(db, 'subscriptionRequests'), (snapshot) => {
+                    const nextReqs = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as SubscriptionRequest));
+                    setSubscriptionRequests(prev => areCollectionsEqual(prev, nextReqs) ? prev : nextReqs);
+                }, (error) => {
+                    const msg = String(error instanceof Error ? error.message : error).toLowerCase();
+                    if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
+                        handleFirestoreError(error, 'list', 'subscriptionRequests');
+                    }
+                });
+
+                unsubscribeAdminUsers = () => {
+                    unsubAdminAll();
+                    subReqUnsub();
+                };
+            }
+        }, 900);
 
         return () => {
+            isCancelled = true;
+            clearTimeout(deferredMetaTimer);
             unsubscribeMemberships();
             unsubscribeProjects();
             unsubscribePublicUsers();
@@ -755,6 +824,17 @@ export const useFirebaseData = (
     const userOrgIdsHash = useMemo(() => {
         return userOrgIds.join(',');
     }, [userOrgIds]);
+
+    // Stabilized org scope key: only depends on userOrgIdsHash when viewing 'ALL' as a non-admin.
+    // Prevents tearing down & re-subscribing 30+ Firestore listeners when memberships arrive on startup!
+    const effectiveOrgScopeKey = useMemo(() => {
+        if (activeOrgId === 'ALL' && !isSystemAdmin) {
+            return `ALL:${userOrgIdsHash}`;
+        }
+        return activeOrgId || 'personal';
+    }, [activeOrgId, isSystemAdmin, userOrgIdsHash]);
+
+    const lastHydratedScopeRef = useRef<string | null>(null);
 
     useEffect(() => {
         if (!USE_FIREBASE || currentUserId === 'root-system') return;
@@ -839,39 +919,46 @@ export const useFirebaseData = (
     }, [currentUserId, isAuthReady]);
 
     useEffect(() => {
-        // Reset company-specific data immediately when activeOrgId changes to ensure isolation
-        setInventoryItems([]);
-        setHarvestEvents([]);
-        setAccounts([]);
-        setTransactions([]);
-        setWorkAssignments([]);
-        setEmployees([]);
-        setMachinery([]);
-        setPlantationFeatures([]);
-        setLayers([{ id: 'root', name: 'ROOT', isFolder: true, isVisible: true }]);
-        setHarvestEntries([]);
-        setPallets([]);
-        setHarvestLogs([]);
-        setInventoryTransactions([]);
-        setEmployeeGroups([]);
-        setDailyLogs([]);
-        setNutritionPlans([]);
-        setPlanExecutions([]);
-        setForumPosts([]);
-        setListings([]);
-        setBids([]);
-        setReviews([]);
-        setAlerts([]);
-        setPurchaseOrders([]);
-        setSuppliers([]);
-        setOperationalLogs([]);
-        setNotes([]);
-        setCheckpoints([]);
-        setSystemLogs([]);
+        // Only reset company-specific data when switching from one org scope to a DIFFERENT org scope
+        const isSwitchingOrg = lastHydratedScopeRef.current !== null && lastHydratedScopeRef.current !== effectiveOrgScopeKey;
+        if (isSwitchingOrg) {
+            setInventoryItems([]);
+            setHarvestEvents([]);
+            setAccounts([]);
+            setTransactions([]);
+            setWorkAssignments([]);
+            setEmployees([]);
+            setMachinery([]);
+            setPlantationFeatures([]);
+            setLayers([{ id: 'root', name: 'ROOT', isFolder: true, isVisible: true }]);
+            setHarvestEntries([]);
+            setPallets([]);
+            setHarvestLogs([]);
+            setInventoryTransactions([]);
+            setEmployeeGroups([]);
+            setDailyLogs([]);
+            setNutritionPlans([]);
+            setPlanExecutions([]);
+            setForumPosts([]);
+            setListings([]);
+            setBids([]);
+            setReviews([]);
+            setAlerts([]);
+            setPurchaseOrders([]);
+            setSuppliers([]);
+            setOperationalLogs([]);
+            setNotes([]);
+            setCheckpoints([]);
+            setSystemLogs([]);
+        }
 
         if (!isAuthReady || !currentUser || currentUser.isGuest) return;
+        lastHydratedScopeRef.current = effectiveOrgScopeKey;
+
+        let isCancelled = false;
 
         const hydrateFromCache = (key: string, setter: (data: any[]) => void, transform?: (data: any) => any) => {
+            if (isCancelled) return;
             let all = safeStorage.safeParse(safeStorage.getItem(`fb_cache_${key}`), []);
             if (!Array.isArray(all) || all.length === 0) {
                 all = safeStorage.safeParse(localStorage.getItem(`mock_${key}`), []);
@@ -879,7 +966,6 @@ export const useFirebaseData = (
             let filtered = Array.isArray(all) ? all.filter((item: any) => {
                 if (activeOrgId === 'ALL' && isSystemAdmin) return true;
                 if (activeOrgId === 'ALL') {
-                    const userOrgIds = memberships.map(m => m.organizationId);
                     return userOrgIds.includes(item.organizationId);
                 }
                 const itemOrgId = item.organizationId || null;
@@ -901,59 +987,77 @@ export const useFirebaseData = (
                     return true;
                 });
                 const merged = mergePendingLocalSyncs(key, filtered);
-                setter(merged);
+                if (merged.length > 0 || isSwitchingOrg) {
+                    setter(merged);
+                }
             } else {
                 const transformed = transform ? filtered.map(transform) : filtered;
                 const merged = mergePendingLocalSyncs(key, transformed);
-                setter(merged);
+                if (merged.length > 0 || isSwitchingOrg) {
+                    setter(merged);
+                }
             }
         };
 
-        hydrateFromCache('inventoryItems', setInventoryItems);
-        hydrateFromCache('harvestEvents', setHarvestEvents);
-        hydrateFromCache('accounts', setAccounts);
-        hydrateFromCache('transactions', setTransactions);
+        // Tier 0 cache hydration (immediate Dashboard essentials)
         hydrateFromCache('workAssignments', setWorkAssignments);
+        hydrateFromCache('harvestEvents', setHarvestEvents);
         hydrateFromCache('employees', setEmployees);
-        hydrateFromCache('employeeGroups', setEmployeeGroups);
-        hydrateFromCache('machinery', setMachinery);
+        hydrateFromCache('crops', setCrops);
+        hydrateFromCache('alerts', setAlerts);
         hydrateFromCache('plantationFeatures', setPlantationFeatures, (data) => {
             if (typeof data.geometry === 'string') {
                 try { data.geometry = JSON.parse(data.geometry); } catch (e) {}
             }
             return data;
         });
-        hydrateFromCache('layers', (data) => setLayers(prev => [...prev.filter(l => l.id === 'root'), ...data]));
-        hydrateFromCache('harvestEntries', setHarvestEntries);
-        hydrateFromCache('pallets', setPallets);
-        hydrateFromCache('harvestLogs', setHarvestLogs);
-        hydrateFromCache('inventoryTransactions', setInventoryTransactions);
-        hydrateFromCache('stockTransactions', setStockTransactions);
-        hydrateFromCache('harvestedProduce', setHarvestedProduce);
-        hydrateFromCache('dailyLogs', setDailyLogs);
-        hydrateFromCache('nutritionPlans', setNutritionPlans);
-        hydrateFromCache('planExecutions', setPlanExecutions);
-        hydrateFromCache('forumPosts', setForumPosts);
-        hydrateFromCache('listings', setListings);
-        hydrateFromCache('bids', setBids);
-        hydrateFromCache('reviews', setReviews);
-        hydrateFromCache('alerts', setAlerts);
-        hydrateFromCache('purchaseOrders', setPurchaseOrders);
-        hydrateFromCache('suppliers', setSuppliers);
-        hydrateFromCache('operationalLogs', setOperationalLogs);
-        hydrateFromCache('notes', setNotes);
-        hydrateFromCache('checkpoints', setCheckpoints);
-        hydrateFromCache('systemLogs', setSystemLogs);
+
+        // Tier 1/2 cache hydration deferred slightly so first Dashboard paint is instant (<16ms)
+        const deferredCacheTimer = setTimeout(() => {
+            if (isCancelled) return;
+            hydrateFromCache('inventoryItems', setInventoryItems);
+            hydrateFromCache('accounts', setAccounts);
+            hydrateFromCache('transactions', setTransactions);
+            hydrateFromCache('employeeGroups', setEmployeeGroups);
+            hydrateFromCache('machinery', setMachinery);
+            hydrateFromCache('layers', (data) => setLayers(prev => [...prev.filter(l => l.id === 'root'), ...data]));
+            hydrateFromCache('harvestEntries', setHarvestEntries);
+            hydrateFromCache('pallets', setPallets);
+            hydrateFromCache('harvestLogs', setHarvestLogs);
+            hydrateFromCache('inventoryTransactions', setInventoryTransactions);
+            hydrateFromCache('stockTransactions', setStockTransactions);
+            hydrateFromCache('harvestedProduce', setHarvestedProduce);
+            hydrateFromCache('dailyLogs', setDailyLogs);
+            hydrateFromCache('nutritionPlans', setNutritionPlans);
+            hydrateFromCache('planExecutions', setPlanExecutions);
+            hydrateFromCache('forumPosts', setForumPosts);
+            hydrateFromCache('listings', setListings);
+            hydrateFromCache('bids', setBids);
+            hydrateFromCache('reviews', setReviews);
+            hydrateFromCache('purchaseOrders', setPurchaseOrders);
+            hydrateFromCache('suppliers', setSuppliers);
+            hydrateFromCache('operationalLogs', setOperationalLogs);
+            hydrateFromCache('notes', setNotes);
+            hydrateFromCache('checkpoints', setCheckpoints);
+            hydrateFromCache('systemLogs', setSystemLogs);
+        }, 120);
 
         if (!USE_FIREBASE || currentUser?.id === 'root-system') {
-            return;
+            return () => {
+                isCancelled = true;
+                clearTimeout(deferredCacheTimer);
+            };
         }
 
-        if (!auth.currentUser) return;
+        if (!auth.currentUser) {
+            return () => {
+                isCancelled = true;
+                clearTimeout(deferredCacheTimer);
+            };
+        }
 
         // Chunked setup for stability
         const unsubscribes: (() => void)[] = [];
-        const userOrgIds = memberships.map(m => m.organizationId);
 
         const orgFilter = (activeOrgId === 'ALL' && isSystemAdmin)
             ? null 
@@ -961,29 +1065,59 @@ export const useFirebaseData = (
                 ? where('organizationId', 'in', userOrgIds.length > 0 ? userOrgIds.slice(0, 10) : ['none']) 
                 : where('organizationId', '==', activeOrgId);
 
+        const isFastValidPoint = (g: any): boolean =>
+            Array.isArray(g) && g.length === 2 && typeof g[0] === 'number' && typeof g[1] === 'number' && Number.isFinite(g[0]) && Number.isFinite(g[1]);
+
+        const parseItemGeometries = (item: any): any => {
+            if (!item || typeof item !== 'object') return item;
+            let docData = item;
+            let cloned = false;
+
+            if ('geometry' in docData && !isFastValidPoint(docData.geometry)) {
+                const cleaned = cleanGeometryLocal(docData.geometry);
+                if (cleaned !== docData.geometry) {
+                    docData = { ...docData, geometry: cleaned };
+                    cloned = true;
+                }
+            }
+
+            // Fast-path bundled arrays: only clone elements whose geometry actually needs string parsing / cleaning
+            if (docData.bundledLines && Array.isArray(docData.bundledLines)) {
+                let anyLineChanged = false;
+                const nextLines = docData.bundledLines.map((ln: any) => {
+                    const parsedLn = parseItemGeometries(ln);
+                    if (parsedLn !== ln) anyLineChanged = true;
+                    return parsedLn;
+                });
+                if (anyLineChanged) {
+                    docData = cloned ? docData : { ...docData };
+                    docData.bundledLines = nextLines;
+                    cloned = true;
+                }
+            }
+            if (docData.bundledSeedlings && Array.isArray(docData.bundledSeedlings)) {
+                let anySeedChanged = false;
+                const nextSeedlings = docData.bundledSeedlings.map((sd: any) => {
+                    if (sd && typeof sd === 'object' && isFastValidPoint(sd.geometry)) return sd;
+                    const parsedSd = parseItemGeometries(sd);
+                    if (parsedSd !== sd) anySeedChanged = true;
+                    return parsedSd;
+                });
+                if (anySeedChanged) {
+                    docData = cloned ? docData : { ...docData };
+                    docData.bundledSeedlings = nextSeedlings;
+                    cloned = true;
+                }
+            }
+
+            return docData;
+        };
+
         const setupListener = (colName: string, setter: React.Dispatch<React.SetStateAction<any[]>>, transform?: (doc: any) => any, bypassOrgFilter: boolean = false) => {
+            if (isCancelled) return;
             const q = (orgFilter && !bypassOrgFilter)
                 ? query(collection(db, colName), orgFilter) 
                 : query(collection(db, colName));
-            
-            const parseItemGeometries = (item: any): any => {
-                if (!item || typeof item !== 'object') return item;
-                const docData = { ...item };
-                
-                if ('geometry' in docData) {
-                    docData.geometry = cleanGeometryLocal(docData.geometry);
-                }
-
-                // Recurse into bundled items
-                if (docData.bundledLines && Array.isArray(docData.bundledLines)) {
-                    docData.bundledLines = docData.bundledLines.map(parseItemGeometries);
-                }
-                if (docData.bundledSeedlings && Array.isArray(docData.bundledSeedlings)) {
-                    docData.bundledSeedlings = docData.bundledSeedlings.map(parseItemGeometries);
-                }
-
-                return docData;
-            };
 
             const unsub = onSnapshot(q, (snapshot) => {
                 const data = snapshot.docs.map(doc => {
@@ -1033,62 +1167,50 @@ export const useFirebaseData = (
             unsubscribes.push(unsub);
         };
 
-        const setupLogListener = (colName: string, setter: React.Dispatch<React.SetStateAction<any[]>>, limitCount: number = 20) => {
-            const filter = orgFilter;
-            const q = filter 
-                ? query(collection(db, colName), filter, limit(limitCount)) 
-                : query(collection(db, colName), limit(limitCount));
-            const unsub = onSnapshot(q, (snapshot) => {
-                const data = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-                setter(data);
-                saveToCache(colName, data);
-            }, (error) => {
-                const msg = String(error instanceof Error ? error.message : error).toLowerCase();
-                if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                    handleFirestoreError(error, 'list', colName);
-                }
-            });
-            unsubscribes.push(unsub);
-        };
-
-        // GROUP 1: Map Core Data
+        // GROUP 1: Map Core Data — plantationFeatures immediately; secondary map layers staggered (+350ms)
         setupListener('plantationFeatures', setPlantationFeatures);
-        setupListener('layers', setLayers);
-        // Logs removed to prevent crashes
-        // setupLogListener('operationalLogs', setOperationalLogs, 50);
-        // setupLogListener('harvestLogs', setHarvestLogs, 50);
-        setupListener('notes', setNotes);
-        setupListener('checkpoints', setCheckpoints);
 
-        // Fetch org-scoped users for non-admin HR visibility (admins already subscribe to full users collection above)
-        if (!isSystemAdmin && activeOrgId && activeOrgId !== 'ALL') {
-            const usersQ = query(collection(db, 'users'), where('organizationId', '==', activeOrgId));
-            
-            const unsubUsers = onSnapshot(usersQ, (snapshot) => {
-                const orgUsers = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User));
-                setAllUsers(prev => {
-                    const map = new Map(prev.map(u => [u.id, u]));
-                    orgUsers.forEach(u => map.set(u.id, u));
-                    const merged = Array.from(map.values());
-                    if (prev.length === merged.length && computeUsersFingerprint(prev) === computeUsersFingerprint(merged)) {
-                        return prev;
-                    }
-                    return merged;
+        const deferredMapTimer = setTimeout(() => {
+            if (isCancelled) return;
+            setupListener('layers', setLayers);
+            setupListener('notes', setNotes);
+            setupListener('checkpoints', setCheckpoints);
+
+            // Fetch org-scoped users for non-admin HR visibility (admins already subscribe to full users collection above)
+            if (!isSystemAdmin && activeOrgId && activeOrgId !== 'ALL') {
+                const usersQ = query(collection(db, 'users'), where('organizationId', '==', activeOrgId));
+                
+                const unsubUsers = onSnapshot(usersQ, (snapshot) => {
+                    const orgUsers = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as User));
+                    setAllUsers(prev => {
+                        const map = new Map(prev.map(u => [u.id, u]));
+                        orgUsers.forEach(u => map.set(u.id, u));
+                        const merged = Array.from(map.values());
+                        if (prev.length === merged.length && computeUsersFingerprint(prev) === computeUsersFingerprint(merged)) {
+                            return prev;
+                        }
+                        return merged;
+                    });
+                }, (error) => {
+                    console.warn("Failed to sync users - check security rules:", error);
                 });
-            }, (error) => {
-                console.warn("Failed to sync users - check security rules:", error);
-            });
-            unsubscribes.push(unsubUsers);
-        }
+                unsubscribes.push(unsubUsers);
+            }
+        }, 350);
 
-        return () => unsubscribes.forEach(u => u());
-    }, [currentUser?.id, isAuthReady, activeOrgId, userOrgIdsHash, isSystemAdmin]);
+        return () => {
+            isCancelled = true;
+            clearTimeout(deferredCacheTimer);
+            clearTimeout(deferredMapTimer);
+            unsubscribes.forEach(u => u());
+        };
+    }, [currentUserId, isAuthReady, effectiveOrgScopeKey, isSystemAdmin]);
 
     useEffect(() => {
         if (!USE_FIREBASE || currentUser?.id === 'root-system' || !isAuthReady || !currentUser || currentUser.isGuest || !auth.currentUser) return;
 
+        let isCancelled = false;
         const unsubscribes: (() => void)[] = [];
-        const userOrgIds = memberships.map(m => m.organizationId);
         const orgFilter = (activeOrgId === 'ALL' && isSystemAdmin)
             ? null 
             : activeOrgId === 'ALL' 
@@ -1096,6 +1218,7 @@ export const useFirebaseData = (
                 : where('organizationId', '==', activeOrgId);
 
         const setupListener = (colName: string, setter: React.Dispatch<React.SetStateAction<any[]>>) => {
+            if (isCancelled) return;
             const q = orgFilter ? query(collection(db, colName), orgFilter) : query(collection(db, colName));
             const unsub = onSnapshot(q, (snapshot) => {
                 const data = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
@@ -1133,24 +1256,33 @@ export const useFirebaseData = (
             unsubscribes.push(unsub);
         };
 
-        // GROUP 2: Operational Data
-        setupListener('inventoryItems', setInventoryItems);
-        setupListener('harvestEvents', setHarvestEvents);
-        setupListener('accounts', setAccounts);
-        setupListener('transactions', setTransactions);
+        // GROUP 2: Primary Operational Data (Tier 0 immediate for Dashboard widgets)
         setupListener('workAssignments', setWorkAssignments);
+        setupListener('harvestEvents', setHarvestEvents);
         setupListener('employees', setEmployees);
-        setupListener('machinery', setMachinery);
         setupListener('crops', setCrops);
 
-        return () => unsubscribes.forEach(u => u());
-    }, [currentUser?.id, isAuthReady, activeOrgId, userOrgIdsHash, isSystemAdmin]);
+        // Secondary Operational Data (Tier 1 staggered +300ms)
+        const tier1Timer = setTimeout(() => {
+            if (isCancelled) return;
+            setupListener('inventoryItems', setInventoryItems);
+            setupListener('accounts', setAccounts);
+            setupListener('transactions', setTransactions);
+            setupListener('machinery', setMachinery);
+        }, 300);
+
+        return () => {
+            isCancelled = true;
+            clearTimeout(tier1Timer);
+            unsubscribes.forEach(u => u());
+        };
+    }, [currentUserId, isAuthReady, effectiveOrgScopeKey, isSystemAdmin]);
 
     useEffect(() => {
         if (!USE_FIREBASE || currentUser?.id === 'root-system' || !isAuthReady || !currentUser || currentUser.isGuest || !auth.currentUser) return;
 
+        let isCancelled = false;
         const unsubscribes: (() => void)[] = [];
-        const userOrgIds = memberships.map(m => m.organizationId);
         const orgFilter = (activeOrgId === 'ALL' && isSystemAdmin)
             ? null 
             : activeOrgId === 'ALL' 
@@ -1158,6 +1290,7 @@ export const useFirebaseData = (
                 : where('organizationId', '==', activeOrgId);
 
         const setupListener = (colName: string, setter: React.Dispatch<React.SetStateAction<any[]>>, useFilter: boolean = true) => {
+            if (isCancelled) return;
             const filter = useFilter ? orgFilter : null;
             const q = filter ? query(collection(db, colName), filter) : query(collection(db, colName));
             const unsub = onSnapshot(q, (snapshot) => {
@@ -1196,111 +1329,36 @@ export const useFirebaseData = (
             unsubscribes.push(unsub);
         };
 
-        const setupLogListener = (colName: string, setter: React.Dispatch<React.SetStateAction<any[]>>, limitCount: number = 20) => {
-            const filter = orgFilter;
-            const q = filter 
-                ? query(collection(db, colName), filter, limit(limitCount)) 
-                : query(collection(db, colName), limit(limitCount));
-            const unsub = onSnapshot(q, (snapshot) => {
-                const data = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-                if (data.length > 0) {
-                    const merged = mergePendingLocalSyncs(colName, data);
-                    setter(prev => areCollectionsEqual(prev, merged) ? prev : merged);
-                    saveToCache(colName, merged);
-                } else {
-                    const cached = safeStorage.safeParse(safeStorage.getItem(`fb_cache_${colName}`), []);
-                    let fallback = Array.isArray(cached) && cached.length > 0 ? cached : safeStorage.safeParse(localStorage.getItem(`mock_${colName}`), []);
-                    if (activeOrgId && activeOrgId !== 'ALL') {
-                        fallback = fallback.filter((i: any) => (i.organizationId || 'personal') === activeOrgId || !i.organizationId);
-                    }
-                    const merged = mergePendingLocalSyncs(colName, fallback);
-                    if (merged.length > 0) {
-                        setter(prev => areCollectionsEqual(prev, merged) ? prev : merged);
-                    }
-                }
-            }, (error) => {
-                console.warn(`Firestore listener error on log ${colName}, falling back to cache:`, error);
-                const cached = safeStorage.safeParse(safeStorage.getItem(`fb_cache_${colName}`), []);
-                let fallback = Array.isArray(cached) && cached.length > 0 ? cached : safeStorage.safeParse(localStorage.getItem(`mock_${colName}`), []);
-                if (activeOrgId && activeOrgId !== 'ALL') {
-                    fallback = fallback.filter((i: any) => (i.organizationId || 'personal') === activeOrgId || !i.organizationId);
-                }
-                const merged = mergePendingLocalSyncs(colName, fallback);
-                if (merged.length > 0) {
-                    setter(prev => areCollectionsEqual(prev, merged) ? prev : merged);
-                }
-                const msg = String(error instanceof Error ? error.message : error).toLowerCase();
-                if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                    handleFirestoreError(error, 'list', colName);
-                }
-            });
-            unsubscribes.push(unsub);
+        // GROUP 3: Agri-Science & Planning — staggered (+550ms) so initial Dashboard frame never stalls
+        const tier2Timer = setTimeout(() => {
+            if (isCancelled) return;
+            setupListener('harvestEntries', setHarvestEntries);
+            setupListener('nutritionPlans', setNutritionPlans);
+            setupListener('pallets', setPallets);
+            setupListener('employeeGroups', setEmployeeGroups);
+        }, 550);
+
+        const tier3Timer = setTimeout(() => {
+            if (isCancelled) return;
+            setupListener('inventoryTransactions', setInventoryTransactions);
+            setupListener('stockTransactions', setStockTransactions);
+            setupListener('harvestedProduce', setHarvestedProduce);
+            setupListener('planExecutions', setPlanExecutions);
+        }, 1050);
+
+        return () => {
+            isCancelled = true;
+            clearTimeout(tier2Timer);
+            clearTimeout(tier3Timer);
+            unsubscribes.forEach(u => u());
         };
-
-        // GROUP 3: Agri-Science & Planning
-        setupListener('harvestEntries', setHarvestEntries);
-        setupListener('pallets', setPallets);
-        setupListener('inventoryTransactions', setInventoryTransactions);
-        setupListener('stockTransactions', setStockTransactions);
-        setupListener('harvestedProduce', setHarvestedProduce);
-        setupListener('employeeGroups', setEmployeeGroups);
-        // setupLogListener('dailyLogs', setDailyLogs, 50);
-        setupListener('nutritionPlans', setNutritionPlans);
-        setupListener('planExecutions', setPlanExecutions);
-
-        return () => unsubscribes.forEach(u => u());
-    }, [currentUser?.id, isAuthReady, activeOrgId, userOrgIdsHash, isSystemAdmin]);
+    }, [currentUserId, isAuthReady, effectiveOrgScopeKey, isSystemAdmin]);
 
     useEffect(() => {
         if (!USE_FIREBASE || currentUser?.id === 'root-system' || !isAuthReady || !currentUser || currentUser.isGuest || !auth.currentUser) return;
 
+        let isCancelled = false;
         const unsubscribes: (() => void)[] = [];
-        
-        // GROUP 4: Social & Hub
-        const userOrgIds = memberships.map(m => m.organizationId);
-        
-        // 5. Global & Direct Communication (Unbound from activeOrgId)
-        const chatChannelsQuery = query(
-            collection(db, 'forumPosts'), 
-            orderBy('timestamp', 'desc')
-        );
-        const unsubscribeGlobalChats = onSnapshot(chatChannelsQuery, (snapshot) => {
-            const posts = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as ForumPost));
-            setForumPosts(prev => {
-                const map = new Map(prev.map(p => [p.id, p]));
-                posts.forEach(p => {
-                    const isDM = p.isDirectMessage;
-                    const hubType = p.hubType || 'regional';
-                    const isMyDM = isDM && (p.authorId === currentUser.id || p.recipientId === currentUser.id);
-                    const isInternalForMyOrg = hubType === 'internal' && (userOrgIds.includes(p.organizationId || '') || p.organizationId === 'personal' && p.authorId === currentUser.id);
-                    const isPublicHub = hubType === 'global' || hubType === 'regional';
-                    if (isMyDM || isInternalForMyOrg || isPublicHub) map.set(p.id, p);
-                });
-                const sorted = Array.from(map.values()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-                return areCollectionsEqual(prev, sorted) ? prev : sorted;
-            });
-        }, (error) => {
-            const msg = String(error instanceof Error ? error.message : error).toLowerCase();
-            if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                handleFirestoreError(error, 'list', 'forumPosts');
-            }
-        });
-
-        const personalAlertsQuery = query(collection(db, 'alerts'), where('recipientId', '==', currentUser.id));
-        const unsubscribePersonalAlerts = onSnapshot(personalAlertsQuery, (snapshot) => {
-            const personalAlerts = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as Alert));
-            setAlerts(prev => {
-                const map = new Map(prev.map(a => [a.id, a]));
-                personalAlerts.forEach(a => map.set(a.id, a));
-                const merged = Array.from(map.values());
-                return areCollectionsEqual(prev, merged) ? prev : merged;
-            });
-        }, (error) => {
-            const msg = String(error instanceof Error ? error.message : error).toLowerCase();
-            if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                handleFirestoreError(error, 'list', 'alerts_personal');
-            }
-        });
 
         const orgFilter = (activeOrgId === 'ALL' && isSystemAdmin)
             ? null 
@@ -1309,6 +1367,7 @@ export const useFirebaseData = (
                 : where('organizationId', '==', activeOrgId);
 
         const setupListener = (colName: string, setter: React.Dispatch<React.SetStateAction<any[]>>, useFilter: boolean = true) => {
+            if (isCancelled) return;
             const filter = useFilter ? orgFilter : null;
             const q = filter ? query(collection(db, colName), filter) : query(collection(db, colName));
             const unsub = onSnapshot(q, (snapshot) => {
@@ -1338,41 +1397,97 @@ export const useFirebaseData = (
             unsubscribes.push(unsub);
         };
 
-        setupListener('listings', setListings, false);
-        setupListener('bids', setBids, false);
-        setupListener('reviews', setReviews, false);
-        setupListener('alerts', setAlerts);
-        setupListener('purchaseOrders', setPurchaseOrders);
-        setupListener('suppliers', setSuppliers);
-        setupListener('deviceRegistry', setDeviceRegistry);
-        setupListener('systemNotifications', setSystemNotifications);
-        setupListener('agronomistDiagnoses', setAgronomistDiagnoses);
-        
-        unsubscribes.push(unsubscribeGlobalChats);
-        unsubscribes.push(unsubscribePersonalAlerts);
-
-        const qVarieties = orgFilter 
-            ? query(collection(db, 'cropVarieties'), orgFilter) 
-            : query(collection(db, 'cropVarieties'));
-        const unsubVarieties = onSnapshot(qVarieties, (snapshot) => {
-            const names = snapshot.docs.map(doc => doc.data().name as string);
-            setCropVarieties(prev => {
-                const prevStr = [...prev].sort().join(',');
-                const nextStr = [...names].sort().join(',');
-                if (prevStr === nextStr) return prev;
-                saveToCache('cropVarieties', names);
-                return names;
+        // Alerts load early (+180ms) for header bell & planner widget
+        const alertsTimer = setTimeout(() => {
+            if (isCancelled) return;
+            const personalAlertsQuery = query(collection(db, 'alerts'), where('recipientId', '==', currentUser.id));
+            const unsubscribePersonalAlerts = onSnapshot(personalAlertsQuery, (snapshot) => {
+                const personalAlerts = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as Alert));
+                setAlerts(prev => {
+                    const map = new Map(prev.map(a => [a.id, a]));
+                    personalAlerts.forEach(a => map.set(a.id, a));
+                    const merged = Array.from(map.values());
+                    return areCollectionsEqual(prev, merged) ? prev : merged;
+                });
+            }, (error) => {
+                const msg = String(error instanceof Error ? error.message : error).toLowerCase();
+                if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
+                    handleFirestoreError(error, 'list', 'alerts_personal');
+                }
             });
-        }, (error) => {
-            const msg = String(error instanceof Error ? error.message : error).toLowerCase();
-            if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
-                handleFirestoreError(error, 'list', 'cropVarieties');
-            }
-        });
-        unsubscribes.push(unsubVarieties);
+            unsubscribes.push(unsubscribePersonalAlerts);
+            setupListener('alerts', setAlerts);
+        }, 180);
 
-        return () => unsubscribes.forEach(u => u());
-    }, [currentUserId, isAuthReady, activeOrgId, userOrgIdsHash, isSystemAdmin]);
+        // GROUP 4: Social, Marketplace, Procurement & Device Streams — staggered (+1200ms) with bounded forumPosts
+        const socialTimer = setTimeout(() => {
+            if (isCancelled) return;
+
+            const chatChannelsQuery = query(
+                collection(db, 'forumPosts'), 
+                orderBy('timestamp', 'desc'),
+                limit(150)
+            );
+            const unsubscribeGlobalChats = onSnapshot(chatChannelsQuery, (snapshot) => {
+                const posts = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as ForumPost));
+                setForumPosts(prev => {
+                    const map = new Map(prev.map(p => [p.id, p]));
+                    posts.forEach(p => {
+                        const isDM = p.isDirectMessage;
+                        const hubType = p.hubType || 'regional';
+                        const isMyDM = isDM && (p.authorId === currentUser.id || p.recipientId === currentUser.id);
+                        const isInternalForMyOrg = hubType === 'internal' && (userOrgIds.includes(p.organizationId || '') || (p.organizationId === 'personal' && p.authorId === currentUser.id));
+                        const isPublicHub = hubType === 'global' || hubType === 'regional';
+                        if (isMyDM || isInternalForMyOrg || isPublicHub) map.set(p.id, p);
+                    });
+                    const sorted = Array.from(map.values()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+                    return areCollectionsEqual(prev, sorted) ? prev : sorted;
+                });
+            }, (error) => {
+                const msg = String(error instanceof Error ? error.message : error).toLowerCase();
+                if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
+                    handleFirestoreError(error, 'list', 'forumPosts');
+                }
+            });
+            unsubscribes.push(unsubscribeGlobalChats);
+
+            setupListener('listings', setListings, false);
+            setupListener('bids', setBids, false);
+            setupListener('reviews', setReviews, false);
+            setupListener('purchaseOrders', setPurchaseOrders);
+            setupListener('suppliers', setSuppliers);
+            setupListener('deviceRegistry', setDeviceRegistry);
+            setupListener('systemNotifications', setSystemNotifications);
+            setupListener('agronomistDiagnoses', setAgronomistDiagnoses);
+
+            const qVarieties = orgFilter 
+                ? query(collection(db, 'cropVarieties'), orgFilter) 
+                : query(collection(db, 'cropVarieties'));
+            const unsubVarieties = onSnapshot(qVarieties, (snapshot) => {
+                const names = snapshot.docs.map(doc => doc.data().name as string);
+                setCropVarieties(prev => {
+                    const prevStr = [...prev].sort().join(',');
+                    const nextStr = [...names].sort().join(',');
+                    if (prevStr === nextStr) return prev;
+                    saveToCache('cropVarieties', names);
+                    return names;
+                });
+            }, (error) => {
+                const msg = String(error instanceof Error ? error.message : error).toLowerCase();
+                if (!msg.includes('permission-denied') && !msg.includes('insufficient permissions')) {
+                    handleFirestoreError(error, 'list', 'cropVarieties');
+                }
+            });
+            unsubscribes.push(unsubVarieties);
+        }, 1200);
+
+        return () => {
+            isCancelled = true;
+            clearTimeout(alertsTimer);
+            clearTimeout(socialTimer);
+            unsubscribes.forEach(u => u());
+        };
+    }, [currentUserId, isAuthReady, effectiveOrgScopeKey, isSystemAdmin]);
 
     // Per-collection memoized sanitization: each collection is only sanitized when THAT collection changes,
     // preserving referential equality across renders so downstream memoized components/maps don't recompute.

@@ -4,6 +4,7 @@ import {
     SyncLogEntry, 
     clearSyncQueue, 
     deleteSyncLogEntries, 
+    keepSyncEntryLocallyFor30Days,
     db, 
     doc, 
     getDoc,
@@ -13,6 +14,8 @@ import {
     updateSyncLogEntry 
 } from '../../firebase';
 import { syncBroker, SyncTransaction } from '../../services/SyncBroker';
+import { syncManager } from '../../services/SyncManager';
+import { formatAuditEntryHuman, computeHumanDiff, runLocalCacheRetentionSweep } from '../../services/auditDiffService';
 import { toast } from 'sonner';
 import { 
     Database, 
@@ -133,323 +136,13 @@ interface FlightRecordNarrative {
 }
 
 export function describeFlightRecord(item: SyncLogEntry, isKa: boolean): FlightRecordNarrative {
-    const data = item.data && typeof item.data === 'object' ? item.data : {};
-    const author = typeof item.metadata?.userName === 'string' ? item.metadata.userName : (isKa ? 'მომხმარებელი' : 'User');
-    const path = typeof item.path === 'string' ? item.path : '';
-
-    // 1. Harvest Entry (Scale / Box intake)
-    if (path.startsWith('harvestEntries/') || path.startsWith('harvestLogs/')) {
-        const boxes = typeof data.boxCount === 'number' ? data.boxCount : formatSafeValue(data.boxCount || 1);
-        const netKgVal = typeof data.netWeightKg === 'number' ? data.netWeightKg : parseFloat(formatSafeValue(data.netWeightKg || 0));
-        const netKg = !isNaN(netKgVal) ? netKgVal.toFixed(2) : formatSafeValue(data.netWeightKg || 0);
-        const grossKgVal = typeof data.grossWeightKg === 'number' ? data.grossWeightKg : parseFloat(formatSafeValue(data.grossWeightKg || 0));
-        const grossKg = !isNaN(grossKgVal) ? grossKgVal.toFixed(2) : formatSafeValue(data.grossWeightKg || 0);
-        const picker = typeof data.pickerName === 'string' ? data.pickerName : (typeof data.workerName === 'string' ? data.workerName : formatSafeValue(data.pickerName || data.workerName || (isKa ? 'უცნობი მუშა' : 'Unknown Worker')));
-        const variety = typeof data.variety === 'string' ? data.variety : (typeof data.crop === 'string' ? data.crop : formatSafeValue(data.variety || data.crop || (isKa ? 'სტანდარტული' : 'Standard')));
-        const eventName = typeof data.harvestEventName === 'string' ? data.harvestEventName : (typeof data.harvestEventId === 'string' ? data.harvestEventId : formatSafeValue(data.harvestEventName || data.harvestEventId || (isKa ? 'კრეფის სესია' : 'Harvest Session')));
-
-        return {
-            headline: isKa 
-                ? `⚖️ ${boxes} ყუთი (${netKg} კგ) ჩაბარება - ${picker}`
-                : `⚖️ ${boxes} Box (${netKg} kg) Intake - ${picker}`,
-            story: isKa
-                ? `ოპერატორმა ${author}-მა დააფიქსირა სასწორის აწონვა მკრეფავ ${picker}-ზე. ჯიში: "${variety}", ღონისძიება: "${eventName}".`
-                : `Operator ${author} recorded scale intake for picker ${picker}. Variety: "${variety}", Session: "${eventName}".`,
-            badge: isKa ? 'კრეფის ჩაბარება' : 'Harvest Intake',
-            badgeColor: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
-            metrics: [
-                { label: isKa ? 'წმინდა წონა' : 'Net Weight', value: `${netKg} KG` },
-                { label: isKa ? 'ბრუტო წონა' : 'Gross Weight', value: `${grossKg} KG` },
-                { label: isKa ? 'ყუთების რ-ბა' : 'Box Count', value: formatSafeValue(boxes) },
-                { label: isKa ? 'მკრეფავი' : 'Picker', value: formatSafeValue(picker) }
-            ]
-        };
-    }
-
-    // 2. Harvest Event (Session definition)
-    if (path.startsWith('harvestEvents/')) {
-        const name = typeof data.name === 'string' ? data.name : formatSafeValue(data.name || (isKa ? 'კრეფის ღონისძიება' : 'Harvest Event'));
-        const totalKgVal = typeof data.totalNetWeightKg === 'number' ? data.totalNetWeightKg : parseFloat(formatSafeValue(data.totalNetWeightKg || 0));
-        const totalKg = !isNaN(totalKgVal) ? totalKgVal.toFixed(2) : formatSafeValue(data.totalNetWeightKg || 0);
-        const totalBoxes = typeof data.totalBoxes === 'number' ? data.totalBoxes : formatSafeValue(data.totalBoxes || 0);
-        const status = typeof data.status === 'string' ? data.status : formatSafeValue(data.status || 'ACTIVE');
-
-        return {
-            headline: isKa 
-                ? `🍓 კრეფის ღონისძიება: "${name}" (${totalKg} კგ)`
-                : `🍓 Harvest Event: "${name}" (${totalKg} kg)`,
-            story: isKa
-                ? `${author}-მა განაახლა კრეფის ღონისძიების პარამეტრები: სულ ${totalKg} კგ, ${totalBoxes} ყუთი. სტატუსი: ${status}.`
-                : `${author} updated harvest session metrics: Total ${totalKg} kg across ${totalBoxes} crates. Status: ${status}.`,
-            badge: isKa ? 'კრეფის სესია' : 'Harvest Session',
-            badgeColor: 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30',
-            metrics: [
-                { label: isKa ? 'ჯამური წონა' : 'Total Weight', value: `${totalKg} KG` },
-                { label: isKa ? 'სულ ყუთები' : 'Total Boxes', value: formatSafeValue(totalBoxes) },
-                { label: isKa ? 'სტატუსი' : 'Status', value: formatSafeValue(status) }
-            ]
-        };
-    }
-
-    // 3. Inventory Items (Warehouse Stock Adjustment)
-    if (path.startsWith('inventoryItems/')) {
-        const name = typeof data.name === 'string' ? data.name : formatSafeValue(data.name || (isKa ? 'სასაწყობო საქონელი' : 'Inventory Item'));
-        const stock = data.currentStock !== undefined ? formatSafeValue(data.currentStock) : 'N/A';
-        const unit = typeof data.unitOfMeasure === 'string' ? data.unitOfMeasure : formatSafeValue(data.unitOfMeasure || '');
-        const cat = typeof data.category === 'string' ? data.category : formatSafeValue(data.category || (isKa ? 'აგრო-ინპუტი' : 'Agro-Input'));
-
-        return {
-            headline: isKa
-                ? `📦 სასაწყობო მარაგი: ${name} [${stock} ${unit}]`
-                : `📦 Stock Level: ${name} [${stock} ${unit}]`,
-            story: isKa
-                ? `${author}-მა დააკორექტირა ან შეცვალა მარაგის ნაშთი (${cat}): მიმდინარე ნაშთია ${stock} ${unit}.`
-                : `${author} modified live warehouse balance (${cat}): Live quantity is ${stock} ${unit}.`,
-            badge: isKa ? 'საწყობის მარაგი' : 'Warehouse Stock',
-            badgeColor: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
-            metrics: [
-                { label: isKa ? 'საქონელი' : 'Item', value: formatSafeValue(name) },
-                { label: isKa ? 'ნაშთი' : 'Balance', value: `${stock} ${unit}` },
-                { label: isKa ? 'კატეგორია' : 'Category', value: formatSafeValue(cat) }
-            ]
-        };
-    }
-
-    // 4. Stock Transactions (Direct charges / feeding / damage / audit)
-    if (path.startsWith('stockTransactions/')) {
-        const reason = typeof data.reason === 'string' ? data.reason : (typeof data.chargeCategory === 'string' ? data.chargeCategory : formatSafeValue(data.reason || data.chargeCategory || (isKa ? 'ჩამოწერა' : 'Charge')));
-        const qty = typeof data.quantity === 'number' ? data.quantity : formatSafeValue(data.quantity || 0);
-        const unit = typeof data.unitOfMeasure === 'string' ? data.unitOfMeasure : formatSafeValue(data.unitOfMeasure || '');
-        const chargedBy = typeof data.chargedByUserName === 'string' ? data.chargedByUserName : formatSafeValue(data.chargedByUserName || author);
-
-        return {
-            headline: isKa
-                ? `🌾 აგრო-ხარჯი/ჩამოწერა: -${qty} ${unit} (${reason})`
-                : `🌾 Stock Charge: -${qty} ${unit} (${reason})`,
-            story: isKa
-                ? `ავტორმა ${chargedBy}-მა ჩამოწერა ${qty} ${unit} საწყობიდან. მიზეზი/კატეგორია: "${reason}".`
-                : `User ${chargedBy} logged material deduction of ${qty} ${unit}. Reason: "${reason}".`,
-            badge: isKa ? 'აგრო-ხარჯი' : 'Stock Deduction',
-            badgeColor: 'bg-rose-500/20 text-rose-400 border-rose-500/30',
-            metrics: [
-                { label: isKa ? 'რაოდენობა' : 'Quantity', value: `${qty} ${unit}` },
-                { label: isKa ? 'მიზეზი' : 'Category', value: formatSafeValue(reason) },
-                { label: isKa ? 'ავტორი' : 'Charged By', value: formatSafeValue(chargedBy) }
-            ]
-        };
-    }
-
-    // 5. Staff & Roles / Daily Attendance & Presets
-    if (path.startsWith('dailyLogs/')) {
-        const empName = typeof data.employeeName === 'string' ? data.employeeName : (typeof data.name === 'string' ? data.name : (typeof data.employeeId === 'string' ? data.employeeId : (isKa ? 'თანამშრომელი' : 'Employee')));
-        const logDate = typeof data.date === 'string' ? data.date : (isKa ? 'დღეს' : 'Today');
-        const rawStatus = typeof data.logType === 'string' ? data.logType : 'Present';
-        const statusKa = rawStatus === 'Present' ? 'სამუშაოზეა (Present)' : (rawStatus === 'Absent' ? 'გაცდენა (Absent)' : (rawStatus === 'Late' ? 'დააგვიანა (Late)' : rawStatus));
-        const statusDisplay = isKa ? statusKa : rawStatus;
-
-        return {
-            headline: isKa
-                ? `👥 პერსონალის დასწრება: ${empName} [${statusKa}] - ${logDate}`
-                : `👥 Staff Attendance: ${empName} [${statusDisplay}] - ${logDate}`,
-            story: isKa
-                ? `დაფიქსირდა თანამშრომლის დასწრების სტატუსი: "${empName}" მონიშნულია როგორც "${statusKa}" თარიღით ${logDate}.`
-                : `Recorded daily attendance for team member: "${empName}" marked as "${statusDisplay}" on ${logDate}.`,
-            badge: isKa ? 'დასწრების ლოგი' : 'Daily Attendance',
-            badgeColor: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
-            metrics: [
-                { label: isKa ? 'თანამშრომელი' : 'Employee', value: formatSafeValue(empName) },
-                { label: isKa ? 'თარიღი' : 'Date', value: formatSafeValue(logDate) },
-                { label: isKa ? 'სტატუსი' : 'Status', value: formatSafeValue(statusDisplay) }
-            ]
-        };
-    }
-
-    if (path.startsWith('workAssignments/')) {
-        const taskTitle = typeof data.title === 'string' ? data.title : (typeof data.taskType === 'string' ? data.taskType : (isKa ? 'საველე სამუშაო' : 'Field Task'));
-        const worker = typeof data.assigneeName === 'string' ? data.assigneeName : (typeof data.employeeName === 'string' ? data.employeeName : (isKa ? 'დანიშნული მუშა' : 'Assignee'));
-        const plot = typeof data.sectorName === 'string' ? data.sectorName : (typeof data.plotName === 'string' ? data.plotName : (isKa ? 'სექტორი' : 'Sector'));
-
-        return {
-            headline: isKa
-                ? `📋 სამუშაო დავალება: ${taskTitle} (${worker})`
-                : `📋 Work Assignment: ${taskTitle} (${worker})`,
-            story: isKa
-                ? `${author}-მა გასცა საველე დავალება: "${taskTitle}" მკრეფავ/მუშაკ ${worker}-ზე (${plot}).`
-                : `${author} dispatched work task "${taskTitle}" to ${worker} (${plot}).`,
-            badge: isKa ? 'სამუშაო დავალება' : 'Work Assignment',
-            badgeColor: 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30',
-            metrics: [
-                { label: isKa ? 'დავალება' : 'Task', value: formatSafeValue(taskTitle) },
-                { label: isKa ? 'მუშაკი' : 'Worker', value: formatSafeValue(worker) }
-            ]
-        };
-    }
-
-    if (path.startsWith('employees/') || path.startsWith('roles/')) {
-        const name = typeof data.name === 'string' ? data.name : (typeof data.fullName === 'string' ? data.fullName : formatSafeValue(data.name || data.fullName || (isKa ? 'თანამშრომელი' : 'Employee')));
-        const role = typeof data.role === 'string' ? data.role : (typeof data.workerType === 'string' ? data.workerType : formatSafeValue(data.role || data.workerType || (isKa ? 'მუშაკი' : 'Worker')));
-        const dept = typeof data.department === 'string' ? data.department : formatSafeValue(data.department || (isKa ? 'საველე' : 'Field'));
-
-        return {
-            headline: isKa
-                ? `👥 პერსონალის დირექტორია: ${name} [${role}]`
-                : `👥 Staff Directory: ${name} [${role}]`,
-            story: isKa
-                ? `${author}-მა განაახლა თანამშრომლის პროფილი: როლი "${role}", განყოფილება "${dept}".`
-                : `${author} updated employee record: Role "${role}", Dept "${dept}".`,
-            badge: isKa ? 'პერსონალი' : 'Staff Directory',
-            badgeColor: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
-            metrics: [
-                { label: isKa ? 'თანამშრომელი' : 'Name', value: formatSafeValue(name) },
-                { label: isKa ? 'როლი' : 'Role', value: formatSafeValue(role) },
-                { label: isKa ? 'განყოფილება' : 'Dept', value: formatSafeValue(dept) }
-            ]
-        };
-    }
-
-    if (path.startsWith('machinery/')) {
-        const machName = typeof data.name === 'string' ? data.name : (typeof data.model === 'string' ? data.model : (isKa ? 'ტექნიკა' : 'Machinery'));
-        const machType = typeof data.type === 'string' ? data.type : (isKa ? 'ტრაქტორი/აგრეგატი' : 'Equipment');
-
-        return {
-            headline: isKa
-                ? `🚜 ტექნიკა & აგრეგატი: ${machName} [${machType}]`
-                : `🚜 Machinery & Equipment: ${machName} [${machType}]`,
-            story: isKa
-                ? `${author}-მა განაახლა ტექნიკური რეგისტრი: ${machName} (${machType}).`
-                : `${author} updated equipment register: ${machName} (${machType}).`,
-            badge: isKa ? 'ტექნიკა' : 'Equipment',
-            badgeColor: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
-            metrics: [
-                { label: isKa ? 'დასახელება' : 'Name', value: formatSafeValue(machName) },
-                { label: isKa ? 'ტიპი' : 'Type', value: formatSafeValue(machType) }
-            ]
-        };
-    }
-
-    // 6. Map Features
-    if (path.startsWith('plantationFeatures/') || path.startsWith('layers/')) {
-        const featureName = typeof data.name === 'string' ? data.name : (typeof data.featureType === 'string' ? data.featureType : formatSafeValue(data.name || data.featureType || (isKa ? 'რუკის ობიექტი' : 'Map Feature')));
-        const points = Array.isArray(data.geometry?.coordinates) ? data.geometry.coordinates.length : (Array.isArray(data.coordinates) ? data.coordinates.length : 0);
-
-        return {
-            headline: isKa
-                ? `🗺️ საველე რუკის ნახაზი: ${featureName}`
-                : `🗺️ Field Map Geometry: ${featureName}`,
-            story: isKa
-                ? `${author}-მა დაიტანა ან განაახლა გეომეტრიული ობიექტი რუკაზე (${points} საკოორდინატო წერტილი).`
-                : `${author} plotted/modified map layer (${points} coordinate vertices).`,
-            badge: isKa ? 'რუკის ნახაზი' : 'Map Planner',
-            badgeColor: 'bg-teal-500/20 text-teal-400 border-teal-500/30',
-            metrics: [
-                { label: isKa ? 'ობიექტი' : 'Feature', value: formatSafeValue(featureName) },
-                { label: isKa ? 'წერტილები' : 'Points', value: points }
-            ]
-        };
-    }
-
-    // 7. Finances
-    if (path.startsWith('transactions/') || path.startsWith('accounts/')) {
-        const title = typeof data.description === 'string' ? data.description : (typeof data.title === 'string' ? data.title : formatSafeValue(data.description || data.title || (isKa ? 'ფინანსური ხარჯი' : 'Financial Ledger')));
-        const amount = typeof data.amount === 'number' ? data.amount : (typeof data.totalCost === 'number' ? data.totalCost : formatSafeValue(data.amount || data.totalCost || 0));
-
-        return {
-            headline: isKa
-                ? `💳 ფინანსური ტრანზაქცია: ${title} [${amount} GEL]`
-                : `💳 Financial Ledger: ${title} [${amount} GEL]`,
-            story: isKa
-                ? `${author}-მა გაატარა ფინანსური ოპერაცია თანხით ${amount} GEL.`
-                : `${author} recorded financial transaction for amount ${amount} GEL.`,
-            badge: isKa ? 'ფინანსები' : 'Finance Ledger',
-            badgeColor: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
-            metrics: [
-                { label: isKa ? 'დანიშნულება' : 'Title', value: formatSafeValue(title) },
-                { label: isKa ? 'თანხა' : 'Amount', value: `${amount} GEL` }
-            ]
-        };
-    }
-
-    // 8. Other known collections (Notes, Alerts, Agronomy)
-    if (path.startsWith('notes/')) {
-        const noteText = typeof data.text === 'string' ? data.text : (typeof data.content === 'string' ? data.content : (isKa ? 'საველე შენიშვნა' : 'Field Note'));
-        return {
-            headline: isKa ? `📝 საველე ჩანაწერი: ${noteText.slice(0, 35)}...` : `📝 Field Note: ${noteText.slice(0, 35)}...`,
-            story: isKa ? `${author}-მა ჩაწერა საველე შენიშვნა.` : `${author} recorded a field note.`,
-            badge: isKa ? 'შენიშვნა' : 'Field Note',
-            badgeColor: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
-            metrics: [
-                { label: isKa ? 'შინაარსი' : 'Content', value: formatSafeValue(noteText.slice(0, 25)) },
-                { label: isKa ? 'ავტორი' : 'Author', value: formatSafeValue(author) }
-            ]
-        };
-    }
-
-    if (path.startsWith('alerts/')) {
-        const msg = typeof data.message === 'string' ? data.message : (typeof data.title === 'string' ? data.title : (isKa ? 'შეტყობინება' : 'Notification'));
-        return {
-            headline: isKa ? `🔔 სისტემური შეტყობინება: ${msg.slice(0, 35)}...` : `🔔 System Alert: ${msg.slice(0, 35)}...`,
-            story: isKa ? `${author}-მა გააგზავნა ან განაახლა სისტემური შეტყობინება.` : `${author} posted or updated system alert.`,
-            badge: isKa ? 'შეტყობინება' : 'System Alert',
-            badgeColor: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
-            metrics: [
-                { label: isKa ? 'ტექსტი' : 'Alert', value: formatSafeValue(msg.slice(0, 25)) }
-            ]
-        };
-    }
-
-    // Friendly Generic fallback for ordinary users
-    const collection = path.split('/')[0] || 'record';
-    const friendlyCollectionKa: Record<string, string> = {
-        dailyLogs: 'პერსონალის დასწრება',
-        employees: 'თანამშრომლის პროფილი',
-        workAssignments: 'სამუშაო დავალება',
-        harvestEntries: 'მოსავლის აწონვა',
-        harvestEvents: 'კრეფის სესია',
-        inventoryItems: 'სასაწყობო საქონელი',
-        stockTransactions: 'მარაგის ხარჯი',
-        plantationFeatures: 'რუკის ობიექტი',
-        transactions: 'ფინანსური ხარჯი',
-        accounts: 'ანგარიში',
-        machinery: 'ტექნიკა & აგრეგატი',
-        notes: 'საველე შენიშვნა',
-        alerts: 'შეტყობინება'
-    };
-    const friendlyCollectionEn: Record<string, string> = {
-        dailyLogs: 'Staff Attendance',
-        employees: 'Employee Profile',
-        workAssignments: 'Work Assignment',
-        harvestEntries: 'Harvest Weighing',
-        harvestEvents: 'Harvest Session',
-        inventoryItems: 'Inventory Stock',
-        stockTransactions: 'Stock Usage',
-        plantationFeatures: 'Map Object',
-        transactions: 'Financial Entry',
-        accounts: 'Account Record',
-        machinery: 'Machinery Record',
-        notes: 'Field Note',
-        alerts: 'System Alert'
-    };
-
-    const friendlyName = isKa 
-        ? (friendlyCollectionKa[collection] || (data.name || data.title || collection))
-        : (friendlyCollectionEn[collection] || (data.name || data.title || collection));
-
-    const itemTitle = typeof data.name === 'string' ? data.name : (typeof data.title === 'string' ? data.title : (typeof data.workerName === 'string' ? data.workerName : ''));
-    const headline = itemTitle 
-        ? `${friendlyName}: ${itemTitle}` 
-        : `${friendlyName} (${item.type === 'set' ? (isKa ? 'შენახვა' : 'Save') : (item.type === 'delete' ? (isKa ? 'წაშლა' : 'Delete') : item.type)})`;
-
+    const human = formatAuditEntryHuman(item, isKa);
     return {
-        headline,
-        story: isKa 
-            ? `${author}-მა განახორციელა ცვლილება (${friendlyName}).`
-            : `${author} modified ${friendlyName}.`,
-        badge: friendlyName,
-        badgeColor: 'bg-slate-500/20 text-slate-400 border-slate-500/30',
-        metrics: [
-            { label: isKa ? 'მოდული' : 'Module', value: friendlyName },
-            { label: isKa ? 'მოქმედება' : 'Action', value: formatSafeValue(item.type) }
-        ]
+        headline: human.headline,
+        story: human.sentence,
+        badge: human.badge,
+        badgeColor: human.badgeColor,
+        metrics: human.metrics,
     };
 }
 
@@ -578,64 +271,40 @@ const DataStateAuditor: React.FC<DataStateAuditorProps> = ({
 
     const handleDeleteSelected = () => {
         if (selectedIds.size === 0) return;
-        if (confirm(`Delete ${selectedIds.size} selected entries?`)) {
-            deleteSyncLogEntries(Array.from(selectedIds));
-            setSelectedIds(new Set());
-            toast.success("Entries deleted");
-        }
+        deleteSyncLogEntries(Array.from(selectedIds));
+        setSelectedIds(new Set());
+        toast.success(isKa ? 'არჩეული ჩანაწერები წაიშალა' : 'Selected entries deleted');
     };
 
     const handleClearAll = () => {
-        if(confirm('Wipe entire sync history? This clears all entries.')) {
-            clearSyncQueue();
-            setSelectedIds(new Set());
-            toast.success("History cleared");
-        }
+        clearSyncQueue();
+        setSelectedIds(new Set());
+        toast.success(isKa ? 'ლოკალური რიგი გასუფთავდა' : 'Local sync queue cleared');
     };
 
     const handlePushToCloud = async (id: string, e?: React.MouseEvent) => {
         if (e) e.stopPropagation();
-        
-        try {
-            const queue = JSON.parse(localStorage.getItem('agrimap-pending-sync') || '[]');
-            const item = queue.find((i: any) => i.id === id);
-            
-            if (item) {
-                const pathParts = item.path.split('/');
-                if (pathParts.length >= 2) {
-                    const colPath = pathParts[0];
-                    const docId = pathParts[1];
-                    const docRef = doc(db, colPath, docId);
-                    
-                    if (item.type === 'set') await setDoc(docRef, item.data);
-                    else if (item.type === 'update') await updateDoc(docRef, item.data);
-                    else if (item.type === 'delete') await deleteDoc(docRef);
-                }
-            }
-        } catch (error: any) {
-            console.error("Local explicit push failed:", error);
-            toast.error("Cloud push failed, review payload logic");
-        }
-
-        updateSyncLogEntry(id, { status: 'cloud_synced' });
-        toast.success("Synchronized specific payload to cloud instance");
-        if (diffModalItem?.id === id) setDiffModalItem(null);
+        const ok = await syncManager.pushAllToCloud({
+            includeErrored: true,
+            forceOnline: true,
+            forceOverwriteIds: [id],
+        });
+        if (ok && diffModalItem?.id === id) setDiffModalItem(null);
     };
 
     const handleKeepInLocal = (id: string, e?: React.MouseEvent) => {
         if (e) e.stopPropagation();
-        updateSyncLogEntry(id, { status: 'local_synced' });
-        toast.info("Ledger row preserved strictly in local node");
+        keepSyncEntryLocallyFor30Days(id);
+        runLocalCacheRetentionSweep();
+        toast.info(isKa ? 'ჩანაწერი დატოვებულია ლოკალურზე 30 დღით (შეტყობინება დაემატა ზარში)' : 'Kept locally for 30 days (Notice added to Notification Bell)');
         if (diffModalItem?.id === id) setDiffModalItem(null);
     };
 
     const handleDeleteEntry = (id: string, e?: React.MouseEvent) => {
         if (e) e.stopPropagation();
-        if (confirm("Delete this physical record permanently?")) {
-            deleteSyncLogEntries([id]);
-            toast.success("Record purged");
-            if (diffModalItem?.id === id) setDiffModalItem(null);
-        }
+        deleteSyncLogEntries([id]);
+        toast.success(isKa ? 'ჩანაწერი წაიშალა' : 'Record purged');
+        if (diffModalItem?.id === id) setDiffModalItem(null);
     };
 
     const handleOpenDiff = async (item: SyncLogEntry, e: React.MouseEvent) => {
@@ -909,11 +578,8 @@ const DataStateAuditor: React.FC<DataStateAuditorProps> = ({
                                                             <span className={`px-2 py-0.5 rounded-lg text-[9px] font-black uppercase border ${narrative.badgeColor}`}>
                                                                 {formatSafeValue(narrative.badge)}
                                                             </span>
-                                                            <span className="text-[9px] font-black px-2 py-0.5 bg-slate-700/60 rounded-md text-slate-300 uppercase font-mono">
-                                                                {formatSafeValue(item.type)} • {formatSafeValue(item.path)}
-                                                            </span>
-                                                            <span className="text-[9px] text-slate-500 font-mono">
-                                                                {new Date(item.timestamp).toLocaleDateString()} {new Date(item.timestamp).toLocaleTimeString()}
+                                                            <span className="text-[10px] text-slate-400 font-semibold">
+                                                                {formatAuditEntryHuman(item, isKa).formattedDateTime}
                                                             </span>
                                                         </div>
 
@@ -1098,85 +764,126 @@ const DataStateAuditor: React.FC<DataStateAuditorProps> = ({
                     <MapModal lat={mapLocation.lat} lng={mapLocation.lng} onClose={() => setMapLocation(null)} />
                 )}
 
-                {/* Side-by-Side Diff Modal against Cloud Firestore */}
-                {diffModalItem && (
-                    <div className="fixed inset-0 bg-slate-950/90 z-[10000] flex items-center justify-center p-4 backdrop-blur-md" onClick={() => setDiffModalItem(null)}>
-                        <div className="bg-slate-900 border border-slate-700 rounded-[32px] p-6 max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
-                            
-                            <div className="flex justify-between items-center pb-4 border-b border-slate-800">
-                                <div className="flex items-center gap-3">
-                                    <div className="p-2.5 bg-indigo-600/20 text-indigo-400 rounded-xl">
-                                        <GitCompare size={20} />
-                                    </div>
-                                    <div>
-                                        <h3 className="text-lg font-black text-white">
-                                            {isKa ? "ვერსიების შედარება (Local vs Cloud Diff)" : "Version Diff: Local Tablet vs Cloud Firestore"}
-                                        </h3>
-                                        <p className="text-xs text-slate-400 font-mono">
-                                            Path: {diffModalItem.path} • ID: {diffModalItem.id}
-                                        </p>
-                                    </div>
-                                </div>
-                                <button onClick={() => setDiffModalItem(null)} className="p-2 text-slate-400 hover:text-white rounded-full bg-slate-800">
-                                    ✕
-                                </button>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1 overflow-y-auto p-4 my-2">
-                                {/* Local Tablet State */}
-                                <div className="bg-slate-950/80 rounded-2xl p-4 border border-indigo-500/40 flex flex-col">
-                                    <div className="flex justify-between items-center pb-2 border-b border-slate-800 mb-3">
-                                        <span className="text-xs font-black uppercase text-indigo-400 flex items-center gap-1.5">
-                                            <HardDrive size={14} /> {isKa ? "ლოკალური ვერსია (ტაბლეტი)" : "Local Snapshot (Tablet)"}
-                                        </span>
-                                        <span className="text-[10px] text-slate-500 font-mono">{new Date(diffModalItem.timestamp).toLocaleTimeString()}</span>
-                                    </div>
-                                    <pre className="text-[11px] font-mono text-indigo-200 overflow-x-auto flex-1 whitespace-pre-wrap">
-                                        {JSON.stringify(diffModalItem.data, null, 2)}
-                                    </pre>
-                                </div>
-
-                                {/* Cloud Remote State */}
-                                <div className="bg-slate-950/80 rounded-2xl p-4 border border-emerald-500/40 flex flex-col">
-                                    <div className="flex justify-between items-center pb-2 border-b border-slate-800 mb-3">
-                                        <span className="text-xs font-black uppercase text-emerald-400 flex items-center gap-1.5">
-                                            <Globe size={14} /> {isKa ? "Cloud ვერსია (თბილისი / Firestore)" : "Cloud Snapshot (Firestore)"}
-                                        </span>
-                                        {isLoadingDiff && <RefreshCcw size={14} className="animate-spin text-emerald-400" />}
-                                    </div>
-                                    <pre className="text-[11px] font-mono text-emerald-200 overflow-x-auto flex-1 whitespace-pre-wrap">
-                                        {isLoadingDiff ? (isKa ? "მიმდინარეობს Cloud მონაცემების ჩატვირთვა..." : "Querying Firestore document...") : JSON.stringify(cloudDocData, null, 2)}
-                                    </pre>
-                                </div>
-                            </div>
-
-                            <div className="pt-4 border-t border-slate-800 flex justify-between items-center">
-                                <button
-                                    onClick={() => handleDeleteEntry(diffModalItem.id)}
-                                    className="px-4 py-2 bg-red-500/10 hover:bg-red-500 text-red-400 hover:text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all"
-                                >
-                                    {isKa ? "ლოკალურის წაშლა" : "Discard Local"}
-                                </button>
+                {/* Visual Human-Readable Local vs Cloud Diff Modal */}
+                {diffModalItem && (() => {
+                    const humanMeta = formatAuditEntryHuman(diffModalItem, isKa);
+                    const diffReport = computeHumanDiff(diffModalItem.data, cloudDocData, isKa, humanMeta.headline);
+                    return (
+                        <div className="fixed inset-0 bg-slate-950/90 z-[10000] flex items-center justify-center p-4 backdrop-blur-md" onClick={() => setDiffModalItem(null)}>
+                            <div className="bg-slate-900 border border-slate-700 rounded-[32px] p-6 max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
                                 
-                                <div className="flex gap-2">
+                                <div className="flex justify-between items-center pb-4 border-b border-slate-800 gap-3">
+                                    <div className="flex items-center gap-3">
+                                        <div className="p-2.5 bg-indigo-600/20 text-indigo-400 rounded-xl">
+                                            <GitCompare size={20} />
+                                        </div>
+                                        <div>
+                                            <h3 className="text-lg font-black text-white">
+                                                {isKa ? "ლოკალური და ღრუბლოვანი შედარება (Diff)" : "Local vs Cloud Comparison (Diff)"}
+                                            </h3>
+                                            <p className="text-xs text-slate-300 font-bold">
+                                                {humanMeta.headline} • {humanMeta.formattedDateTime}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <a
+                                            href="/audit.html?tab=diff"
+                                            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-[11px] font-black text-indigo-300 border border-slate-700"
+                                        >
+                                            {isKa ? "სრული ჟურნალი (/audit.html)" : "Open /audit.html"}
+                                        </a>
+                                        <button onClick={() => setDiffModalItem(null)} className="p-2 text-slate-400 hover:text-white rounded-full bg-slate-800">
+                                            ✕
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="flex-1 overflow-y-auto py-4 space-y-4">
+                                    <div className="flex flex-wrap gap-2 text-xs font-bold">
+                                        <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                            + {isKa ? "არსებობს ლოკალურად (აკლია ღრუბელზე)" : "Local only (Missing in Cloud)"}
+                                        </span>
+                                        <span className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                                            − {isKa ? "აკლია / წაშლილია / განსხვავდება" : "Missing / Deleted / Changed"}
+                                        </span>
+                                    </div>
+
+                                    {isLoadingDiff ? (
+                                        <div className="py-12 text-center text-xs text-slate-400 font-bold flex items-center justify-center gap-2">
+                                            <RefreshCcw size={16} className="animate-spin text-emerald-400" />
+                                            {isKa ? "მიმდინარეობს ღრუბლის მონაცემებთან შედარება..." : "Querying Cloud snapshot..."}
+                                        </div>
+                                    ) : (
+                                        <div className="rounded-2xl border border-slate-800 overflow-hidden divide-y divide-slate-800/80">
+                                            <div className="grid grid-cols-12 bg-slate-950 px-4 py-2 text-[10px] font-black uppercase text-slate-400">
+                                                <div className="col-span-4">{isKa ? "ველი" : "Field"}</div>
+                                                <div className="col-span-4">{isKa ? "ლოკალური" : "Local"}</div>
+                                                <div className="col-span-4">{isKa ? "ღრუბელი" : "Cloud"}</div>
+                                            </div>
+                                            {diffReport.rows.map(row => (
+                                                <div
+                                                    key={row.key}
+                                                    className={`grid grid-cols-12 px-4 py-2 text-xs items-center gap-2 ${
+                                                        row.kind === 'local_only'
+                                                            ? 'bg-emerald-500/10'
+                                                            : row.kind === 'changed' || row.kind === 'cloud_only'
+                                                            ? 'bg-rose-500/10'
+                                                            : 'bg-slate-900/40'
+                                                    }`}
+                                                >
+                                                    <div className="col-span-4 font-bold text-slate-200 flex items-center gap-1.5">
+                                                        <span className={`font-black ${row.kind === 'local_only' ? 'text-emerald-400' : row.kind === 'same' ? 'text-slate-500' : 'text-rose-400'}`}>
+                                                            {row.kind === 'local_only' ? '+' : row.kind === 'same' ? '=' : '−'}
+                                                        </span>
+                                                        <span className="truncate">{row.label}</span>
+                                                    </div>
+                                                    <div className={`col-span-4 font-semibold break-words ${row.kind === 'local_only' || row.kind === 'changed' ? 'text-emerald-300' : 'text-slate-300'}`}>
+                                                        {row.localValue}
+                                                    </div>
+                                                    <div className={`col-span-4 font-semibold break-words ${row.kind === 'same' ? 'text-slate-400' : 'text-rose-300'}`}>
+                                                        {row.kind === 'local_only' ? (isKa ? '− (არ არის ღრუბელზე)' : '− (Not in Cloud)') : row.cloudValue}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
+                                        <p className="text-xs font-black text-amber-300">{isKa ? "მარტივი ახსნა:" : "Plain Explanation:"}</p>
+                                        <p className="text-xs text-slate-200 leading-relaxed">{diffReport.summaryText}</p>
+                                        <p className="text-[11px] text-slate-400">{humanMeta.reasonText}</p>
+                                    </div>
+                                </div>
+
+                                <div className="pt-4 border-t border-slate-800 flex flex-wrap justify-between items-center gap-2">
                                     <button
-                                        onClick={() => handleKeepInLocal(diffModalItem.id)}
-                                        className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-black uppercase tracking-wider transition-all"
+                                        onClick={() => handleDeleteEntry(diffModalItem.id)}
+                                        className="px-4 py-2 bg-red-500/10 hover:bg-red-500 text-red-400 hover:text-white rounded-xl text-xs font-black transition-all"
                                     >
-                                        {isKa ? "ლოკალში შენარჩუნება" : "Keep Local"}
+                                        {isKa ? "წაშლა" : "Delete"}
                                     </button>
-                                    <button
-                                        onClick={() => handlePushToCloud(diffModalItem.id)}
-                                        className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-lg shadow-indigo-600/30 flex items-center gap-1.5 transition-all"
-                                    >
-                                        <CloudUpload size={14} />
-                                        {isKa ? "Cloud-ზე გადაწერა / Push" : "Push to Cloud"}
-                                    </button>
+                                    
+                                    <div className="flex flex-wrap gap-2">
+                                        <button
+                                            onClick={() => handleKeepInLocal(diffModalItem.id)}
+                                            className="px-4 py-2 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/30 rounded-xl text-xs font-black transition-all"
+                                        >
+                                            {isKa ? "ლოკალურზე დროებით დატოვება (30 დღე)" : "Keep Locally (30 Days)"}
+                                        </button>
+                                        <button
+                                            onClick={() => handlePushToCloud(diffModalItem.id)}
+                                            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black shadow-lg shadow-emerald-900/30 flex items-center gap-1.5 transition-all"
+                                        >
+                                            <CloudUpload size={14} />
+                                            {isKa ? "ღრუბელზე გადაწერა" : "Overwrite Cloud"}
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                    </div>
-                )}
+                    );
+                })()}
             </motion.div>
         </motion.div>
     );

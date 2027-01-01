@@ -35,6 +35,9 @@ interface NotificationHubProps {
 }
 
 const resolveAlertDestinationLabel = (alert: Alert, isKa: boolean): string => {
+    if (alert.metadata?.auditUrl || alert.metadata?._sourceCollection === 'localCacheRetention') {
+        return isKa ? 'აუდიტი და Diff (/audit.html)' : 'Audit & Diff (/audit.html)';
+    }
     if (
         alert.metadata?.coords ||
         alert.metadata?.sectorId ||
@@ -355,7 +358,13 @@ export const NotificationHub: React.FC<NotificationHubProps> = ({
                                             initial={{ opacity: 0, y: 6 }}
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, x: 24 }}
-                                            onClick={() => onAlertClick(alert)}
+                                            onClick={() => {
+                                                if (alert.metadata?.auditUrl) {
+                                                    window.location.href = String(alert.metadata.auditUrl);
+                                                    return;
+                                                }
+                                                onAlertClick(alert);
+                                            }}
                                             className={`p-3.5 rounded-2xl border transition-all cursor-pointer group ${
                                                 alert.type === 'error'
                                                     ? isUnread
