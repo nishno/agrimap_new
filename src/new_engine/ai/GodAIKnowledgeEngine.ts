@@ -675,8 +675,9 @@ export class GodAIKnowledgeEngine {
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('agrimap:god_ai_event_recorded', { detail: newRecord }));
 
-                // Sync non-blocking to configured Local LAN server OR primary backend server
-                let syncUrl = '/api/god-ai/sync';
+                // Sync non-blocking ONLY when a Local LAN server or local Express backend is active
+                // (avoids cross-origin auth-bridge CORS errors on static/hosted preview origins)
+                let syncUrl: string | null = null;
                 try {
                     const localConfigRaw = localStorage.getItem('agrimap-local-config');
                     if (localConfigRaw) {
@@ -685,13 +686,21 @@ export class GodAIKnowledgeEngine {
                             syncUrl = `http://${localConfig.serverIp}:${localConfig.serverPort || 3000}/api/god-ai/sync`;
                         }
                     }
+                    const host = window.location.hostname;
+                    if (!syncUrl && (host === 'localhost' || host === '127.0.0.1')) {
+                        syncUrl = '/api/god-ai/sync';
+                    }
                 } catch (_) {}
 
-                fetch(syncUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ record: newRecord })
-                }).catch(() => {});
+                if (syncUrl) {
+                    fetch(syncUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'same-origin',
+                        redirect: 'manual',
+                        body: JSON.stringify({ record: newRecord })
+                    }).catch(() => {});
+                }
             }
         } catch (e) {
             console.warn('[GodAIKnowledgeEngine] Failed to record module AI event:', e);

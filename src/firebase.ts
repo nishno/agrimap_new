@@ -1166,8 +1166,8 @@ export const testFirestoreConnection = async (timeoutMs = 4000): Promise<boolean
         return true;
     }
 
-    // Fallback probe directly to Firestore endpoint in case generate_204 is blocked by proxy/extension
-    return await probeEndpoint('https://firestore.googleapis.com/', timeoutMs);
+    // Fallback probe returning clean HTTP 204 (avoids noisy 404 from firestore.googleapis.com root)
+    return await probeEndpoint('https://clients3.google.com/generate_204', timeoutMs);
 };
 
 export const resetFirestorePersistence = async () => {
